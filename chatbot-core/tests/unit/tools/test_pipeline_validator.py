@@ -1,108 +1,10 @@
-"""
-Unit tests for Jenkins Pipeline syntax validator.
-"""
+"""Unit tests for Jenkinsfile structural checks."""
 
 # pylint: disable=missing-function-docstring,duplicate-code
 
-from api.tools.pipeline_validator import (
-    validate_pipeline_syntax,
-    check_brace_balance,
-    strip_comments_and_strings,
-    extract_stage_names,
-    extract_stage_blocks,
-    PipelineValidationResult,
-)
+import pytest
 
-
-class TestStripCommentsAndStrings:
-    """Tests for stripping comments and strings while preserving structure."""
-
-    def test_strip_line_comments(self):
-        code = "pipeline {\n// this is a comment with { braces }\nagent any\n}"
-        stripped = strip_comments_and_strings(code)
-        assert "this is a comment" not in stripped
-        assert "{" in stripped  # Only the pipeline brace remains
-
-    def test_strip_block_comments(self):
-        code = "pipeline {\n/* block comment { with brace } */\nagent any\n}"
-        stripped = strip_comments_and_strings(code)
-        assert "block comment" not in stripped
-
-    def test_strip_quoted_strings(self):
-        code = 'stage("Build with { braces }") { steps { echo \'hello { world }\' } }'
-        stripped = strip_comments_and_strings(code)
-        assert "Build with" not in stripped
-        assert "hello" not in stripped
-
-    def test_strip_triple_quoted_strings(self):
-        code = "sh '''multi line\nstring with { braces }\n'''"
-        stripped = strip_comments_and_strings(code)
-        assert "multi line" not in stripped
-
-
-class TestCheckBraceBalance:
-    """Tests for checking curly brace matching."""
-
-    def test_balanced_braces(self):
-        code = "pipeline { agent any stages { stage('Build') { steps { echo 'ok' } } } }"
-        is_balanced, error = check_brace_balance(code)
-        assert is_balanced is True
-        assert error is None
-
-    def test_unclosed_brace(self):
-        code = "pipeline { agent any stages { stage('Build') { steps { echo 'ok' } }"
-        is_balanced, error = check_brace_balance(code)
-        assert is_balanced is False
-        assert "Unclosed brace '{'" in error
-
-    def test_unexpected_closing_brace(self):
-        code = "pipeline { agent any } }"
-        is_balanced, error = check_brace_balance(code)
-        assert is_balanced is False
-        assert "Unexpected closing brace '}'" in error
-
-    def test_braces_in_strings_ignored(self):
-        code = "echo '{' \n echo '}'"
-        is_balanced, _ = check_brace_balance(code)
-        assert is_balanced is True
-
-
-class TestExtractStages:
-    """Tests for stage name and block extraction."""
-
-    def test_extract_stage_names(self):
-        code = """
-        pipeline {
-            agent any
-            stages {
-                stage('Checkout') { steps { checkout scm } }
-                stage('Build') { steps { sh 'mvn compile' } }
-                stage('Deploy') { steps { sh 'deploy.sh' } }
-            }
-        }
-        """
-        stages = extract_stage_names(code)
-        assert stages == ["Checkout", "Build", "Deploy"]
-
-    def test_extract_stage_blocks(self):
-        code = """
-        pipeline {
-            agent any
-            stages {
-                stage('Build') {
-                    steps {
-                        sh 'mvn install'
-                    }
-                }
-            }
-        }
-        """
-        stripped = strip_comments_and_strings(code)
-        blocks = extract_stage_blocks(code, stripped)
-        assert len(blocks) == 1
-        name, body = blocks[0]
-        assert name == "Build"
-        assert "mvn install" in body
+from api.tools.pipeline_validator import PipelineValidationResult, validate_pipeline_syntax
 
 
 class TestValidatePipelineSyntax:
@@ -284,3 +186,134 @@ class TestValidatePipelineSyntax:
         assert d["is_valid"] is True
         assert d["pipeline_type"] == "declarative"
         assert d["stages"] == ["Build"]
+
+    def test_scripted_nested_blocks_ignore_comments_and_strings(self):
+        script = r"""#!/usr/bin/env groovy
+        // pipeline { stage('Comment') }
+        if (params.BUILD) {
+            node /* label follows */ ('linux') {
+                echo "not a stage('Quoted') or node {"
+                echo '''not a pipeline { or stage('Triple quoted')'''
+                /* stage('Block comment') { } */
+                try {
+                    stage(/* label */ 'Build with \'quotes\'') { sh 'make' }
+                } finally {
+                    stage("Cleanup") { echo "done" }
+                }
+                stage("${params.STAGE_NAME}") { echo "dynamic" }
+                custom.stage('Member call')
+            }
+        }
+        """
+        result = validate_pipeline_syntax(script)
+        assert result.is_valid
+        assert result.pipeline_type == "scripted"
+        assert result.stages == ["Build with 'quotes'", "Cleanup"]
+
+    def test_interpolation_and_slashy_literals_are_opaque(self):
+        script = r"""
+        node {
+            def pattern = /stage('Regex') { } \//
+            def path = $/node { stage('Dollar slashy') ${"inner }"} /$
+            def message = "value ${['[', "nested ${ "stage('Interpolation') }" }"].join(' ')}"
+            def quotient = 20 / 5
+            stage('Real') { echo message }
+        }
+        """
+        result = validate_pipeline_syntax(script)
+        assert result.is_valid
+        assert result.stages == ["Real"]
+
+    def test_fake_pipeline_headers_do_not_classify_a_script(self):
+        script = r"""
+        // pipeline { }
+        def sample = "node('linux') { stage('Ghost') {} }"
+        def regex = /pipeline \{/
+        object.node('linux') { echo sample }
+        """
+        result = validate_pipeline_syntax(script)
+        assert not result.is_valid
+        assert result.pipeline_type == "unknown"
+        assert not result.stages
+
+    def test_only_immediate_agent_and_stage_sections_count(self):
+        result = validate_pipeline_syntax("""
+        pipeline {
+            stages {
+                stage("Build") {
+                    agent any
+                    when { expression { steps { echo "not steps" } } }
+                }
+            }
+        }
+        """)
+        assert not result.is_valid
+        assert result.stages == ["Build"]
+        assert any("Missing required 'agent'" in error for error in result.errors)
+        assert any("Stage 'Build' is missing" in error for error in result.errors)
+
+    def test_declarative_nested_stages_in_source_order(self):
+        result = validate_pipeline_syntax("""
+        pipeline /* declaration */ {
+            agent { label 'linux' }
+            stages {
+                stage('Sequential') {
+                    stages {
+                        stage(/* names may contain braces */ 'Build }') {
+                            steps { echo "stage('Ghost') {" }
+                        }
+                        stage('Parallel') {
+                            parallel {
+                                stage('Unit') { steps { echo 'unit' } }
+                                stage('Lint') { steps { echo 'lint' } }
+                            }
+                        }
+                    }
+                }
+                stage('Matrix') {
+                    matrix {
+                        axes { axis { name 'PLATFORM'; values 'linux', 'windows' } }
+                        stages { stage('Test') { steps { echo 'test' } } }
+                    }
+                }
+                stage('Deploy') { steps { echo 'deploy' } }
+            }
+        }
+        """)
+        assert result.is_valid
+        assert result.stages == [
+            "Sequential", "Build }", "Parallel", "Unit", "Lint", "Matrix", "Test", "Deploy",
+        ]
+
+    def test_post_checks_only_conditions_in_pipeline_and_stage(self):
+        result = validate_pipeline_syntax("""
+        pipeline {
+            agent none
+            stages {
+                stage('Build') {
+                    steps { script { post { ignored {} } } }
+                    post { typo { script { retry(2) { echo 'nested' } } } }
+                }
+            }
+            post /* optional */ {
+                always { script { if (params.BUILD) { echo 'ok' } } }
+                // bogus {}
+            }
+        }
+        """)
+        assert result.is_valid
+        assert len(result.warnings) == 1
+        assert "Unknown post-condition 'typo'" in result.warnings[0]
+
+    @pytest.mark.parametrize(("script", "message"), [
+        ("node {\r\n  echo 'unfinished\r\n}", "Unterminated string at line 2, col 8"),
+        ("node {\n  /* unfinished\n}", "Unterminated block comment at line 2, col 3"),
+        ("node {\n  echo (\"]\"]\n}", "Unexpected ']' at line 2, col 12"),
+        ("node {\n  echo 'done'", "Unclosed '{' at line 1, col 6"),
+        ('node { echo "unfinished ${1 + 2', "Unclosed '${' at line 1, col 25"),
+    ])
+    def test_structural_errors_keep_source_positions(self, script, message):
+        result = validate_pipeline_syntax(script)
+        assert result.pipeline_type == "scripted"
+        assert not result.is_valid
+        assert result.errors == [message + "."]

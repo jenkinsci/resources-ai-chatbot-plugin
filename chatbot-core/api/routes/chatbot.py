@@ -144,16 +144,9 @@ def log_preview(request: LogPreviewRequest) -> LogPreviewResponse:
 
 @router.post("/pipeline/validate", response_model=PipelineValidateResponse)
 def validate_pipeline(request: PipelineValidateRequest) -> PipelineValidateResponse:
-    """Validate a Jenkins declarative or scripted pipeline script."""
+    """Run structural checks on a Declarative or Scripted Jenkinsfile."""
     result = validate_pipeline_syntax(request.pipeline_content)
-    return PipelineValidateResponse(
-        is_valid=result.is_valid,
-        pipeline_type=result.pipeline_type,
-        errors=result.errors,
-        warnings=result.warnings,
-        suggestions=result.suggestions,
-        stages=result.stages,
-    )
+    return PipelineValidateResponse(**result.to_dict())
 
 
 @router.get("/providers", response_model=ProvidersResponse)

@@ -1,4 +1,5 @@
 import {
+  checkBackendHealth,
   createBotMessage,
   createChatSession,
   fetchChatbotReply,
@@ -28,6 +29,27 @@ jest.mock("../data/chatbotTexts", () => ({
 globalThis.fetch = jest.fn();
 
 describe("chatbotApi", () => {
+  describe("checkBackendHealth", () => {
+    it("distinguishes a reachable API from an unloaded local model", async () => {
+      (fetch as jest.Mock).mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ status: "healthy", llm_available: false }),
+      });
+      await expect(checkBackendHealth()).resolves.toEqual({
+        connected: true,
+        localModelAvailable: false,
+      });
+    });
+
+    it("supports a health endpoint without model readiness", async () => {
+      (fetch as jest.Mock).mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ status: "healthy" }),
+      });
+      await expect(checkBackendHealth()).resolves.toEqual({ connected: true });
+    });
+  });
+
   describe("createBotMessage", () => {
     it("creates a bot message with text", () => {
       const message = createBotMessage("Hello world");
@@ -429,7 +451,19 @@ describe("chatbotApi", () => {
             pipeline_content: "pipeline { agent any stages {} }",
           }),
         },
-        expect.any(Object),
+        null,
+        expect.any(Number),
+      );
+    });
+
+    it("forwards cancellation and returns a distinct unavailable result", async () => {
+      const { signal } = new AbortController();
+      (callChatbotApi as jest.Mock).mockResolvedValueOnce(null);
+      await expect(validatePipeline("node {}", signal)).resolves.toBeNull();
+      expect(callChatbotApi).toHaveBeenCalledWith(
+        "pipeline/validate",
+        expect.objectContaining({ signal }),
+        null,
         expect.any(Number),
       );
     });

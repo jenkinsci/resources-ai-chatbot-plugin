@@ -99,3 +99,23 @@ def test_validate_empty_pipeline_endpoint(simple_client):
     )
 
     assert response.status_code == 422  # Pydantic validation error for empty content
+
+
+def test_scripted_endpoint_shape_and_schema(simple_client):
+    """Keep the wire contract while describing its structural scope."""
+    response = simple_client.post(
+        "/api/chatbot/pipeline/validate",
+        json={"pipeline_content": "if (ready) { node { stage('Build') { echo 'ok' } } }"},
+    )
+    assert response.status_code == 200
+    report = response.json()
+    assert set(report) == {
+        "is_valid", "pipeline_type", "errors", "warnings", "suggestions", "stages",
+    }
+    assert report["is_valid"] is True
+    assert report["pipeline_type"] == "scripted"
+    assert report["stages"] == ["Build"]
+
+    schemas = simple_client.get("/openapi.json").json()["components"]["schemas"]
+    description = schemas["PipelineValidateResponse"]["properties"]["is_valid"]["description"]
+    assert "structural checks" in description

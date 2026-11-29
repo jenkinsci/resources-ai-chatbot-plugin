@@ -1,382 +1,377 @@
-"""
-Syntax validator and analyzer for Jenkins Declarative and Scripted Pipelines.
-"""
+"""Best-effort structural checks for Jenkins Declarative and Scripted pipelines."""
 
-from dataclasses import dataclass, field
 import re
-from typing import List, Tuple, Optional
+from dataclasses import asdict, dataclass, field
+from typing import Iterator
 
 
-ALLOWED_TOP_LEVEL_DIRECTIVES = frozenset({
-    "agent",
-    "environment",
-    "options",
-    "parameters",
-    "triggers",
-    "stage",
-    "stages",
-    "tools",
-    "post",
+POST_CONDITIONS = frozenset({
+    "always", "changed", "fixed", "regression", "aborted", "failure", "success",
+    "unstable", "unsuccessful", "cleanup",
 })
+STAGE_SECTIONS = frozenset({"steps", "stages", "parallel", "matrix"})
 
-ALLOWED_POST_CONDITIONS = frozenset({
-    "always",
-    "changed",
-    "fixed",
-    "regression",
-    "aborted",
-    "failure",
-    "success",
-    "unstable",
-    "unsuccessful",
-    "cleanup",
-})
-
-COMMON_STEP_COMMANDS = frozenset({
-    "sh",
-    "bat",
-    "powershell",
-    "pwsh",
-    "echo",
-    "checkout",
-    "git",
-    "archiveArtifacts",
-    "junit",
-    "publishHTML",
-    "mail",
-    "slackSend",
-    "sleep",
-    "timeout",
-    "retry",
-    "withCredentials",
-    "withEnv",
-    "script",
-})
+_OPENERS = {"{": "}", "(": ")", "[": "]", "${": "}"}
+_CLOSERS = frozenset(_OPENERS.values())
+_EXPRESSION_PREFIXES = frozenset({"=", "~", ",", ":", "?", ";", "return"})
+_IDENTIFIER = re.compile(r"[^\W\d][\w$]*|\$[\w$]*")
+_NUMBER = re.compile(r"\d[\w.]*")
+_NEWLINE = re.compile(r"\r\n|\r|\n")
+_LINE_COMMENT = re.compile(r"[^\r\n]*")
+_INTERPOLATING = frozenset({'"', '"""', "/", "$/"})
+_QUOTED_ESCAPES = {"b": "\b", "t": "\t", "n": "\n", "f": "\f", "r": "\r", "s": " "}
+_QUOTED_ESCAPE = re.compile(r"""\\(u[0-9A-Fa-f]{4}|[btnfrs'"\\$]|\r\n|\r|\n)""")
 
 
 @dataclass
 class PipelineValidationResult:
-    """Structured validation outcome for a Jenkins pipeline script."""
+    """Outcome of the structural checks."""
 
     is_valid: bool
-    pipeline_type: str  # "declarative", "scripted", or "unknown"
-    errors: List[str] = field(default_factory=list)
-    warnings: List[str] = field(default_factory=list)
-    suggestions: List[str] = field(default_factory=list)
-    stages: List[str] = field(default_factory=list)
+    pipeline_type: str
+    errors: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+    suggestions: list[str] = field(default_factory=list)
+    stages: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
-        """Convert validation result to dictionary representation."""
-        return {
-            "is_valid": self.is_valid,
-            "pipeline_type": self.pipeline_type,
-            "errors": self.errors,
-            "warnings": self.warnings,
-            "suggestions": self.suggestions,
-            "stages": self.stages,
-        }
+        """Serialize the validation report."""
+        return asdict(self)
 
 
-def strip_comments_and_strings(content: str) -> str:
-    """
-    Remove comments and strings while preserving whitespace and newlines,
-    preventing quotes or comments from throwing off brace counting.
-    """
-    # Regex pattern to match comments and single/double/triple quotes
-    pattern = re.compile(
-        r"""
-        (//[^\n]*)                    # Single-line comment
-        | (/\*[\s\S]*?\*/)            # Multi-line comment
-        | ('''[\s\S]*?''')            # Triple single-quoted string
-        | (\"\"\"[\s\S]*?\"\"\")      # Triple double-quoted string
-        | ('(?:\\.|[^'\\])*')         # Single-quoted string
-        | ("(?:\\.|[^"\\])*")         # Double-quoted string
-        """,
-        re.VERBOSE,
-    )
-
-    def replace_match(match: re.Match) -> str:
-        matched_text = match.group(0)
-        # Preserve newlines so line numbers remain identical
-        return "".join("\n" if char == "\n" else " " for char in matched_text)
-
-    return pattern.sub(replace_match, content)
+@dataclass
+class _Token:
+    kind: str
+    value: str
+    offset: int
+    children: list["_Token"] = field(default_factory=list)
 
 
-def check_brace_balance(content: str) -> Tuple[bool, Optional[str]]:
-    """
-    Check whether opening and closing braces { } are properly balanced.
-    Returns (is_balanced, error_message).
-    """
-    stripped = strip_comments_and_strings(content)
-    stack: List[Tuple[int, int]] = []  # (line_no, col_no)
-    line_no = 1
-    col_no = 1
-
-    for char in stripped:
-        if char == "\n":
-            line_no += 1
-            col_no = 1
-            continue
-
-        if char == "{":
-            stack.append((line_no, col_no))
-        elif char == "}":
-            if not stack:
-                return (
-                    False,
-                    f"Unexpected closing brace '}}' at line {line_no}, col {col_no}.",
-                )
-            stack.pop()
-
-        col_no += 1
-
-    if stack:
-        unclosed_line, unclosed_col = stack[-1]
-        return (
-            False,
-            f"Unclosed brace '{{' from line {unclosed_line}, col {unclosed_col}.",
-        )
-
-    return True, None
+@dataclass
+class _Code:
+    tokens: list[_Token]
+    opener: str = ""
+    offset: int = 0
 
 
-def extract_stage_names(content: str) -> List[str]:
-    """Extract list of stage names from pipeline definition."""
-    pattern = re.compile(
-        r"""\bstage\s*\(\s*['"]([^'"]+)['"]\s*\)""", re.IGNORECASE
-    )
-    return [match.group(1) for match in pattern.finditer(content)]
+@dataclass
+class _String:
+    opener: str
+    offset: int
+    interpolated: bool = False
+
+    @property
+    def closer(self) -> str:
+        """Return the matching closing delimiter."""
+        return "/$" if self.opener == "$/" else self.opener
 
 
-def extract_stage_blocks(
-    raw_content: str, stripped_content: str
-) -> List[Tuple[str, str]]:
-    """
-    Extract each stage name and its raw body content using balanced brace matching.
-    """
-    stages: List[Tuple[str, str]] = []
-    pattern = re.compile(
-        r"""\bstage\s*\(\s*['"]([^'"]+)['"]\s*\)\s*\{""", re.IGNORECASE
-    )
-
-    for match in pattern.finditer(raw_content):
-        stage_name = match.group(1)
-        open_brace_idx = match.end() - 1
-
-        depth = 0
-        end_brace_idx = -1
-        for idx in range(open_brace_idx, len(stripped_content)):
-            if stripped_content[idx] == "{":
-                depth += 1
-            elif stripped_content[idx] == "}":
-                depth -= 1
-                if depth == 0:
-                    end_brace_idx = idx
-                    break
-
-        if end_brace_idx != -1:
-            stage_body = raw_content[open_brace_idx + 1:end_brace_idx]
-            stages.append((stage_name, stage_body))
-
-    return stages
+def _diagnostic(source: str, offset: int, message: str) -> str:
+    breaks = list(_NEWLINE.finditer(source, 0, offset))
+    line_start = breaks[-1].end() if breaks else 0
+    return f"{message} at line {len(breaks) + 1}, col {offset - line_start + 1}."
 
 
-def _validate_agent(stripped_content: str, errors: List[str], suggestions: List[str]):
-    """Verify required agent directive is present."""
-    agent_match = re.search(r"\bagent\s+([A-Za-z0-9_]+|\{)", stripped_content)
-    if not agent_match:
-        errors.append(
-            "Missing required 'agent' directive. Declarative Pipelines "
-            "require an 'agent' section (e.g. 'agent any' or 'agent none')."
-        )
-    else:
-        agent_type = agent_match.group(1).strip()
-        if agent_type not in ("any", "none", "{"):
-            suggestions.append(
-                f"Agent is set to '{agent_type}'. Ensure this matches "
-                "an active agent label or container template."
-            )
+def _decode_string(value: str, opener: str) -> str:
+    if opener == "$/":
+        return re.sub(r"\$([$/])", r"\1", value)
+    if opener == "/":
+        return value.replace(r"\/", "/")
+
+    def decode(match: re.Match) -> str:
+        escape = match[1]
+        if escape.startswith("u"):
+            # Keep isolated surrogate escapes printable and JSON serializable.
+            codepoint = int(escape[1:], 16)
+            return chr(codepoint) if not 0xD800 <= codepoint <= 0xDFFF else match[0]
+        if escape.startswith(("\r", "\n")):
+            return ""
+        return _QUOTED_ESCAPES.get(escape, escape)
+
+    return _QUOTED_ESCAPE.sub(decode, value)
 
 
-def _validate_stages(
-    raw_content: str,
-    stripped_content: str,
-    errors: List[str],
-    warnings: List[str],
-) -> List[str]:
-    """Verify stages block and stage contents."""
-    stages_match = re.search(r"\bstages\s*\{", stripped_content)
-    if not stages_match:
-        errors.append(
-            "Missing required 'stages' block. Declarative Pipelines must "
-            "contain a 'stages { ... }' block."
-        )
+class _Tokenizer:  # pylint: disable=too-few-public-methods
+    """Scan nested code and strings with explicit frames and shared lexical rules."""
 
-    stage_names = extract_stage_names(raw_content)
-    if stages_match and not stage_names:
-        errors.append(
-            "The 'stages' block must contain at least one stage "
-            "(e.g., stage('Build') { steps { ... } })."
-        )
+    def __init__(self, source: str):
+        self.source = source
+        self.offset = 0
+        self.tokens: list[_Token] = []
+        self.frames: list[_Code | _String] = [_Code(self.tokens)]
 
-    stage_blocks = extract_stage_blocks(raw_content, stripped_content)
-    for stage_name, stage_body in stage_blocks:
-        body_stripped = strip_comments_and_strings(stage_body)
-        has_steps = bool(re.search(r"\bsteps\s*\{", body_stripped))
-        has_parallel = bool(re.search(r"\bparallel\s*\{", body_stripped))
-        has_nested = bool(re.search(r"\bstages\s*\{", body_stripped))
-        has_matrix = bool(re.search(r"\bmatrix\s*\{", body_stripped))
+    def scan(self) -> tuple[list[_Token], str | None]:
+        """Return the tokens collected and the first structural diagnostic."""
+        while self.offset < len(self.source):
+            frame = self.frames[-1]
+            if isinstance(frame, _String):
+                error = self._read_string(frame)
+            else:
+                error = self._read_code(frame)
+            if error:
+                return self.tokens, error
 
-        if not (has_steps or has_parallel or has_nested or has_matrix):
-            found_steps = [
-                cmd for cmd in COMMON_STEP_COMMANDS
-                if re.search(rf"\b{cmd}\b", body_stripped)
-            ]
-            if found_steps:
-                errors.append(
-                    f"Stage '{stage_name}' contains direct step commands "
-                    f"({', '.join(found_steps[:3])}) without a 'steps {{ ... }}' block."
+        frame = self.frames[-1]
+        if isinstance(frame, _String):
+            return self.tokens, self._error(frame.offset, "Unterminated string")
+        if frame.opener:
+            return self.tokens, self._error(frame.offset, f"Unclosed '{frame.opener}'")
+        return self.tokens, None
+
+    def _error(self, offset: int, message: str) -> str:
+        return _diagnostic(self.source, offset, message)
+
+    def _read_code(self, frame: _Code) -> str | None:
+        start = self.offset
+        char = self.source[start]
+        if char.isspace():
+            self.offset += 1
+        elif self.source.startswith("//", start) or (start == 0 and self.source.startswith("#!")):
+            self.offset = _LINE_COMMENT.match(self.source, start).end()
+        elif self.source.startswith("/*", start):
+            end = self.source.find("*/", start + 2)
+            if end == -1:
+                return self._error(start, "Unterminated block comment")
+            self.offset = end + 2
+        elif opener := self._string_opener(frame, char):
+            self.frames.append(_String(opener, start))
+            self.offset += len(opener)
+        elif char in _OPENERS:
+            group = _Token("group", char, start)
+            frame.tokens.append(group)
+            self.frames.append(_Code(group.children, char, start))
+            self.offset += 1
+        elif char in _CLOSERS:
+            if _OPENERS.get(frame.opener) != char:
+                return self._error(start, f"Unexpected '{char}'")
+            self.frames.pop()
+            self.offset += 1
+        else:
+            match = _IDENTIFIER.match(self.source, start)
+            if match:
+                frame.tokens.append(_Token("identifier", match[0], start))
+                self.offset = match.end()
+            else:
+                number = _NUMBER.match(self.source, start)
+                self.offset = number.end() if number else start + 1
+                frame.tokens.append(_Token("symbol", self.source[start:self.offset], start))
+        return None
+
+    def _string_opener(self, frame: _Code, char: str) -> str | None:
+        if char in ("'", '"'):
+            triple = char * 3
+            return triple if self.source.startswith(triple, self.offset) else char
+        if self.source.startswith("$/", self.offset):
+            return "$/"
+        if char == "/" and not self.source.startswith("/=", self.offset):
+            # A division operator follows a value. Treat slash as a string
+            # opener only where the surrounding tokens clearly expect a value.
+            previous = frame.tokens[-1] if frame.tokens else None
+            if previous is None or (
+                previous.kind in ("symbol", "identifier")
+                and previous.value in _EXPRESSION_PREFIXES
+            ):
+                return "/"
+        return None
+
+    def _read_string(self, frame: _String) -> str | None:
+        start = self.offset
+        char = self.source[start]
+        next_char = self.source[start + 1:start + 2]
+        if self.source.startswith(frame.closer, start):
+            self.frames.pop()
+            parent = self.frames[-1]
+            if not frame.interpolated:
+                value = self.source[frame.offset + len(frame.opener):start]
+                parent.tokens.append(
+                    _Token("string", _decode_string(value, frame.opener), frame.offset)
                 )
             else:
-                warnings.append(
-                    f"Stage '{stage_name}' is missing a 'steps {{ ... }}' block."
+                parent.tokens.append(_Token("interpolated", "", frame.offset))
+            self.offset += len(frame.closer)
+        elif frame.opener == "$/" and char == "$" and next_char in ("$", "/"):
+            self.offset += 2
+        elif char == "\\" and (
+            frame.opener not in ("/", "$/") or (frame.opener == "/" and next_char == "/")
+        ):
+            self.offset += 3 if self.source.startswith("\r\n", start + 1) else 2
+        elif frame.opener in _INTERPOLATING and char == "$" and next_char == "{":
+            frame.interpolated = True
+            self.frames.append(_Code([], "${", start))
+            self.offset += 2
+        elif frame.opener in ('"', "'") and char in "\r\n":
+            return self._error(frame.offset, "Unterminated string")
+        else:
+            if frame.opener in _INTERPOLATING and char == "$":
+                if _IDENTIFIER.match(self.source, start + 1):
+                    frame.interpolated = True
+            self.offset += 1
+        return None
+
+
+def _following_group(tokens: list[_Token], index: int, opener: str) -> _Token | None:
+    if index < len(tokens):
+        token = tokens[index]
+        if token.kind == "group" and token.value == opener:
+            return token
+    return None
+
+
+def _calls(
+    tokens: list[_Token], names: set[str] | frozenset[str] | None = None,
+) -> Iterator[tuple[_Token, _Token | None, _Token | None]]:
+    """Yield unqualified identifiers followed by arguments or a closure."""
+    for index, token in enumerate(tokens):
+        if token.kind != "identifier" or (names is not None and token.value not in names):
+            continue
+        if index and tokens[index - 1].kind in ("symbol", "identifier"):
+            if tokens[index - 1].value in (".", "def"):
+                continue
+        args = _following_group(tokens, index + 1, "(")
+        body = _following_group(tokens, index + (2 if args else 1), "{")
+        if args or body:
+            yield token, args, body
+
+
+def _directive_blocks(
+    tokens: list[_Token], names: set[str] | frozenset[str] | None = None,
+) -> Iterator[tuple[str, list[_Token]]]:
+    for token, args, body in _calls(tokens, names):
+        if args is None and body is not None:
+            yield token.value, body.children
+
+
+def _literal_stage_name(args: _Token | None) -> str | None:
+    if args and len(args.children) == 1 and args.children[0].kind == "string":
+        return args.children[0].value
+    return None
+
+
+def _check_post(tokens: list[_Token], result: PipelineValidationResult) -> bool:
+    found = False
+    for _, conditions in _directive_blocks(tokens, {"post"}):
+        found = True
+        for name, _ in _directive_blocks(conditions):
+            if name not in POST_CONDITIONS:
+                supported = ", ".join(sorted(POST_CONDITIONS))
+                result.warnings.append(
+                    f"Unknown post-condition '{name}'. Standard conditions are: {supported}."
                 )
+    return found
 
-    return stage_names
 
-
-def _validate_post_section(
-    raw_content: str,
-    stripped_content: str,
-    warnings: List[str],
-    suggestions: List[str],
-):
-    """Verify optional post block conditions."""
-    post_pattern = re.compile(r"\bpost\s*\{", re.IGNORECASE)
-    has_post = False
-
-    for post_match in post_pattern.finditer(raw_content):
-        has_post = True
-        open_brace = post_match.end() - 1
-        depth = 0
-        end_brace = -1
-        for idx in range(open_brace, len(stripped_content)):
-            if stripped_content[idx] == "{":
-                depth += 1
-            elif stripped_content[idx] == "}":
-                depth -= 1
-                if depth == 0:
-                    end_brace = idx
-                    break
-
-        if end_brace != -1:
-            post_body = stripped_content[open_brace + 1:end_brace]
-            condition_matches = re.findall(r"([A-Za-z0-9_]+)\s*\{", post_body)
-            for cond in condition_matches:
-                if cond not in ALLOWED_POST_CONDITIONS:
-                    allowed_str = ", ".join(sorted(ALLOWED_POST_CONDITIONS))
-                    warnings.append(
-                        f"Unknown post-condition '{cond}'. "
-                        f"Standard conditions are: {allowed_str}"
-                    )
-
-    if not has_post:
-        suggestions.append(
-            "Consider adding a 'post { failure { ... } }' block to clean up "
-            "workspace or notify team on failures."
+def _check_stage_sections(
+    tokens: list[_Token], label: str, result: PipelineValidationResult,
+) -> list[list[_Token]]:
+    sections = list(_directive_blocks(tokens, STAGE_SECTIONS))
+    if not sections:
+        result.errors.append(
+            f"{label} is missing a 'steps {{ ... }}', stages, parallel, or matrix block."
         )
-
-
-def validate_declarative_pipeline(
-    raw_content: str, stripped_content: str
-) -> PipelineValidationResult:
-    """Validate a Jenkins Declarative Pipeline against official syntax rules."""
-    errors: List[str] = []
-    warnings: List[str] = []
-    suggestions: List[str] = []
-
-    is_balanced, brace_error = check_brace_balance(raw_content)
-    if not is_balanced:
-        errors.append(brace_error or "Syntax error: Unbalanced braces in pipeline.")
-        return PipelineValidationResult(
-            is_valid=False,
-            pipeline_type="declarative",
-            errors=errors,
-            warnings=warnings,
-            suggestions=suggestions,
-            stages=extract_stage_names(raw_content),
+    elif len(sections) > 1:
+        result.errors.append(
+            f"{label} must have exactly one of steps, stages, parallel, or matrix."
         )
+    _check_post(tokens, result)
 
-    _validate_agent(stripped_content, errors, suggestions)
-    stage_names = _validate_stages(raw_content, stripped_content, errors, warnings)
-    _validate_post_section(raw_content, stripped_content, warnings, suggestions)
+    nested = []
+    for section, contents in sections:
+        if section in ("stages", "parallel"):
+            nested.append(contents)
+        elif section == "matrix":
+            _check_post(contents, result)
+            matrix_stages = list(_directive_blocks(contents, {"stages"}))
+            if not matrix_stages:
+                result.errors.append(f"{label} has a matrix without a 'stages' block.")
+            nested.extend(children for _, children in matrix_stages)
+    return nested
 
-    return PipelineValidationResult(
-        is_valid=len(errors) == 0,
-        pipeline_type="declarative",
-        errors=errors,
-        warnings=warnings,
-        suggestions=suggestions,
-        stages=stage_names,
+
+def _has_agent(tokens: list[_Token]) -> bool:
+    return any(
+        directive.kind == "identifier" and directive.value == "agent" and (
+            value.kind == "identifier" or (value.kind == "group" and value.value == "{")
+        )
+        for directive, value in zip(tokens, tokens[1:])
     )
+
+
+def _check_declarative(tokens: list[_Token], result: PipelineValidationResult) -> None:
+    if not _has_agent(tokens):
+        result.errors.append(
+            "Missing required 'agent' directive (e.g. 'agent any' or 'agent none')."
+        )
+
+    stage_groups = [body for _, body in _directive_blocks(tokens, {"stages"})]
+    if not stage_groups:
+        result.errors.append("Missing required 'stages' block.")
+    if not _check_post(tokens, result):
+        result.suggestions.append(
+            "Consider adding a 'post { failure { ... } }' block to clean up "
+            "the workspace or notify your team on failures."
+        )
+
+    stage_names = []
+    while stage_groups:
+        real_stages = [
+            (stage, args, body)
+            for stage, args, body in _calls(stage_groups.pop(), {"stage"})
+            if args and body
+        ]
+        if not real_stages:
+            result.errors.append("The stages section must contain at least one stage with a body.")
+        for stage, args, body in real_stages:
+            name = _literal_stage_name(args)
+            if name is not None:
+                stage_names.append((stage.offset, name))
+            label = f"Stage '{name}'" if name is not None else "Stage"
+            stage_groups.extend(_check_stage_sections(body.children, label, result))
+
+    result.stages = [name for _, name in sorted(stage_names)]
+
+
+def _find_scripted(tokens: list[_Token]) -> tuple[bool, list[str]]:
+    has_node = False
+    stages = []
+    scopes = [tokens]
+    while scopes:
+        scope = scopes.pop()
+        for token, args, body in _calls(scope, {"node", "stage"}):
+            if token.value == "node":
+                has_node = has_node or body is not None
+            elif (name := _literal_stage_name(args)) is not None:
+                stages.append((token.offset, name))
+        scopes.extend(token.children for token in scope if token.children)
+    return has_node, [name for _, name in sorted(stages)]
 
 
 def validate_pipeline_syntax(pipeline_script: str) -> PipelineValidationResult:
-    """
-    Inspect and validate a Jenkins pipeline script.
-
-    Args:
-        pipeline_script (str): Full text of the Jenkinsfile / pipeline script.
-
-    Returns:
-        PipelineValidationResult: Structured validation report.
-    """
+    """Check common Jenkinsfile structures without invoking Jenkins or Groovy."""
     if not pipeline_script or not pipeline_script.strip():
-        return PipelineValidationResult(
-            is_valid=False,
-            pipeline_type="unknown",
-            errors=["Pipeline script is empty."],
-            warnings=[],
-            suggestions=[
-                "Provide a valid Declarative Pipeline starting with 'pipeline { ... }'."
-            ],
-            stages=[],
-        )
+        return PipelineValidationResult(False, "unknown", errors=["Pipeline script is empty."])
 
-    stripped = strip_comments_and_strings(pipeline_script)
+    tokens, error = _Tokenizer(pipeline_script).scan()
+    declarative = next(_directive_blocks(tokens, {"pipeline"}), None)
+    if declarative is not None:
+        result = PipelineValidationResult(error is None, "declarative")
+        if error is None:
+            _check_declarative(declarative[1], result)
+    else:
+        scripted, stages = _find_scripted(tokens)
+        if scripted:
+            result = PipelineValidationResult(error is None, "scripted", stages=stages)
+            result.suggestions.append(
+                "Consider Declarative Pipeline syntax for pipelines with simple control flow."
+            )
+        else:
+            result = PipelineValidationResult(False, "unknown")
+            if error is None:
+                result.errors.append(
+                    "Not a recognizable Jenkins pipeline. Expected "
+                    "'pipeline { ... }' or 'node { ... }'."
+                )
 
-    if re.search(r"\bpipeline\s*\{", stripped):
-        return validate_declarative_pipeline(pipeline_script, stripped)
-
-    if re.search(r"\bnode\s*(\(|\{)", stripped):
-        is_balanced, brace_error = check_brace_balance(pipeline_script)
-        errors = [brace_error] if not is_balanced else []
-        stages = extract_stage_names(pipeline_script)
-        suggestions = [
-            "This script is written in Jenkins Scripted Pipeline syntax (node { ... }).",
-            "Declarative Pipeline syntax (pipeline { ... }) is recommended for modern Jenkins.",
-        ]
-        return PipelineValidationResult(
-            is_valid=is_balanced,
-            pipeline_type="scripted",
-            errors=errors,
-            warnings=["Scripted pipelines are less strictly constrained than Declarative."],
-            suggestions=suggestions,
-            stages=stages,
-        )
-
-    return PipelineValidationResult(
-        is_valid=False,
-        pipeline_type="unknown",
-        errors=[
-            "Not a recognizable Jenkins pipeline. "
-            "Expected 'pipeline { ... }' or 'node { ... }'."
-        ],
-        warnings=[],
-        suggestions=[
-            "Start your declarative pipeline with "
-            "'pipeline { agent any ... stages { ... } }'."
-        ],
-        stages=[],
-    )
+    if error:
+        result.errors.append(error)
+    result.is_valid = not result.errors
+    return result

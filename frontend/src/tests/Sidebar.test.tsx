@@ -43,7 +43,7 @@ describe("Sidebar component", () => {
       screen.getByText(getChatbotText("sidebarCreateNewChat")),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "Close Sidebar" }),
+      screen.getByRole("button", { name: "Close sidebar" }),
     ).toBeInTheDocument();
   });
 
@@ -62,7 +62,7 @@ describe("Sidebar component", () => {
 
   it("calls onClose when close button is clicked", () => {
     render(<Sidebar {...baseProps} chatList={[]} />);
-    fireEvent.click(screen.getByRole("button", { name: "Close Sidebar" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close sidebar" }));
     expect(baseProps.onClose).toHaveBeenCalled();
   });
 
@@ -85,7 +85,10 @@ describe("Sidebar component", () => {
       name: "Delete Chat",
     })[0];
     fireEvent.click(deleteButton);
-    expect(baseProps.openConfirmDeleteChatPopup).toHaveBeenCalledWith("chat-1");
+    expect(baseProps.openConfirmDeleteChatPopup).toHaveBeenCalledWith(
+      "chat-1",
+      deleteButton,
+    );
   });
 
   it("renders active chat styling when activeChatId matches", () => {
