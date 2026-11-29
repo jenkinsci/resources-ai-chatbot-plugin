@@ -7,8 +7,11 @@ clients and the chatbot API endpoints.
 
 from enum import Enum
 from typing import List, Optional
-from pydantic import BaseModel, field_validator, model_validator
+
+from pydantic import BaseModel, Field, field_validator, model_validator
+
 from api.config.loader import get_max_message_length
+
 
 class FileType(str, Enum):
     """Enum representing supported file types."""
@@ -221,9 +224,12 @@ class PipelineValidateRequest(BaseModel):
 
 
 class PipelineValidateResponse(BaseModel):
-    """Structured report returned by the pipeline validation endpoint."""
+    """Best-effort structural report for a Jenkinsfile."""
 
-    is_valid: bool
+    is_valid: bool = Field(description=(
+        "Whether the structural checks found no errors. "
+        "Jenkins compatibility and runtime behavior are outside this check."
+    ))
     pipeline_type: str
     errors: List[str]
     warnings: List[str]

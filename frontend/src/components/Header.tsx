@@ -1,5 +1,4 @@
 import { getChatbotText } from "../data/chatbotTexts";
-import { chatbotStyles } from "../styles/styles";
 import {
   exportAsTxt,
   exportAsMd,
@@ -7,25 +6,27 @@ import {
   exportAsPdf,
 } from "../utils/exportchat";
 import type { Message } from "../model/Message";
-import type { ProviderMetadata } from "../api/chatbot";
+import { type Ref, useEffect, useRef, useState } from "react";
 import {
-  type KeyboardEvent as ReactKeyboardEvent,
-  useEffect,
-  useRef,
-  useState,
-} from "react";
-import {
-  Upload,
+  Download,
   Trash2,
   FileText,
   FileCode,
-  FileSpreadsheet,
-  File,
-  Check,
-  ChevronDown,
-  TriangleAlert,
+  PanelLeft,
+  X,
 } from "lucide-react";
-import { STATIC_BASE_URL } from "../config";
+
+const exportFormats = [
+  {
+    label: "Plain text",
+    extension: ".txt",
+    icon: FileText,
+    download: exportAsTxt,
+  },
+  { label: "Markdown", extension: ".md", icon: FileCode, download: exportAsMd },
+  { label: "Word", extension: ".docx", icon: FileText, download: exportAsDocx },
+  { label: "PDF", extension: ".pdf", icon: FileText, download: exportAsPdf },
+];
 
 /**
  * Props for the Header component.
@@ -33,37 +34,15 @@ import { STATIC_BASE_URL } from "../config";
 export interface HeaderProps {
   currentSessionId: string | null;
   isBackendConnected?: boolean;
+  localModelUnavailable?: boolean;
   lastBackendCheck?: Date | null;
-  clearMessages: (chatSessionId: string) => void;
+  clearMessages: (chatSessionId: string, trigger: HTMLButtonElement) => void;
   openSideBar: () => void;
+  isSidebarOpen?: boolean;
+  onClose?: () => void;
+  sidebarButtonRef?: Ref<HTMLButtonElement>;
   messages: Message[];
-  providers?: ProviderMetadata[];
-  selectedProviderId?: string;
-  onProviderChange?: (providerId: string) => void;
 }
-
-const PROVIDER_LOGOS: Record<string, string> = {
-  anthropic: `${STATIC_BASE_URL}/icons/providers/anthropic.svg`,
-  gemini: `${STATIC_BASE_URL}/icons/providers/gemini.svg`,
-  groq: `${STATIC_BASE_URL}/icons/providers/groq.svg`,
-  local: `${STATIC_BASE_URL}/icons/providers/mistral.svg`,
-  mistral: `${STATIC_BASE_URL}/icons/providers/mistral.svg`,
-  mistralai: `${STATIC_BASE_URL}/icons/providers/mistral.svg`,
-  openai: `${STATIC_BASE_URL}/icons/providers/chatgpt.svg`,
-  openrouter: `${STATIC_BASE_URL}/icons/providers/openrouter.svg`,
-};
-const DEFAULT_PROVIDER_LOGO = `${STATIC_BASE_URL}/icons/providers/default.svg`;
-
-const ProviderIcon = ({ providerId }: { providerId: string }) => {
-  const logoSource =
-    PROVIDER_LOGOS[providerId.toLowerCase()] || DEFAULT_PROVIDER_LOGO;
-
-  return (
-    <span style={chatbotStyles.providerOptionIcon} aria-hidden="true">
-      <img src={logoSource} alt="" style={chatbotStyles.providerOptionLogo} />
-    </span>
-  );
-};
 
 /**
  * Header renders the top section of the chatbot panel, including the title and
@@ -73,332 +52,199 @@ const ProviderIcon = ({ providerId }: { providerId: string }) => {
 export const Header = ({
   currentSessionId,
   isBackendConnected = false,
+  localModelUnavailable = false,
   lastBackendCheck = null,
   clearMessages,
   openSideBar,
+  sidebarButtonRef,
+  isSidebarOpen = false,
+  onClose,
   messages,
-  providers = [],
-  selectedProviderId = "local",
-  onProviderChange,
 }: HeaderProps) => {
   const [showExportMenu, setShowExportMenu] = useState(false);
   const [showBackendStatusTooltip, setShowBackendStatusTooltip] =
     useState(false);
   const exportMenuRef = useRef<HTMLDivElement | null>(null);
+  const exportButtonRef = useRef<HTMLButtonElement>(null);
   const lastCheckedLabel = lastBackendCheck
     ? `${getChatbotText("lastChecked")} ${lastBackendCheck.toLocaleTimeString()}`
     : getChatbotText("lastCheckPending");
-  const providerMenuRef = useRef<HTMLDivElement | null>(null);
-  const [showProviderMenu, setShowProviderMenu] = useState(false);
-
-  const selectedProvider =
-    providers.find((provider) => provider.id === selectedProviderId) ||
-    providers[0];
+  const connectionState = localModelUnavailable
+    ? "model-unavailable"
+    : isBackendConnected
+      ? "connected"
+      : lastBackendCheck
+        ? "offline"
+        : "checking";
+  const connectionLabel = {
+    "model-unavailable": getChatbotText("localModelUnavailable"),
+    connected: "Connected",
+    offline: "Offline",
+    checking: "Connecting…",
+  }[connectionState];
 
   useEffect(() => {
-    const handleClickOutside = (event: MouseEvent) => {
-      if (
-        showExportMenu &&
-        exportMenuRef.current &&
-        !exportMenuRef.current.contains(event.target as Node)
-      ) {
+    if (!showExportMenu) return;
+
+    const handleClickOutside = (event: PointerEvent) => {
+      if (!exportMenuRef.current?.contains(event.target as Node)) {
         setShowExportMenu(false);
       }
-
-      if (
-        showProviderMenu &&
-        providerMenuRef.current &&
-        !providerMenuRef.current.contains(event.target as Node)
-      ) {
-        setShowProviderMenu(false);
-      }
     };
 
-    document.addEventListener("mousedown", handleClickOutside);
+    document.addEventListener("pointerdown", handleClickOutside);
+    return () =>
+      document.removeEventListener("pointerdown", handleClickOutside);
+  }, [showExportMenu]);
 
-    return () => {
-      document.removeEventListener("mousedown", handleClickOutside);
-    };
-  }, [showExportMenu, showProviderMenu]);
-
-  useEffect(() => {
-    const handleEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setShowProviderMenu(false);
-      }
-    };
-
-    document.addEventListener("keydown", handleEscape);
-    return () => document.removeEventListener("keydown", handleEscape);
-  }, []);
-
-  const selectProvider = (providerId: string) => {
-    onProviderChange?.(providerId);
-    setShowProviderMenu(false);
-  };
-
-  const focusProviderOption = (direction: 1 | -1) => {
-    const options = Array.from(
-      providerMenuRef.current?.querySelectorAll<HTMLButtonElement>(
-        '[role="option"]:not([aria-disabled="true"])',
-      ) || [],
-    );
-    if (options.length === 0) return;
-
-    const currentIndex = options.indexOf(
-      document.activeElement as HTMLButtonElement,
-    );
-    const nextIndex =
-      currentIndex < 0
-        ? direction === 1
-          ? 0
-          : options.length - 1
-        : (currentIndex + direction + options.length) % options.length;
-    options[nextIndex].focus();
-  };
-
-  const handleProviderControlKeyDown = (event: ReactKeyboardEvent) => {
-    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-    event.preventDefault();
-    setShowProviderMenu(true);
-    window.setTimeout(() => {
-      focusProviderOption(event.key === "ArrowDown" ? 1 : -1);
-    }, 0);
-  };
-
-  const handleProviderMenuKeyDown = (event: ReactKeyboardEvent) => {
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-      event.preventDefault();
-      focusProviderOption(event.key === "ArrowDown" ? 1 : -1);
-    }
-    if (event.key === "Home" || event.key === "End") {
-      event.preventDefault();
-      const direction = event.key === "Home" ? 1 : -1;
-      const options = Array.from(
-        providerMenuRef.current?.querySelectorAll<HTMLButtonElement>(
-          '[role="option"]:not([aria-disabled="true"])',
-        ) || [],
-      );
-      options[direction === 1 ? 0 : options.length - 1]?.focus();
-    }
+  const closeExportMenu = () => {
+    setShowExportMenu(false);
+    exportButtonRef.current?.focus();
   };
 
   return (
-    <div style={chatbotStyles.chatbotHeader}>
-      <div style={chatbotStyles.headerLeading}>
-        <button
-          onClick={openSideBar}
-          style={chatbotStyles.openSidebarButton}
-          aria-label="Toggle sidebar"
-        >
-          {getChatbotText("sidebarLabel")}
-        </button>
+    <header
+      className="chatbot-header"
+      onKeyDown={(event) => {
+        if (event.key !== "Escape") return;
+        if (showExportMenu) {
+          event.preventDefault();
+          closeExportMenu();
+        } else if (showBackendStatusTooltip) {
+          event.preventDefault();
+          setShowBackendStatusTooltip(false);
+        }
+      }}
+    >
+      <button
+        ref={sidebarButtonRef}
+        onClick={openSideBar}
+        type="button"
+        className="chatbot-icon-button chatbot-header-history"
+        aria-label="Toggle sidebar"
+        aria-expanded={isSidebarOpen}
+        aria-controls={isSidebarOpen ? "chatbot-history" : undefined}
+        title="Chat history"
+      >
+        <PanelLeft size={17} aria-hidden="true" />
+      </button>
+      <h2 className="chatbot-heading">{getChatbotText("title")}</h2>
+      <span
+        className="chatbot-connection"
+        onMouseEnter={() => setShowBackendStatusTooltip(true)}
+        onMouseLeave={() => setShowBackendStatusTooltip(false)}
+        onFocus={() => setShowBackendStatusTooltip(true)}
+        onBlur={() => setShowBackendStatusTooltip(false)}
+        tabIndex={0}
+        aria-describedby={
+          showBackendStatusTooltip ? "chatbot-backend-tooltip" : undefined
+        }
+      >
         <span
-          style={chatbotStyles.backendStatusContainer}
-          onMouseEnter={() => setShowBackendStatusTooltip(true)}
-          onMouseLeave={() => setShowBackendStatusTooltip(false)}
-          onFocus={() => setShowBackendStatusTooltip(true)}
-          onBlur={() => setShowBackendStatusTooltip(false)}
-          tabIndex={0}
-          aria-label={
-            isBackendConnected
-              ? getChatbotText("backendConnected")
-              : getChatbotText("backendNotConnected")
-          }
-        >
-          <span style={chatbotStyles.backendStatusDot(isBackendConnected)} />
-          {showBackendStatusTooltip && (
-            <span role="tooltip" style={chatbotStyles.backendStatusTooltip}>
-              <span>
-                {isBackendConnected
+          aria-hidden="true"
+          className="chatbot-connection-dot"
+          data-state={connectionState}
+        />
+        <span role="status">{connectionLabel}</span>
+        {showBackendStatusTooltip && (
+          <span
+            id="chatbot-backend-tooltip"
+            role="tooltip"
+            className="chatbot-backend-tooltip"
+          >
+            <span>
+              {localModelUnavailable
+                ? getChatbotText("localModelUnavailableMessage")
+                : isBackendConnected
                   ? getChatbotText("backendConnected")
-                  : getChatbotText("backendNotConnected")}
-              </span>
-              <span>{lastCheckedLabel}</span>
+                  : lastBackendCheck
+                    ? getChatbotText("backendNotConnected")
+                    : "Checking the Assistant service"}
             </span>
-          )}
-        </span>
-      </div>
-      {providers.length > 0 && (
-        <div
-          ref={providerMenuRef}
-          className="chatbot-provider-selector"
-          style={chatbotStyles.providerSelector}
-        >
+            <span>{lastCheckedLabel}</span>
+          </span>
+        )}
+      </span>
+      <div className="chatbot-header-actions">
+        {currentSessionId !== null && (
+          <div className="chatbot-header-tools">
+            <div
+              className="chatbot-header-export"
+              ref={exportMenuRef}
+              onBlur={(event) => {
+                if (
+                  event.relatedTarget &&
+                  !event.currentTarget.contains(event.relatedTarget)
+                ) {
+                  setShowExportMenu(false);
+                }
+              }}
+            >
+              <button
+                ref={exportButtonRef}
+                onClick={() => setShowExportMenu((prev) => !prev)}
+                type="button"
+                className="chatbot-icon-button"
+                aria-expanded={showExportMenu}
+                aria-controls={
+                  showExportMenu ? "chatbot-export-formats" : undefined
+                }
+                aria-label={getChatbotText("exportChat")}
+                title={getChatbotText("exportChat")}
+              >
+                <Download size={16} aria-hidden="true" />
+              </button>
+              {showExportMenu && (
+                <div
+                  id="chatbot-export-formats"
+                  className="chatbot-export-menu"
+                  role="group"
+                  aria-label="Export formats"
+                >
+                  {exportFormats.map(
+                    ({ label, extension, icon: Icon, download }) => (
+                      <button
+                        key={extension}
+                        type="button"
+                        onClick={() => {
+                          download(messages);
+                          closeExportMenu();
+                        }}
+                      >
+                        <Icon size={15} aria-hidden="true" />
+                        <span>{label}</span>
+                        <small>{extension}</small>
+                      </button>
+                    ),
+                  )}
+                </div>
+              )}
+            </div>
+            <button
+              onClick={(event) =>
+                clearMessages(currentSessionId, event.currentTarget)
+              }
+              type="button"
+              className="chatbot-icon-button"
+              title={getChatbotText("clearChat")}
+              aria-label={getChatbotText("clearChat")}
+            >
+              <Trash2 size={16} aria-hidden="true" />
+            </button>
+          </div>
+        )}
+        {onClose && (
           <button
             type="button"
-            aria-haspopup="listbox"
-            aria-expanded={showProviderMenu}
-            aria-label="Select model provider"
-            aria-controls="chatbot-provider-menu"
-            className="chatbot-provider-control"
-            style={chatbotStyles.providerControl}
-            onClick={() => setShowProviderMenu((previous) => !previous)}
-            onKeyDown={handleProviderControlKeyDown}
+            className="chatbot-icon-button chatbot-header-close"
+            onClick={onClose}
+            aria-label="Close assistant"
+            title="Close assistant"
           >
-            <span style={chatbotStyles.providerControlText}>
-              <span style={chatbotStyles.providerControlLabel}>
-                {selectedProvider?.label || "Choose a provider"}
-              </span>
-              <span style={chatbotStyles.providerControlModel}>
-                {selectedProvider?.model || "No provider selected"}
-              </span>
-            </span>
-            <ChevronDown
-              size={16}
-              aria-hidden="true"
-              style={showProviderMenu ? { transform: "rotate(180deg)" } : {}}
-            />
+            <X size={17} aria-hidden="true" />
           </button>
-          {showProviderMenu && (
-            <div
-              id="chatbot-provider-menu"
-              role="listbox"
-              aria-label="Available model providers"
-              className="chatbot-provider-menu"
-              style={chatbotStyles.providerMenu}
-              onKeyDown={handleProviderMenuKeyDown}
-            >
-              {providers.map((provider) => {
-                const isDisabled =
-                  provider.id !== "local" && !provider.configured;
-                const isSelected = provider.id === selectedProvider?.id;
-
-                return (
-                  <button
-                    key={provider.id}
-                    type="button"
-                    role="option"
-                    aria-selected={isSelected}
-                    aria-disabled={isDisabled}
-                    aria-label={
-                      isDisabled
-                        ? `${provider.label}, API key not configured`
-                        : provider.label
-                    }
-                    className={`chatbot-provider-option${
-                      isSelected ? " is-selected" : ""
-                    }${isDisabled ? " is-unavailable" : ""}`}
-                    style={{
-                      ...chatbotStyles.providerOption,
-                      ...(isSelected
-                        ? chatbotStyles.providerOptionSelected
-                        : {}),
-                      ...(isDisabled
-                        ? chatbotStyles.providerOptionDisabled
-                        : {}),
-                    }}
-                    onClick={() => {
-                      if (!isDisabled) {
-                        selectProvider(provider.id);
-                      }
-                    }}
-                  >
-                    <ProviderIcon providerId={provider.id} />
-                    <span style={chatbotStyles.providerOptionText}>
-                      <span style={chatbotStyles.providerOptionLabel}>
-                        {provider.label}
-                      </span>
-                      <span
-                        className="chatbot-provider-option-model"
-                        style={chatbotStyles.providerOptionModel}
-                      >
-                        {provider.model}
-                      </span>
-                    </span>
-                    <span
-                      className="chatbot-provider-option-status"
-                      style={chatbotStyles.providerOptionStatus}
-                    >
-                      {isSelected && <Check size={15} aria-hidden="true" />}
-                      {isDisabled && (
-                        <span
-                          className="chatbot-provider-warning"
-                          role="img"
-                          aria-label="API key not configured"
-                          data-tooltip="API key not configured"
-                        >
-                          <TriangleAlert size={14} aria-hidden="true" />
-                        </span>
-                      )}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      )}
-      {currentSessionId !== null && (
-        <div ref={exportMenuRef} style={chatbotStyles.headerActions}>
-          <div style={{ position: "relative", display: "inline-block" }}>
-            {/* Export button */}
-            <button
-              onClick={() => setShowExportMenu((prev) => !prev)}
-              style={chatbotStyles.exportButton}
-              title="Export chat"
-              aria-label="Export chat"
-            >
-              <Upload size={16} />
-            </button>
-
-            {/* Export menu */}
-            {showExportMenu && (
-              <div style={chatbotStyles.exportMenu}>
-                <button
-                  style={chatbotStyles.exportMenuItem}
-                  onClick={() => {
-                    exportAsTxt(messages);
-                    setShowExportMenu(false);
-                  }}
-                >
-                  <FileText size={20} />
-                  <span>.txt</span>
-                </button>
-                <button
-                  style={chatbotStyles.exportMenuItem}
-                  onClick={() => {
-                    exportAsMd(messages);
-                    setShowExportMenu(false);
-                  }}
-                >
-                  <FileCode size={20} />
-                  <span>.md</span>
-                </button>
-                <button
-                  style={chatbotStyles.exportMenuItem}
-                  onClick={() => {
-                    exportAsDocx(messages);
-                    setShowExportMenu(false);
-                  }}
-                >
-                  <FileSpreadsheet size={20} />
-                  <span>.docx</span>
-                </button>
-                <button
-                  style={chatbotStyles.exportMenuItem}
-                  onClick={() => {
-                    exportAsPdf(messages);
-                    setShowExportMenu(false);
-                  }}
-                >
-                  <File size={20} />
-                  <span>.pdf</span>
-                </button>
-              </div>
-            )}
-          </div>
-
-          <button
-            onClick={() => clearMessages(currentSessionId)}
-            style={chatbotStyles.clearButton}
-            title="Clear chat"
-            aria-label="Clear chat"
-          >
-            <Trash2 size={16} />
-          </button>
-        </div>
-      )}
-    </div>
+        )}
+      </div>
+    </header>
   );
 };

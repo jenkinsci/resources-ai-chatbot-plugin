@@ -1,6 +1,6 @@
 import type { ChatSession } from "../model/ChatSession";
-import { chatbotStyles } from "../styles/styles";
 import { getChatbotText } from "../data/chatbotTexts";
+import { SquarePen, Trash2, X } from "lucide-react";
 
 /**
  * Props for the Sidebar component.
@@ -9,7 +9,10 @@ export interface SidebarProps {
   onClose: () => void;
   onCreateChat: () => void;
   onSwitchChat: (chatSessionId: string) => void;
-  openConfirmDeleteChatPopup: (chatSessionId: string) => void;
+  openConfirmDeleteChatPopup: (
+    chatSessionId: string,
+    trigger: HTMLButtonElement,
+  ) => void;
   chatList: ChatSession[];
   activeChatId: string | null;
 }
@@ -38,54 +41,70 @@ export const Sidebar = ({
   };
 
   return (
-    <div style={chatbotStyles.sidebarContainer}>
-      <div style={chatbotStyles.sidebarCloseButtonContainer}>
-        <button onClick={onClose} style={chatbotStyles.sidebarCloseButton}>
-          &times;
+    <aside
+      className="chatbot-sidebar"
+      aria-label="Chat history"
+      id="chatbot-history"
+    >
+      <div className="chatbot-history-header">
+        <h3>Chat history</h3>
+        <button
+          type="button"
+          onClick={onClose}
+          className="chatbot-icon-button"
+          aria-label="Close sidebar"
+        >
+          <X size={17} aria-hidden="true" />
         </button>
       </div>
 
       <button
+        type="button"
         onClick={() => {
           onClose();
           onCreateChat();
         }}
-        aria-label="Close Sidebar"
-        style={chatbotStyles.sidebarCreateNewChatButton}
+        className="chatbot-history-new"
       >
+        <SquarePen size={16} aria-hidden="true" />
         {getChatbotText("sidebarCreateNewChat")}
       </button>
 
-      <div style={chatbotStyles.sidebarListChatsContainer}>
+      <div className="chatbot-history-list">
         {chatList.length === 0 ? (
-          <p style={chatbotStyles.sidebarNoChatsText}>
+          <p className="chatbot-history-empty">
             {getChatbotText("sidebarNoActiveChats")}
           </p>
         ) : (
           chatList.map((chat, index) => {
             const isActive = chat.id === activeChatId;
             return (
-              <div
-                key={chat.id}
-                onClick={() => onSwitchChat(chat.id)}
-                style={chatbotStyles.sidebarChatContainer(isActive)}
-              >
-                {getChatName(chat, index)}
+              <div key={chat.id} className="chatbot-history-row">
                 <button
-                  style={chatbotStyles.sidebarDeleteChatButton}
+                  type="button"
+                  className="chatbot-history-item"
+                  aria-current={isActive ? "true" : undefined}
+                  title={chat.messages[0]?.text || undefined}
+                  onClick={() => onSwitchChat(chat.id)}
+                >
+                  {getChatName(chat, index)}
+                </button>
+                <button
+                  type="button"
+                  className="chatbot-icon-button chatbot-history-delete"
                   onClick={(e) => {
                     e.stopPropagation();
-                    openConfirmDeleteChatPopup(chat.id);
+                    openConfirmDeleteChatPopup(chat.id, e.currentTarget);
                   }}
                   aria-label="Delete Chat"
                 >
-                  &#128465;
+                  <Trash2 size={15} aria-hidden="true" />
                 </button>
               </div>
             );
           })
         )}
       </div>
-    </div>
+    </aside>
   );
 };

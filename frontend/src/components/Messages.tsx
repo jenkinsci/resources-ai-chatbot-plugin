@@ -5,6 +5,7 @@ import {
   type FileAttachment,
 } from "../model/Message";
 import { chatbotStyles } from "../styles/styles";
+import { getChatbotText } from "../data/chatbotTexts";
 import { LoadingDots } from "./LoadingDots";
 import { CodeBlock } from "./CodeBlock";
 
@@ -19,23 +20,63 @@ interface MessageSegment {
 
 const parseMessageSegments = (text: string): MessageSegment[] => {
   const segments: MessageSegment[] = [];
-  const codeBlockRegex = /```([a-zA-Z0-9_-]*)\n?([\s\S]*?)```/g;
+  const fencePattern = /^[ \t]*(`{3,})[ \t]*([\w-]+)?[ \t]*$/;
+  const inlinePattern = /(?<!`)(`{3,})([\w-]*)(.*?)(?<!`)\1(?!`)/g;
+  let opening: {
+    start: number;
+    contentStart: number;
+    length: number;
+    language: string;
+  } | null = null;
   let lastIndex = 0;
-  let match: RegExpExecArray | null;
 
-  while ((match = codeBlockRegex.exec(text)) !== null) {
-    if (match.index > lastIndex) {
-      segments.push({
-        type: "text",
-        content: text.slice(lastIndex, match.index),
-      });
+  const appendBlock = (
+    start: number,
+    end: number,
+    language: string,
+    content: string,
+  ) => {
+    if (start > lastIndex) {
+      segments.push({ type: "text", content: text.slice(lastIndex, start) });
     }
-    segments.push({
-      type: "code",
-      language: match[1]?.trim() || "",
-      content: match[2]?.trimEnd() || "",
-    });
-    lastIndex = match.index + match[0].length;
+    segments.push({ type: "code", language, content });
+    lastIndex = end;
+  };
+
+  for (const { 0: rawLine, index: start } of text.matchAll(
+    /[^\r\n]*(?:\r\n|\r|\n|$)/g,
+  )) {
+    const line = rawLine.replace(/(?:\r\n|\r|\n)$/, "");
+    const fence = fencePattern.exec(line);
+    if (opening) {
+      if (fence && !fence[2] && fence[1].length >= opening.length) {
+        appendBlock(
+          opening.start,
+          start + rawLine.length,
+          opening.language,
+          text.slice(opening.contentStart, start),
+        );
+        opening = null;
+      }
+    } else if (fence) {
+      opening = {
+        start,
+        contentStart: start + rawLine.length,
+        length: fence[1].length,
+        language: fence[2] || "",
+      };
+    } else {
+      // Earlier chat messages may contain a complete fence on one line.
+      for (const match of line.matchAll(inlinePattern)) {
+        const blockStart = start + match.index;
+        appendBlock(
+          blockStart,
+          blockStart + match[0].length,
+          match[2],
+          match[3],
+        );
+      }
+    }
   }
 
   if (lastIndex < text.length) {
@@ -105,8 +146,8 @@ const FileAttachmentDisplay: React.FC<{ file: FileAttachment }> = ({
 
 /**
  * Messages is responsible for rendering the chat conversation thread,
- * including both user and bot messages. It also displays the loading message
- * message when the bot is generating a response and automatically scrolls
+ * including both user and bot messages. It also displays a loading message
+ * when the bot is generating a response and automatically scrolls
  * to the newest message on update.
  */
 export const Messages = ({
@@ -126,8 +167,8 @@ export const Messages = ({
     key: React.Key,
     files?: FileAttachment[],
   ) => (
-    <div key={key} style={chatbotStyles.messageContainer(sender)}>
-      <span style={chatbotStyles.messageBubble(sender)}>
+    <div key={key} className="chatbot-message-row" data-sender={sender}>
+      <div className="chatbot-message-bubble">
         {/* Render file attachments if present */}
         {files && files.length > 0 && (
           <div style={chatbotStyles.messageFilesContainer}>
@@ -151,27 +192,42 @@ export const Messages = ({
             );
           }
 
-          return segment.content.split("\n").map((line, i) => (
-            <React.Fragment key={`text-${segIdx}-${i}`}>
-              {line}
-              <br />
-            </React.Fragment>
-          ));
+          return segment.content
+            .replace(/\r\n?/g, "\n")
+            .replace(/^(?:[ \t]*\n)+|(?:\n[ \t]*)+$/g, "")
+            .split(/\n(?:[ \t]*\n)+/)
+            .filter((paragraph) => paragraph.trim())
+            .map((paragraph, index) => (
+              <p
+                className="chatbot-message-text"
+                key={`text-${segIdx}-${index}`}
+              >
+                {paragraph}
+              </p>
+            ));
         })}
-      </span>
+      </div>
     </div>
   );
 
   return (
-    <div style={chatbotStyles.messagesMain}>
+    <div className="chatbot-thread">
+      {messages.length === 0 && !isLoading && (
+        <p className="chatbot-empty-chat">
+          Send a message or attach a build log.
+        </p>
+      )}
       {messages.map((msg) =>
         renderMessage(msg.text, msg.sender, msg.id, msg.files),
       )}
       {isLoading && (
-        <div style={chatbotStyles.botMessage}>
-          <div style={chatbotStyles.loadingContainer}>
+        <div className="chatbot-message-row">
+          <div
+            className="chatbot-message-bubble chatbot-message-loading"
+            role="status"
+          >
             <LoadingDots />
-            <span style={chatbotStyles.loadingText}>{loadingStatus}</span>
+            {loadingStatus || getChatbotText("generatingMessage")}
           </div>
         </div>
       )}
