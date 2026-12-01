@@ -60,6 +60,40 @@ class FileProcessingError(Exception):
     """Custom exception for file processing errors."""
 
 
+def validate_filename(filename: str) -> None:
+    """
+    Validates that an uploaded filename is safe to enter into prompts
+    and persist in chat memory.
+    
+    Error messages are intentionally generic
+    and never include raw filename to avoid leaking attacker input.
+
+    Args:
+        filename: The name of the file.
+
+    Raises:
+        FileProcessingError: If the filename is unsafe.
+    """
+    if not filename:
+        raise FileProcessingError("Invalid filename: filename must not be empty.")
+
+    if len(filename) > 255:
+        raise FileProcessingError(
+            "Invalid filename: filename exceeds the maximum length of 255 characters."
+        )
+
+    for char in filename:
+        code = ord(char)
+        if code <= 0x1f or 0x7f <= code <= 0x9f:
+            raise FileProcessingError(
+                "Invalid filename: control characters are not allowed."
+            )
+        if char in '<>"/\\':
+            raise FileProcessingError(
+                "Invalid filename: forbidden characters are not allowed."
+            )
+
+
 def get_file_extension(filename: str) -> str:
     """
     Extracts the file extension from a filename.
@@ -355,6 +389,7 @@ def process_uploaded_file(content: bytes, filename: str) -> dict:
     Raises:
         FileProcessingError: If the file type is not supported or processing fails.
     """
+    validate_filename(filename)
     logger.info("Processing uploaded file: %s (%d bytes)", filename, len(content))
 
     if not is_supported_file(filename):
