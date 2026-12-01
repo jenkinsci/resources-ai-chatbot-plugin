@@ -13,6 +13,7 @@ import json
 import logging
 import asyncio
 import os
+from contextlib import aclosing
 
 # =========================
 # Third-party imports
@@ -47,6 +48,7 @@ from api.models.schemas import (
     ProviderMetadata,
     ProvidersResponse,
 )
+from api.models.llm_provider import LLMProvider
 from api.config.providers import load_provider_catalog
 from api.services.chat_service import (
     get_chatbot_reply,
@@ -87,6 +89,43 @@ except ImportError:
     logger.warning("Retrieval not available - limited functionality")
 
 router = APIRouter()
+
+
+async def _stream_reply(
+    websocket: WebSocket,
+    session_id: str,
+    user_message: str,
+    provider: LLMProvider,
+) -> None:
+    """Stream one reply, then send the end marker or a safe error."""
+    generation_failed = False
+    with provider_manager.activate_provider(provider):
+        async with aclosing(
+            get_chatbot_reply_stream(session_id, user_message)
+        ) as stream:
+            while True:
+                try:
+                    token = await anext(stream)
+                except StopAsyncIteration:
+                    break
+                except Exception:  # pylint: disable=broad-exception-caught
+                    logger.exception(
+                        "WebSocket generation failed for session %s",
+                        session_id,
+                    )
+                    generation_failed = True
+                    break
+
+                await websocket.send_text(json.dumps({"token": token}))
+
+    if generation_failed:
+        await websocket.send_text(
+            json.dumps({"error": "Unable to generate a response."})
+        )
+        return
+
+    await websocket.send_text(json.dumps({"end": True}))
+    asyncio.create_task(asyncio.to_thread(persist_session, session_id))
 
 
 async def _process_uploaded_files(
@@ -226,14 +265,7 @@ async def chatbot_stream(websocket: WebSocket, session_id: str):
                 continue
 
             try:
-                with provider_manager.activate(provider_id):
-                    async for token in get_chatbot_reply_stream(
-                        session_id,
-                        user_message,
-                    ):
-                        await websocket.send_text(
-                            json.dumps({"token": token})
-                        )
+                provider = provider_manager.resolve(provider_id)
             except ValueError as exc:
                 logger.error(
                     "WebSocket provider error for session %s: %s",
@@ -246,11 +278,7 @@ async def chatbot_stream(websocket: WebSocket, session_id: str):
                 )
                 continue
 
-            await websocket.send_text(
-                json.dumps({"end": True})
-            )
-
-            asyncio.create_task(asyncio.to_thread(persist_session, session_id))
+            await _stream_reply(websocket, session_id, user_message, provider)
 
     except WebSocketDisconnect:
         logger.info(
@@ -271,9 +299,13 @@ async def chatbot_stream(websocket: WebSocket, session_id: str):
                     {"error": "An unexpected error occurred."}
                 )
             )
-        except Exception:  # pylint: disable=broad-exception-caught
-            # Connection already closed
-            pass
+        except (WebSocketDisconnect, RuntimeError, OSError):
+            logger.debug("Unable to send WebSocket error frame", exc_info=True)
+        finally:
+            try:
+                await websocket.close(code=1011)
+            except (WebSocketDisconnect, RuntimeError, OSError):
+                logger.debug("Unable to close WebSocket", exc_info=True)
 
 
 # =========================

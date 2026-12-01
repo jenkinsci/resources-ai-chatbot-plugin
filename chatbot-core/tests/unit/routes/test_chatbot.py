@@ -1,5 +1,13 @@
 """Unit Tests for FastAPI routes."""
 
+import asyncio
+import json
+from unittest.mock import AsyncMock
+
+import pytest
+from fastapi import WebSocketDisconnect
+
+from api.routes.chatbot import chatbot_stream
 from api.config.providers import ProviderDefinition
 from api.services.file_service import FileProcessingError
 
@@ -272,19 +280,20 @@ def test_websocket_valid_json_streams_response(
 
 
 def test_websocket_provider_error_hides_exception_details(
-    client, mock_session_exists, mock_get_chatbot_reply_stream
+    client, mock_session_exists, mock_get_chatbot_reply_stream, mocker
 ):
     """Provider failures return a safe error without exception details."""
     mock_session_exists.return_value = True
-    mock_get_chatbot_reply_stream.side_effect = ValueError(
-        "provider secret or internal detail"
+    mocker.patch(
+        "api.routes.chatbot.provider_manager.resolve",
+        side_effect=ValueError("provider secret"),
     )
-
     with client.websocket_connect("/sessions/test-session-id/stream") as ws:
         ws.send_json({"message": "Request"})
         error = ws.receive_json()
         assert error == {"error": "Unable to generate a response."}
         assert "provider secret" not in str(error)
+    mock_get_chatbot_reply_stream.assert_not_called()
 
 
 def test_websocket_activates_selected_provider(
@@ -297,14 +306,19 @@ def test_websocket_activates_selected_provider(
         yield "response"
 
     mock_get_chatbot_reply_stream.side_effect = fake_stream
-    activate = mocker.patch("api.routes.chatbot.provider_manager.activate")
-
+    selected = object()
+    resolve = mocker.patch(
+        "api.routes.chatbot.provider_manager.resolve", return_value=selected
+    )
+    activate = mocker.patch(
+        "api.routes.chatbot.provider_manager.activate_provider"
+    )
     with client.websocket_connect("/sessions/test-session-id/stream") as ws:
         ws.send_json({"message": "Hello", "provider": "groq"})
         assert ws.receive_json() == {"token": "response"}
         assert ws.receive_json() == {"end": True}
-
-    activate.assert_called_once_with("groq")
+    resolve.assert_called_once_with("groq")
+    activate.assert_called_once_with(selected)
     activate.return_value.__exit__.assert_called_once()
 
 
@@ -387,3 +401,91 @@ def test_websocket_persist_session_called_after_streaming(
         ws.receive_json()  # end marker
 
     mock_persist_session.assert_called_with("test-session-id")
+
+
+@pytest.mark.parametrize("exception_type", [RuntimeError, ValueError])
+@pytest.mark.parametrize("partial", [False, True])
+def test_websocket_generation_error_stays_alive(
+    client,
+    mock_session_exists,
+    mock_get_chatbot_reply_stream,
+    exception_type,
+    partial,
+):
+    """Generation errors leave the WebSocket ready for another message."""
+    mock_session_exists.return_value = True
+
+    async def fake_stream(_session_id, message):
+        if message == "fail":
+            if partial:
+                yield "partial-token"
+            raise exception_type("Internal generation failure")
+        yield "reply-token"
+
+    mock_get_chatbot_reply_stream.side_effect = fake_stream
+    with client.websocket_connect("/sessions/test-session-id/stream") as ws:
+        ws.send_json({"message": "fail"})
+        if partial:
+            assert ws.receive_json() == {"token": "partial-token"}
+        assert ws.receive_json() == {"error": "Unable to generate a response."}
+        ws.send_json({"message": "Hello"})
+        assert ws.receive_json() == {"token": "reply-token"}
+        assert ws.receive_json() == {"end": True}
+
+
+def test_websocket_disconnect_during_stream(
+    mock_session_exists, mock_get_chatbot_reply_stream, mock_persist_session
+):
+    """Disconnecting during output closes the generator without persisting."""
+    mock_session_exists.return_value = True
+    closed = False
+
+    async def fake_stream(_session_id, _message):
+        nonlocal closed
+        try:
+            yield "first-token"
+            yield "second-token"
+        finally:
+            closed = True
+
+    mock_get_chatbot_reply_stream.side_effect = fake_stream
+    websocket = AsyncMock()
+    websocket.receive_text.side_effect = [
+        json.dumps({"message": "Hello"}),
+        WebSocketDisconnect(1000),
+    ]
+    websocket.send_text.side_effect = WebSocketDisconnect(1006)
+
+    async def run():
+        await chatbot_stream(websocket, "test-session-id")
+        assert closed
+
+    asyncio.run(run())
+    websocket.send_text.assert_awaited_once_with(
+        json.dumps({"token": "first-token"})
+    )
+    websocket.receive_text.assert_awaited_once()
+    websocket.close.assert_not_awaited()
+    mock_persist_session.assert_not_called()
+
+
+@pytest.mark.parametrize("error_send_fails", [False, True])
+def test_websocket_unexpected_error_closes_connection(
+    mock_session_exists,
+    mock_get_chatbot_reply_stream,
+    mock_persist_session,
+    error_send_fails,
+):
+    """Unexpected errors send a safe frame and close the connection."""
+    mock_session_exists.return_value = True
+    websocket = AsyncMock()
+    websocket.receive_text.side_effect = RuntimeError("Unexpected receive failure")
+    if error_send_fails:
+        websocket.send_text.side_effect = RuntimeError("Unable to send error frame")
+    asyncio.run(chatbot_stream(websocket, "test-session-id"))
+    websocket.send_text.assert_awaited_once_with(
+        json.dumps({"error": "An unexpected error occurred."})
+    )
+    websocket.close.assert_awaited_once_with(code=1011)
+    mock_get_chatbot_reply_stream.assert_not_called()
+    mock_persist_session.assert_not_called()
