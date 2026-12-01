@@ -175,6 +175,24 @@ def test_get_history_with_messages(client, mock_llm_provider, mock_get_relevant_
     assert data["messages"][1]["content"] == "Bot reply"
 
 
+def test_llm_failure_is_not_saved_to_history(
+    client, mock_llm_provider, mock_get_relevant_documents
+):
+    """Should return the fallback reply without saving the failed turn."""
+    mock_llm_provider.generate.side_effect = RuntimeError("provider failure")
+    mock_get_relevant_documents.return_value = get_relevant_documents_output()
+
+    session_id = client.post("/sessions").json()["session_id"]
+    response = client.post(f"/sessions/{session_id}/message", json={"message": "Hello"})
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "reply": "Sorry, I'm having trouble generating a response right now."
+    }
+    history = client.get(f"/sessions/{session_id}/message").json()
+    assert history["messages"] == []
+
+
 def test_get_history_nonexistent_session(client):
     """Should return 404 when retrieving history of a non-existent session."""
     response = client.get("/sessions/nonexistent-session/message")
