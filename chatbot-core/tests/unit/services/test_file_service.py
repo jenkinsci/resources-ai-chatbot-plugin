@@ -1,6 +1,7 @@
 """Unit tests for file_service module."""
 
 import base64
+import codecs
 import pytest
 from api.services.file_service import (
     get_file_extension,
@@ -231,6 +232,26 @@ class TestProcessTextFile:
         content = "Héllo, Wörld!".encode("latin-1")
         result = process_text_file(content, "test.txt")
         assert "Héllo" in result
+
+    def test_decodes_even_length_latin1_content(self):
+        """Test that even-length Latin-1 bytes are not decoded as UTF-16."""
+        content = "Héllo, Wörld!!".encode("latin-1")
+        assert len(content) % 2 == 0
+        assert process_text_file(content, "test.txt") == "Héllo, Wörld!!"
+
+    def test_decodes_cp1252_smart_quotes(self):
+        """Test that cp1252 smart quotes are decoded correctly."""
+        content = "He said \u201chi\u201d".encode("cp1252")
+        assert process_text_file(content, "test.txt") == "He said \u201chi\u201d"
+
+    @pytest.mark.parametrize("bom, codec", [
+        (codecs.BOM_UTF16_LE, "utf-16-le"),
+        (codecs.BOM_UTF16_BE, "utf-16-be"),
+    ])
+    def test_decodes_utf16_with_bom(self, bom, codec):
+        """Test that UTF-16 content with a BOM is still decoded."""
+        content = bom + "Hello, 世界".encode(codec)
+        assert process_text_file(content, "test.txt") == "Hello, 世界"
 
     def test_truncates_long_content(self):
         """Test that long content is truncated."""
