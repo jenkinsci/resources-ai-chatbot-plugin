@@ -13,7 +13,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "docx": "^9.7.1",
+    "docx": "^9.16.1",
     "jspdf": "^4.2.1",
     "lucide-react": "^1.64.0",
     "react": "^19.2.8",
