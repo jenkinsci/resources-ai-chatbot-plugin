@@ -1,10 +1,16 @@
 """Unit tests for chat service logic."""
 
+import asyncio
 import logging
 from unittest.mock import MagicMock
 import pytest
 from api.services import chat_service
-from api.services.chat_service import generate_answer, get_chatbot_reply, retrieve_context
+from api.services.chat_service import (
+    generate_answer,
+    get_chatbot_reply,
+    get_chatbot_reply_stream,
+    retrieve_context,
+)
 from api.config.loader import CONFIG
 
 
@@ -134,6 +140,82 @@ def test_generate_answer_error_logs_sanitized_prompt(mock_llm_provider, caplog):
     assert sensitive_prompt not in caplog.text
     assert "LLM generation failed" in caplog.text
     assert "api_key=[REDACTED]" in caplog.text
+
+
+FALLBACK_REPLY = "Sorry, I'm having trouble generating a response right now."
+
+
+def test_get_chatbot_reply_llm_failure_skips_memory(
+    mock_get_session,
+    mock_retrieve_context,
+    mock_prompt_builder,
+    mock_llm_provider
+):
+    """On provider failure the fallback is returned but the turn is not saved."""
+    mock_chat_memory = MagicMock()
+    mock_get_session.return_value.chat_memory = mock_chat_memory
+    mock_retrieve_context.return_value = "Context"
+    mock_prompt_builder.return_value = "Built prompt"
+    mock_llm_provider.generate.side_effect = RuntimeError("provider failure")
+
+    response = get_chatbot_reply("session-id", "Query for the LLM")
+
+    assert response.reply == FALLBACK_REPLY
+    mock_chat_memory.add_user_message.assert_not_called()
+    mock_chat_memory.add_ai_message.assert_not_called()
+
+
+def _run_stream(mocker, mock_llm_provider, tokens, error=None):
+    """Run get_chatbot_reply_stream against a fake provider stream."""
+    mock_chat_memory = MagicMock()
+    session = MagicMock(chat_memory=mock_chat_memory)
+    mocker.patch(
+        "api.services.chat_service.get_session_async",
+        new=mocker.AsyncMock(return_value=session))
+    mocker.patch("api.services.chat_service.retrieve_context", return_value="Context")
+    mocker.patch("api.services.chat_service.build_prompt", return_value="Built prompt")
+
+    async def fake_stream(**_kwargs):
+        for token in tokens:
+            yield token
+        if error is not None:
+            raise error
+
+    mock_llm_provider.generate_stream = fake_stream
+
+    async def collect():
+        return [token async for token in get_chatbot_reply_stream("session-id", "Query")]
+
+    return asyncio.run(collect()), mock_chat_memory
+
+
+def test_get_chatbot_reply_stream_saves_successful_reply(mocker, mock_llm_provider):
+    """A completed stream saves the full reply to memory."""
+    tokens, chat_memory = _run_stream(mocker, mock_llm_provider, ["Hello", " there"])
+
+    assert tokens == ["Hello", " there"]
+    chat_memory.add_user_message.assert_called_once_with("Query")
+    chat_memory.add_ai_message.assert_called_once_with("Hello there")
+
+
+def test_get_chatbot_reply_stream_llm_failure_skips_memory(mocker, mock_llm_provider):
+    """A stream that fails before any token yields the fallback and saves nothing."""
+    tokens, chat_memory = _run_stream(
+        mocker, mock_llm_provider, [], RuntimeError("provider failure"))
+
+    assert tokens == [FALLBACK_REPLY]
+    chat_memory.add_user_message.assert_not_called()
+    chat_memory.add_ai_message.assert_not_called()
+
+
+def test_get_chatbot_reply_stream_partial_failure_skips_memory(mocker, mock_llm_provider):
+    """Partial tokens followed by a failure are streamed but not saved."""
+    tokens, chat_memory = _run_stream(
+        mocker, mock_llm_provider, ["Partial", " answer"], RuntimeError("dropped"))
+
+    assert tokens == ["Partial", " answer", FALLBACK_REPLY]
+    chat_memory.add_user_message.assert_not_called()
+    chat_memory.add_ai_message.assert_not_called()
 
 
 def test_retrieve_context_with_placeholders(mock_get_relevant_documents):
