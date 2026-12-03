@@ -1,40 +1,16 @@
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, within } from "@testing-library/react";
 import { getChatbotText } from "../data/chatbotTexts";
 import { Header } from "../components/Header";
 import type { Message } from "../model/Message";
-import type { ProviderMetadata } from "../api/chatbot";
 
 const mockMessages: Message[] = [];
-const mockProviders: ProviderMetadata[] = [
-  {
-    id: "local",
-    label: "Local Mistral Model",
-    model: "llama.cpp",
-    configured: true,
-  },
-  {
-    id: "groq",
-    label: "Groq API",
-    model: "groq/llama-3.1-8b-instant",
-    configured: true,
-  },
-  {
-    id: "gemini",
-    label: "Gemini API",
-    model: "gemini/gemini-3.5-flash-lite",
-    configured: false,
-  },
-];
-
 describe("Header Component", () => {
   const mockOpenSideBar = jest.fn();
   const mockClearMessages = jest.fn();
-  const mockProviderChange = jest.fn();
 
   beforeEach(() => {
     mockOpenSideBar.mockReset();
     mockClearMessages.mockReset();
-    mockProviderChange.mockReset();
   });
 
   it("always renders the sidebar toggle button", () => {
@@ -123,52 +99,48 @@ describe("Header Component", () => {
     });
     fireEvent.click(clearButton);
 
-    expect(mockClearMessages).toHaveBeenCalledWith("session-1");
+    expect(mockClearMessages).toHaveBeenCalledWith("session-1", clearButton);
   });
 
-  it("selects a configured provider", () => {
+  it("shows all export formats and restores focus on Escape", () => {
     render(
       <Header
-        currentSessionId={null}
+        currentSessionId="session-1"
         openSideBar={mockOpenSideBar}
         clearMessages={mockClearMessages}
         messages={mockMessages}
-        providers={mockProviders}
-        selectedProviderId="local"
-        onProviderChange={mockProviderChange}
       />,
     );
 
-    fireEvent.click(
-      screen.getByRole("button", { name: "Select model provider" }),
-    );
-    fireEvent.click(screen.getByRole("option", { name: "Groq API" }));
-
-    expect(mockProviderChange).toHaveBeenCalledWith("groq");
+    const exportButton = screen.getByRole("button", { name: "Export chat" });
+    fireEvent.click(exportButton);
+    const formats = screen.getByRole("group", { name: "Export formats" });
+    expect(within(formats).getAllByRole("button")).toHaveLength(4);
+    const markdown = within(formats).getByRole("button", { name: /Markdown/ });
+    fireEvent.keyDown(markdown, { key: "Escape" });
+    expect(formats).not.toBeInTheDocument();
+    expect(exportButton).toHaveFocus();
   });
 
-  it("does not select an unconfigured provider", () => {
+  it("shows connection details on focus and dismisses them on Escape", () => {
     render(
       <Header
         currentSessionId={null}
+        isBackendConnected
+        localModelUnavailable
         openSideBar={mockOpenSideBar}
         clearMessages={mockClearMessages}
         messages={mockMessages}
-        providers={mockProviders}
-        selectedProviderId="local"
-        onProviderChange={mockProviderChange}
       />,
     );
 
-    fireEvent.click(
-      screen.getByRole("button", { name: "Select model provider" }),
+    const status = screen.getByRole("status");
+    expect(status).toHaveTextContent("Local model unavailable");
+    fireEvent.focus(status);
+    expect(screen.getByRole("tooltip")).toHaveTextContent(
+      "Jenkinsfile checks still work",
     );
-
-    fireEvent.click(
-      screen.getByRole("option", {
-        name: "Gemini API, API key not configured",
-      }),
-    );
-    expect(mockProviderChange).not.toHaveBeenCalled();
+    fireEvent.keyDown(status, { key: "Escape" });
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
   });
 });

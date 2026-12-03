@@ -1,13 +1,14 @@
-import { useRef } from "react";
+import { useRef, type ReactNode } from "react";
 import { getChatbotText } from "../data/chatbotTexts";
 import { chatbotStyles } from "../styles/styles";
 import {
   Paperclip,
   Image as ImageIcon,
   File,
-  Send,
-  CircleStop,
+  ArrowUp,
+  Square,
   Wrench,
+  X,
 } from "lucide-react";
 
 /**
@@ -17,6 +18,7 @@ export interface InputProps {
   input: string;
   setInput: (value: string) => void;
   onSend: () => void;
+  modelPicker?: ReactNode;
   /** Optional: files attached to the message */
   attachedFiles?: File[];
   /** Optional: callback when files are attached */
@@ -46,6 +48,7 @@ export const Input = ({
   input,
   setInput,
   onSend,
+  modelPicker,
   attachedFiles = [],
   onFilesAttached,
   onFileRemoved,
@@ -121,7 +124,7 @@ export const Input = ({
   const canSend = input.trim() || attachedFiles.length > 0;
 
   return (
-    <div style={chatbotStyles.inputWrapper}>
+    <div className="chatbot-composer-footer">
       {showBuildFailureAction && onAnalyzeBuild && (
         <div style={chatbotStyles.buildFailureActionBar}>
           <button
@@ -156,104 +159,94 @@ export const Input = ({
           </button>
         </div>
       )}
-      {/* Attached files preview */}
-      {attachedFiles.length > 0 && (
-        <div style={chatbotStyles.attachedFilesContainer}>
-          {attachedFiles.map((file, index) => (
-            <div
-              key={`${file.name}-${index}`}
-              style={chatbotStyles.attachedFileChip}
-            >
-              <span style={chatbotStyles.attachedFileName}>
+      <div className="chatbot-input">
+        {attachedFiles.length > 0 && (
+          <div className="chatbot-composer-files">
+            {attachedFiles.map((file, index) => (
+              <div
+                key={`${file.name}-${index}`}
+                className="chatbot-composer-file"
+              >
                 {file.type.startsWith("image/") ? (
-                  <span
-                    data-testid="file-icon-image"
-                    style={chatbotStyles.attachedFilePreviewIcon}
-                  >
-                    <ImageIcon size={14} />
-                  </span>
+                  <ImageIcon size={14} data-testid="file-icon-image" />
                 ) : (
-                  <span
-                    data-testid="file-icon-document"
-                    style={chatbotStyles.attachedFilePreviewIcon}
+                  <File size={14} data-testid="file-icon-document" />
+                )}
+                <span className="chatbot-composer-filename" title={file.name}>
+                  {file.name}
+                </span>
+                <small>{formatFileSize(file.size)}</small>
+                {onFileRemoved && (
+                  <button
+                    type="button"
+                    onClick={() => onFileRemoved(index)}
+                    title="Remove file"
+                    aria-label={`Remove ${file.name}`}
                   >
-                    <File size={14} />
-                  </span>
-                )}{" "}
-                {file.name}
-              </span>
-              <span style={chatbotStyles.attachedFileSize}>
-                ({formatFileSize(file.size)})
-              </span>
-              {onFileRemoved && (
-                <button
-                  onClick={() => onFileRemoved(index)}
-                  style={chatbotStyles.removeFileButton}
-                  title="Remove file"
-                >
-                  ×
-                </button>
-              )}
-            </div>
-          ))}
-        </div>
-      )}
-
-      <div style={chatbotStyles.inputContainer}>
-        {/* Hidden file input */}
+                    <X size={14} />
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
         {enableFileUpload && (
           <input
             ref={fileInputRef}
             type="file"
             multiple
             onChange={handleFileSelect}
-            style={{ display: "none" }}
+            hidden
             accept=".txt,.log,.md,.json,.xml,.yaml,.yml,.py,.js,.ts,.tsx,.java,.groovy,.sh,.png,.jpg,.jpeg,.gif,.webp,.bmp"
             aria-label="Upload files"
           />
         )}
 
-        {/* Attach button */}
-        {enableFileUpload && onFilesAttached && (
-          <button
-            onClick={handleAttachClick}
-            style={chatbotStyles.attachButton}
-            title="Attach files"
-          >
-            <Paperclip size={16} />
-          </button>
-        )}
-
         <textarea
+          className="chatbot-composer-textarea"
+          rows={1}
           value={input}
           placeholder={getChatbotText("placeholder")}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={handleKeyDown}
-          style={{
-            ...chatbotStyles.input,
-            width: enableFileUpload && onFilesAttached ? "75%" : "85%",
-          }}
+          aria-label="Chat message"
         />
-        {isLoading && onCancel ? (
-          <button
-            type="button"
-            onClick={onCancel}
-            style={chatbotStyles.sendButton("x")}
-            aria-label="Cancel"
-            title="Cancel message"
-          >
-            <CircleStop size={20} />
-          </button>
-        ) : (
-          <button
-            onClick={onSend}
-            disabled={!canSend}
-            aria-label="Send"
-            style={chatbotStyles.sendButton(canSend ? "x" : "")}
-          >
-            <Send size={20} />
-          </button>
-        )}
+        <div className="chatbot-composer-actions">
+          {enableFileUpload && onFilesAttached && (
+            <button
+              type="button"
+              onClick={handleAttachClick}
+              className="chatbot-composer-attach"
+              aria-label="Attach files"
+              title="Attach files"
+            >
+              <Paperclip size={17} />
+            </button>
+          )}
+          {modelPicker}
+          {isLoading && onCancel ? (
+            <button
+              type="button"
+              onClick={onCancel}
+              className="chatbot-composer-submit"
+              aria-label="Cancel"
+              title="Cancel message"
+            >
+              <Square size={12} fill="currentColor" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onSend}
+              disabled={!canSend}
+              className="chatbot-composer-submit"
+              aria-label="Send"
+              title="Send"
+            >
+              <ArrowUp size={19} strokeWidth={2.5} />
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );

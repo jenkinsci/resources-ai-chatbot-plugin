@@ -7,7 +7,7 @@ clients and the chatbot API endpoints.
 
 from enum import Enum
 from typing import List, Optional
-from pydantic import BaseModel, field_validator, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 class FileType(str, Enum):
@@ -195,6 +195,34 @@ class MessageHistoryResponse(BaseModel):
     """
     session_id: str
     messages: List[MessageItem]
+
+class PipelineValidateRequest(BaseModel):
+    """Request containing a Jenkins pipeline script to validate."""
+
+    pipeline_content: str
+
+    @field_validator("pipeline_content")
+    @classmethod
+    def content_must_not_be_empty(cls, v):
+        """Validate that pipeline content is not empty."""
+        if not v.strip():
+            raise ValueError("Pipeline content cannot be empty.")
+        return v
+
+
+class PipelineValidateResponse(BaseModel):
+    """Best-effort structural report for a Jenkinsfile."""
+
+    is_valid: bool = Field(description=(
+        "Whether the structural checks found no errors. "
+        "Jenkins compatibility and runtime behavior are outside this check."
+    ))
+    pipeline_type: str
+    errors: List[str]
+    warnings: List[str]
+    suggestions: List[str]
+    stages: List[str]
+
 
 class QueryType(Enum):
     """
