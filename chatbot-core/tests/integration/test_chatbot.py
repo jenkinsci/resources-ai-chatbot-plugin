@@ -1,5 +1,7 @@
 """Integration Tests for the chatbot."""
 
+from pathlib import Path
+
 from pydantic import ValidationError
 import pytest
 from api.models.schemas import ChatResponse
@@ -330,3 +332,23 @@ def test_full_file_upload_lifecycle(
     )
     assert failed_upload_resp.status_code == 404
     assert failed_upload_resp.json() == {"detail": "Session not found."}
+
+
+def test_session_file_is_written_to_isolated_directory(
+    client, tmp_path, mock_llm_provider, mock_get_relevant_documents
+):
+    """Should persist the session file in the test tmp directory only.
+
+    Regression test for integration tests writing session files into
+    the real chatbot-core/data/sessions directory.
+    """
+    mock_llm_provider.generate.return_value = "Bot reply"
+    mock_get_relevant_documents.return_value = get_relevant_documents_output()
+
+    session_id = client.post("/sessions").json()["session_id"]
+    response = client.post(f"/sessions/{session_id}/message", json={"message": "Hello"})
+
+    assert response.status_code == 200
+    assert list(tmp_path.rglob(f"{session_id}.json"))
+    real_sessions_dir = Path(__file__).resolve().parents[2] / "data" / "sessions"
+    assert not (real_sessions_dir / f"{session_id}.json").exists()
