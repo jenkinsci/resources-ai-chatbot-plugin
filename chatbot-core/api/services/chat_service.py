@@ -4,7 +4,7 @@ import ast
 import json
 import re
 import inspect
-from typing import AsyncGenerator, List, Optional
+from typing import AsyncGenerator, List, Optional, Tuple
 
 from api.config.loader import CONFIG
 from api.models.embedding_model import EMBEDDING_MODEL
@@ -89,7 +89,8 @@ def get_chatbot_reply(
 ) -> ChatResponse:
     """
     Main chatbot entry point. Retrieves context, constructs a prompt with memory,
-    and generates an LLM response. Also updates the memory with the latest exchange.
+    and generates an LLM response. Also updates the memory with the latest exchange,
+    unless generation failed.
 
     Args:
         session_id (str): The unique ID for the chat session.
@@ -118,7 +119,11 @@ def get_chatbot_reply(
 
     logger.debug("Generating answer with prompt: %s",
                  _sanitize_log_payload(prompt))
-    reply = generate_answer(prompt)
+    reply, succeeded = _generate_answer_with_status(prompt)
+    if not succeeded:
+        logger.warning(
+            "Skipping memory update for session '%s' after LLM failure", session_id)
+        return ChatResponse(reply=reply)
 
     # Format user message with file info for memory
     user_message = _format_user_message_for_memory(user_input, files)
@@ -505,27 +510,40 @@ def generate_answer(prompt: str, max_tokens: Optional[int] = None) -> str:
         prompt (str): The full prompt to send to the LLM.
 
     Returns:
-        str: The model's generated text response.
+        str: The model's generated text response, or a fallback message on failure.
+    """
+    reply, _ = _generate_answer_with_status(prompt, max_tokens)
+    return reply
+
+
+def _generate_answer_with_status(
+        prompt: str, max_tokens: Optional[int] = None) -> Tuple[str, bool]:
+    """
+    Same as generate_answer, but also reports whether generation succeeded.
+
+    Returns:
+        Tuple[str, bool]: The reply (or fallback message) and True if the
+        provider produced it, False if a fallback message was returned.
     """
     provider = get_current_provider() or llm_provider
     if provider is None:
         logger.warning(
             "LLM provider not available - returning fallback response")
-        return "LLM is not available. Please install llama-cpp-python and configure a model."
+        return "LLM is not available. Please install llama-cpp-python and configure a model.", False
     try:
         sanitized_prompt = sanitize_logs(prompt)
         return provider.generate(
             prompt=sanitized_prompt,
-            max_tokens=max_tokens or llm_config["max_tokens"])
+            max_tokens=max_tokens or llm_config["max_tokens"]), True
     except (ImportError, AttributeError) as e:
         logger.error("LLM provider unavailable: %s", e)
-        return "LLM is not available. Please install llama-cpp-python and configure a model."
+        return "LLM is not available. Please install llama-cpp-python and configure a model.", False
     except (ValueError, RuntimeError) as exc:
         logger.error("LLM generation failed: %s",
                      _sanitize_log_payload(repr(exc)))
         logger.debug("Failed prompt payload: %s",
                      _sanitize_log_payload(prompt))
-        return "Sorry, I'm having trouble generating a response right now."
+        return "Sorry, I'm having trouble generating a response right now.", False
     except Exception as exc:  # pylint: disable=broad-except
         logger.error(
             "Unexpected error during LLM generation: %s",
@@ -533,24 +551,26 @@ def generate_answer(prompt: str, max_tokens: Optional[int] = None) -> str:
         )
         logger.debug("Failed prompt payload: %s",
                      _sanitize_log_payload(prompt))
-        return "Sorry, an unexpected error occurred. Please contact support."
+        return "Sorry, an unexpected error occurred. Please contact support.", False
 
 
 async def generate_answer_stream(
-        prompt: str, max_tokens: Optional[int] = None) -> AsyncGenerator[str, None]:
+        prompt: str,
+        max_tokens: Optional[int] = None) -> AsyncGenerator[Tuple[str, bool], None]:
     """
     Generate streaming completion from LLM.
     Args:
         prompt: Full prompt for the model
         max_tokens: Token generation limit
     Yields:
-        str: Individual tokens
+        Tuple[str, bool]: A token and True, or a fallback message and False
+        if generation failed. Nothing is yielded after a fallback message.
     """
     provider = get_current_provider() or llm_provider
     if provider is None:
         logger.warning(
             "LLM provider not available - returning fallback response")
-        yield "LLM is not available. Please install llama-cpp-python and configure a model."
+        yield "LLM is not available. Please install llama-cpp-python and configure a model.", False
         return
     try:
         sanitized_prompt = sanitize_logs(prompt)
@@ -558,16 +578,16 @@ async def generate_answer_stream(
             prompt=sanitized_prompt,
             max_tokens=max_tokens or llm_config["max_tokens"]
         ):
-            yield token
+            yield token, True
     except (ImportError, AttributeError) as e:
         logger.error("LLM provider unavailable: %s", e)
-        yield "LLM is not available. Please install llama-cpp-python and configure a model."
+        yield "LLM is not available. Please install llama-cpp-python and configure a model.", False
     except (ValueError, RuntimeError) as exc:
         logger.error("LLM streaming generation failed: %r", exc, exc_info=True)
-        yield "Sorry, I'm having trouble generating a response right now."
+        yield "Sorry, I'm having trouble generating a response right now.", False
     except Exception:  # pylint: disable=broad-except
         logger.exception("Unexpected error during LLM streaming generation")
-        yield "Sorry, an unexpected error occurred. Please contact support."
+        yield "Sorry, an unexpected error occurred. Please contact support.", False
 
 
 async def get_chatbot_reply_stream(
@@ -603,9 +623,16 @@ async def get_chatbot_reply_stream(
     )
 
     full_reply = ""
-    async for token in generate_answer_stream(prompt):
+    succeeded = True
+    async for token, ok in generate_answer_stream(prompt):
+        succeeded = succeeded and ok
         full_reply += token
         yield token
+
+    if not succeeded:
+        logger.warning(
+            "Skipping memory update for session '%s' after LLM failure", session_id)
+        return
 
     memory.chat_memory.add_user_message(user_input)
     memory.chat_memory.add_ai_message(full_reply)
