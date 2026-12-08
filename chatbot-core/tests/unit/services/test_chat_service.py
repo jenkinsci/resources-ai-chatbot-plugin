@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import threading
 from unittest.mock import MagicMock
 import pytest
 from api.services import chat_service
@@ -216,6 +217,57 @@ def test_get_chatbot_reply_stream_partial_failure_skips_memory(mocker, mock_llm_
     assert tokens == ["Partial", " answer", FALLBACK_REPLY]
     chat_memory.add_user_message.assert_not_called()
     chat_memory.add_ai_message.assert_not_called()
+
+
+def test_get_chatbot_reply_stream_does_not_block_event_loop(mocker, mock_llm_provider):
+    """retrieve_context runs off the event loop so concurrent coroutines keep running."""
+    mock_chat_memory = MagicMock()
+    session = MagicMock(chat_memory=mock_chat_memory)
+    mocker.patch(
+        "api.services.chat_service.get_session_async",
+        new=mocker.AsyncMock(return_value=session),
+    )
+    mocker.patch("api.services.chat_service.build_prompt", return_value="Built prompt")
+
+    started = threading.Event()
+    allow_finish = threading.Event()
+    loop_ran_during_retrieval = False
+
+    def blocking_retrieve_context(_user_input):
+        started.set()
+        assert allow_finish.wait(timeout=2.0), "event loop was blocked during retrieve_context"
+        return "Context"
+
+    mocker.patch(
+        "api.services.chat_service.retrieve_context",
+        side_effect=blocking_retrieve_context,
+    )
+
+    async def fake_stream(**_kwargs):
+        yield "ok"
+
+    mock_llm_provider.generate_stream = fake_stream
+
+    async def run_concurrently():
+        nonlocal loop_ran_during_retrieval
+
+        async def consume_stream():
+            return [token async for token in get_chatbot_reply_stream("session-id", "Query")]
+
+        async def concurrent_task():
+            nonlocal loop_ran_during_retrieval
+            while not started.is_set():
+                await asyncio.sleep(0.01)
+            loop_ran_during_retrieval = True
+            allow_finish.set()
+
+        tokens, _ = await asyncio.gather(consume_stream(), concurrent_task())
+        return tokens
+
+    tokens = asyncio.run(run_concurrently())
+
+    assert loop_ran_during_retrieval is True
+    assert tokens == ["ok"]
 
 
 def test_retrieve_context_with_placeholders(mock_get_relevant_documents):
