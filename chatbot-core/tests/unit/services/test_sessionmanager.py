@@ -345,3 +345,20 @@ class TestSessionExistsInJson:
         """session_exists_in_json must return False when no file exists."""
         sm, _ = tmp_session
         assert sm.session_exists_in_json(_new_uuid()) is False
+
+
+def test_delete_session_removes_disk_only_session(tmp_session):
+    """delete_session removes a persisted session that is not loaded in memory."""
+    sm, tmp_path = tmp_session
+    session_id = _new_uuid()
+    sm.append_message(session_id, [{"role": "human", "content": "Hello"}])
+    session_file = tmp_path / f"{session_id}.json"
+
+    assert session_file.exists()
+    assert memory.session_exists(session_id) is False
+
+    deleted = memory.delete_session(session_id)
+
+    assert deleted is True
+    assert not session_file.exists()
+    assert memory.session_exists(session_id) is False
