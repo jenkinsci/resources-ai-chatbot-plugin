@@ -8,7 +8,7 @@ clients and the chatbot API endpoints.
 from enum import Enum
 from typing import List, Optional
 from pydantic import BaseModel, field_validator, model_validator
-
+from api.config.loader import get_max_message_length
 
 class FileType(str, Enum):
     """Enum representing supported file types."""
@@ -42,6 +42,7 @@ class ChatRequest(BaseModel):
 
     Validation:
         - Rejects messages that are empty.
+        - Rejects messages longer than the configured maximum length.
     """
     message: str
     provider: str = "local"
@@ -51,6 +52,15 @@ class ChatRequest(BaseModel):
         """Validator that checks that a message is not empty."""
         if not v.strip():
             raise ValueError("Message cannot be empty.")
+        return v
+
+
+    @field_validator("message")
+    def message_must_not_exceed_max_length(cls, v): # pylint: disable=no-self-argument
+        """Validator that checks that a message is within the allowed length."""
+        max_length = get_max_message_length()
+        if len(v) > max_length:
+            raise ValueError(f"Message cannot exceed {max_length} characters.")
         return v
 
 
