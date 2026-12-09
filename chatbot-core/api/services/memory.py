@@ -138,17 +138,15 @@ def delete_session(session_id: str) -> bool:
     session_id (str): The session identifier.
 
     Returns:
-        bool: True if the session existed and was deleted, False otherwise.
+        bool: True if the session was removed from memory or from disk, False otherwise.
     """
     with _lock:
         if session_id is None:
             return True
         in_memory_deleted = _sessions.pop(session_id, None) is not None
 
-    if in_memory_deleted:
-        delete_session_file(session_id)
-
-    return in_memory_deleted
+    persisted_deleted = delete_session_file(session_id)
+    return in_memory_deleted or persisted_deleted
 
 
 def session_exists(session_id: str) -> bool:
