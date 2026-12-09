@@ -513,3 +513,56 @@ def test_get_chatbot_reply_multiple_file_attachments(
 
     assert isinstance(response, ChatResponse)
     assert response.reply == "Multi-file reply"
+
+
+def test_get_sub_queries_strips_and_drops_blank_strings(mocker):
+    """A list of strings is trimmed and empty items are dropped."""
+    mocker.patch(
+        "api.services.chat_service.generate_answer",
+        return_value='[" install git ", "", "configure a job"]',
+    )
+
+    # pylint: disable=protected-access
+    assert chat_service._get_sub_queries("how do I use Jenkins?") == [
+        "install git",
+        "configure a job",
+    ]
+
+
+def test_get_sub_queries_falls_back_when_items_are_not_strings(mocker):
+    """Non-string items do not crash and the original query is kept."""
+    mocker.patch(
+        "api.services.chat_service.generate_answer",
+        return_value="[1, None]",
+    )
+
+    # pylint: disable=protected-access
+    assert chat_service._get_sub_queries("how do I use Jenkins?") == [
+        "how do I use Jenkins?"
+    ]
+
+
+def test_get_sub_queries_falls_back_when_payload_is_not_a_list(mocker):
+    """A parsed dict is not treated as a list of sub-queries."""
+    mocker.patch(
+        "api.services.chat_service.generate_answer",
+        return_value="{'query': 'git'}",
+    )
+
+    # pylint: disable=protected-access
+    assert chat_service._get_sub_queries("how do I use Jenkins?") == [
+        "how do I use Jenkins?"
+    ]
+
+
+def test_get_sub_queries_falls_back_when_every_item_is_blank(mocker):
+    """A list of blank strings falls back to the original query."""
+    mocker.patch(
+        "api.services.chat_service.generate_answer",
+        return_value='["  ", ""]',
+    )
+
+    # pylint: disable=protected-access
+    assert chat_service._get_sub_queries("how do I use Jenkins?") == [
+        "how do I use Jenkins?"
+    ]

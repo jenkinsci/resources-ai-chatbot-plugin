@@ -266,15 +266,37 @@ def _get_sub_queries(query: str) -> List[str]:
     queries_string = generate_answer(prompt, max_tokens=len(query) * 2)
 
     try:
-        queries = ast.literal_eval(queries_string)
+        parsed = ast.literal_eval(queries_string)
     except (ValueError, TypeError, SyntaxError, MemoryError, RecursionError):
         logger.warning(
             "Error in parsing sub-queries. Falling back to single query mode.")
         logger.debug("Failed sub-query payload: %s",
                      _sanitize_log_payload(queries_string))
-        queries = [query]
+        return [query]
 
-    queries = [q.strip() for q in queries]
+    if not isinstance(parsed, (list, tuple)):
+        logger.warning(
+            "Sub-query payload was not a list. Falling back to single query mode.")
+        logger.debug("Failed sub-query payload: %s",
+                     _sanitize_log_payload(queries_string))
+        return [query]
+
+    queries = []
+    for item in parsed:
+        if not isinstance(item, str):
+            logger.warning(
+                "Sub-query item was not text. Falling back to single query mode.")
+            logger.debug("Failed sub-query payload: %s",
+                         _sanitize_log_payload(queries_string))
+            return [query]
+        stripped = item.strip()
+        if stripped:
+            queries.append(stripped)
+
+    if not queries:
+        logger.warning(
+            "Sub-query list was empty. Falling back to single query mode.")
+        return [query]
 
     return queries
 
