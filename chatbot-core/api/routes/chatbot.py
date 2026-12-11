@@ -18,6 +18,7 @@ import os
 # Third-party imports
 # =========================
 from typing import List, Optional
+from pydantic import ValidationError
 from fastapi import (
     APIRouter,
     HTTPException,
@@ -217,6 +218,17 @@ async def chatbot_stream(websocket: WebSocket, session_id: str):
             provider_id = message_data.get("provider", "local")
 
             if not user_message:
+                continue
+
+            # Apply the same message rules as the REST endpoint.
+            try:
+                ChatRequest(message=user_message)
+            except ValidationError:
+                await websocket.send_text(
+                    json.dumps(
+                        {"error": "Invalid message. Expected a non-empty string."}
+                    )
+                )
                 continue
 
             if not isinstance(provider_id, str):
