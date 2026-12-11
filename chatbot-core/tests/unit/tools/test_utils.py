@@ -6,6 +6,7 @@ from api.tools.utils import (
     make_placeholder_replacer,
     filter_retrieved_data,
     get_default_tools_call,
+    validate_tool_calls,
     extract_chunks_content,
     get_inverted_scores,
     extract_top_chunks,
@@ -114,6 +115,63 @@ class TestGetDefaultToolsCall:
         plugin_call = next(call for call in calls if call["tool"] == "search_plugin_docs")
 
         assert plugin_call["params"]["plugin_name"] is None
+
+    def test_hybrid_tools_include_keywords(self):
+        """Test that hybrid search tools get keywords and Stack Overflow does not."""
+        calls = get_default_tools_call("install jenkins")
+        by_tool = {call["tool"]: call["params"] for call in calls}
+
+        for tool in (
+            "search_jenkins_docs",
+            "search_plugin_docs",
+            "search_community_threads",
+        ):
+            assert by_tool[tool]["keywords"] == "install jenkins"
+
+        assert "keywords" not in by_tool["search_stackoverflow_threads"]
+
+
+class TestValidateToolCalls:
+    """Tests for tool-call validation against the real tool signatures."""
+
+    def test_accepts_default_fallback_payload(self):
+        """Test that the fallback payload matches the tool contract."""
+        logger = MagicMock()
+
+        assert validate_tool_calls(get_default_tools_call("install jenkins"), logger) is True
+        logger.warning.assert_not_called()
+
+    def test_accepts_plugin_name_none(self):
+        """Test that plugin docs may be searched without a plugin name."""
+        logger = MagicMock()
+        calls = [{
+            "tool": "search_plugin_docs",
+            "params": {
+                "plugin_name": None,
+                "query": "git plugin",
+                "keywords": "git plugin",
+            },
+        }]
+
+        assert validate_tool_calls(calls, logger) is True
+        logger.warning.assert_not_called()
+
+    def test_rejects_missing_keywords_without_raising(self):
+        """Test that a hybrid tool call without keywords is rejected."""
+        logger = MagicMock()
+        calls = [{
+            "tool": "search_jenkins_docs",
+            "params": {"query": "git plugin"},
+        }]
+
+        assert validate_tool_calls(calls, logger) is False
+
+    def test_rejects_non_dict_params_without_raising(self):
+        """Test that params which are not a dict are rejected."""
+        logger = MagicMock()
+        calls = [{"tool": "search_community_threads", "params": "git plugin"}]
+
+        assert validate_tool_calls(calls, logger) is False
 
 
 class TestExtractChunksContent:
