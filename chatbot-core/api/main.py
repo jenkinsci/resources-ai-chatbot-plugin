@@ -102,7 +102,6 @@ async def health_check():
     try:
         # pylint: disable=import-outside-toplevel
         from api.models.llama_cpp_provider import llm_provider
-        # The provider object exists even when llama-cpp is missing; only the model matters.
         llm_available = llm_provider is not None and llm_provider.llm is not None
     except Exception:  # pylint: disable=broad-except
         pass
