@@ -102,7 +102,7 @@ async def health_check():
     try:
         # pylint: disable=import-outside-toplevel
         from api.models.llama_cpp_provider import llm_provider
-        llm_available = llm_provider is not None
+        llm_available = llm_provider is not None and llm_provider.llm is not None
     except Exception:  # pylint: disable=broad-except
         pass
 
