@@ -1,11 +1,16 @@
 """Unit tests for api/tools/utils.py."""
 
+import inspect
 from unittest.mock import MagicMock, patch
 
+import pytest
+
+from api.tools.tools import TOOL_REGISTRY
 from api.tools.utils import (
     make_placeholder_replacer,
     filter_retrieved_data,
     get_default_tools_call,
+    validate_tool_calls,
     extract_chunks_content,
     get_inverted_scores,
     extract_top_chunks,
@@ -114,6 +119,144 @@ class TestGetDefaultToolsCall:
         plugin_call = next(call for call in calls if call["tool"] == "search_plugin_docs")
 
         assert plugin_call["params"]["plugin_name"] is None
+
+    def test_passes_keywords_to_tools_that_require_them(self):
+        """Test that the hybrid search tools get the query as their keywords."""
+        calls = get_default_tools_call("install jenkins")
+        keywords = {call["tool"]: call["params"].get("keywords") for call in calls}
+
+        assert keywords == {
+            "search_jenkins_docs": "install jenkins",
+            "search_plugin_docs": "install jenkins",
+            "search_stackoverflow_threads": None,
+            "search_community_threads": "install jenkins",
+        }
+
+    def test_default_calls_pass_validation(self):
+        """Test that the fallback tool calls respect the tool call contract."""
+        assert validate_tool_calls(get_default_tools_call("install jenkins"), MagicMock())
+
+    def test_default_calls_match_tool_function_signatures(self):
+        """Test that every default call can be made with the registered tool function."""
+        for call in get_default_tools_call("install jenkins"):
+            assert_callable_with_registered_tool(call)
+
+
+def assert_callable_with_registered_tool(call):
+    """Bind a tool call's params to its registered function, as _execute_search_tools calls it.
+
+    Raises TypeError if a required parameter is missing or an unexpected one is given.
+    """
+    signature = inspect.signature(TOOL_REGISTRY[call["tool"]])
+    params = dict(call["params"])
+    if "logger" in signature.parameters:
+        params["logger"] = MagicMock()
+    signature.bind(**params)
+
+
+# The two tool call examples given to the LLM in RETRIEVER_AGENT_PROMPT.
+PROMPT_EXAMPLE_WITH_PLUGIN = [
+    {
+        "tool": "search_plugin_docs",
+        "params": {
+            "query": "jenkins slack plugin stops working after pipeline failure",
+            "keywords": "slack plugin pipeline failure",
+            "plugin_name": "slack",
+        },
+    },
+    {
+        "tool": "search_stackoverflow_threads",
+        "params": {"query": "jenkins slack plugin stops working after pipeline failure"},
+    },
+]
+PROMPT_EXAMPLE_WITHOUT_PLUGIN = [
+    {
+        "tool": "search_plugin_docs",
+        "params": {
+            "query": "jenkins plugin missing dependency error after upgrade",
+            "keywords": "plugin missing dependency upgrade",
+            "plugin_name": None,
+        },
+    },
+    {
+        "tool": "search_stackoverflow_threads",
+        "params": {"query": "jenkins plugin dependency error after upgrade"},
+    },
+    {
+        "tool": "search_community_threads",
+        "params": {
+            "query": "jenkins plugin dependency resolution failure after upgrade",
+            "keywords": "plugin missing dependency upgrade",
+        },
+    },
+]
+
+
+class TestValidateToolCalls:
+    """Tests for validating LLM tool calls against the tool signatures."""
+
+    @pytest.mark.parametrize(
+        "tool_calls", [PROMPT_EXAMPLE_WITH_PLUGIN, PROMPT_EXAMPLE_WITHOUT_PLUGIN]
+    )
+    def test_accepts_prompt_examples(self, tool_calls):
+        """Test that the tool calls the prompt asks for are accepted."""
+        assert validate_tool_calls(tool_calls, MagicMock())
+
+    def test_accepts_plugin_docs_call_without_plugin_name(self):
+        """Test that plugin_name can be left out, since the tool defaults it to None."""
+        tool_calls = [
+            {"tool": "search_plugin_docs", "params": {"query": "q", "keywords": "k"}}
+        ]
+
+        assert validate_tool_calls(tool_calls, MagicMock())
+
+    @pytest.mark.parametrize(
+        "tool", ["search_plugin_docs", "search_jenkins_docs", "search_community_threads"]
+    )
+    def test_rejects_call_without_keywords(self, tool):
+        """Test that a call missing a required parameter is rejected, not raised."""
+        tool_calls = [{"tool": tool, "params": {"query": "q"}}]
+
+        assert not validate_tool_calls(tool_calls, MagicMock())
+
+    def test_rejects_unexpected_param(self):
+        """Test that a parameter the tool function does not accept is rejected."""
+        tool_calls = [
+            {"tool": "search_stackoverflow_threads", "params": {"query": "q", "keywords": "k"}}
+        ]
+
+        assert not validate_tool_calls(tool_calls, MagicMock())
+
+    def test_rejects_wrong_param_type(self):
+        """Test that a parameter of the wrong type is rejected."""
+        tool_calls = [
+            {"tool": "search_jenkins_docs", "params": {"query": "q", "keywords": ["k"]}}
+        ]
+
+        assert not validate_tool_calls(tool_calls, MagicMock())
+
+    def test_rejects_unknown_tool(self):
+        """Test that a tool that does not exist is rejected."""
+        tool_calls = [{"tool": "search_everything", "params": {"query": "q"}}]
+
+        assert not validate_tool_calls(tool_calls, MagicMock())
+
+    @pytest.mark.parametrize("params", [None, "q", ["q"]])
+    def test_rejects_params_that_are_not_a_dict(self, params):
+        """Test that non-dict params are rejected without raising."""
+        tool_calls = [{"tool": "search_stackoverflow_threads", "params": params}]
+
+        assert not validate_tool_calls(tool_calls, MagicMock())
+
+    @pytest.mark.parametrize("tool_calls", [{"tool": "x"}, "q", 1, None, ["q"]])
+    def test_rejects_payload_that_is_not_a_list_of_calls(self, tool_calls):
+        """Test that a parsed payload of the wrong shape is rejected without raising."""
+        assert not validate_tool_calls(tool_calls, MagicMock())
+
+    def test_accepted_calls_match_tool_functions(self):
+        """Test that every accepted call can be made with the registered tool function."""
+        for call in PROMPT_EXAMPLE_WITH_PLUGIN + PROMPT_EXAMPLE_WITHOUT_PLUGIN:
+            assert_callable_with_registered_tool(call)
 
 
 class TestExtractChunksContent:

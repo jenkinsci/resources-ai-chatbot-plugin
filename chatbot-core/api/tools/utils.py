@@ -16,11 +16,19 @@ from rag.retriever.retriever_bm25 import perform_keyword_search_from_source
 retrieval_config = CONFIG.get("retrieval", {})
 CODE_BLOCK_PLACEHOLDER_PATTERN = r"\[\[(?:CODE_BLOCK|CODE_SNIPPET)_(\d+)\]\]"
 
+# Parameters the LLM may pass to each search tool, with their accepted types.
+# They must match the tool functions in api/tools/tools.py. The logger parameter is
+# injected by the caller and is not part of this contract.
 TOOL_SIGNATURES = MappingProxyType({
-    "search_plugin_docs": {"plugin_name": str, "query": str},
-    "search_jenkins_docs": {"query": str},
+    "search_plugin_docs": {"query": str, "keywords": str, "plugin_name": (str, type(None))},
+    "search_jenkins_docs": {"query": str, "keywords": str},
     "search_stackoverflow_threads": {"query": str},
-    "search_community_threads": {"query": str},
+    "search_community_threads": {"query": str, "keywords": str},
+})
+
+# Parameters that may be left out because the tool function has a default for them.
+OPTIONAL_TOOL_PARAMS = MappingProxyType({
+    "search_plugin_docs": frozenset({"plugin_name"}),
 })
 
 def get_default_tools_call(query: str):
@@ -38,14 +46,16 @@ def get_default_tools_call(query: str):
         {
             "tool": "search_jenkins_docs",
             "params": {
-                "query": query
+                "query": query,
+                "keywords": query
             }
         },
         {
             "tool": "search_plugin_docs",
             "params": {
                 "plugin_name": None,
-                "query": query
+                "query": query,
+                "keywords": query
             }
         },
         {
@@ -57,7 +67,8 @@ def get_default_tools_call(query: str):
         {
             "tool": "search_community_threads",
             "params": {
-                "query": query
+                "query": query,
+                "keywords": query
             }
         }
     ]
@@ -66,33 +77,66 @@ def validate_tool_calls(tool_calls_parsed: list, logger) -> bool:
     """
     Validates that each tool call has a valid tool name and matching params.
 
+    The parsed LLM output can have any shape, so this never raises on malformed input.
+
     Returns True if all tool calls are valid, False otherwise.
     """
+    if not isinstance(tool_calls_parsed, list):
+        logger.warning("Tool calls are not a list.")
+        return False
+
     valid = True
     for call in tool_calls_parsed:
-        tool = call.get("tool")
-        params = call.get("params")
-
-        if tool not in TOOL_SIGNATURES:
-            logger.warning("Tool %s not available.", tool)
+        if not _is_valid_tool_call(call, logger):
             valid = False
-        else:
-            expected_params = TOOL_SIGNATURES[tool]
-
-            if not isinstance(params, dict):
-                logger.warning("Params for tool %s is not a dict.", tool)
-                valid = False
-
-            for param_name, param_type in expected_params.items():
-                if param_name not in params:
-                    logger.warning("Tool: %s: Param %s is not expected.", tool, param_name)
-                    valid = False
-                if not isinstance(params[param_name], param_type):
-                    logger.warning("Tool: %s: Param %s is not of the expected type %s.",
-                                tool, param_name, param_type.__name__)
-                    valid = False
 
     return valid
+
+def _is_valid_tool_call(call, logger) -> bool:
+    """
+    Checks a single tool call against TOOL_SIGNATURES, logging every problem found.
+
+    Returns True if the tool exists and its params can be passed to the tool function.
+    """
+    if not isinstance(call, dict):
+        logger.warning("Tool call is not a dict.")
+        return False
+
+    tool = call.get("tool")
+    params = call.get("params")
+
+    if not isinstance(tool, str) or tool not in TOOL_SIGNATURES:
+        logger.warning("Tool %s not available.", tool)
+        return False
+
+    if not isinstance(params, dict):
+        logger.warning("Params for tool %s is not a dict.", tool)
+        return False
+
+    expected_params = TOOL_SIGNATURES[tool]
+    optional_params = OPTIONAL_TOOL_PARAMS.get(tool, frozenset())
+    valid = True
+
+    for param_name in sorted(params.keys() - expected_params.keys()):
+        logger.warning("Tool: %s: Param %s is not expected.", tool, param_name)
+        valid = False
+
+    for param_name, param_type in expected_params.items():
+        if param_name not in params:
+            if param_name not in optional_params:
+                logger.warning("Tool: %s: Param %s is missing.", tool, param_name)
+                valid = False
+        elif not isinstance(params[param_name], param_type):
+            logger.warning("Tool: %s: Param %s is not of the expected type %s.",
+                        tool, param_name, _type_names(param_type))
+            valid = False
+
+    return valid
+
+def _type_names(param_type) -> str:
+    """Returns a readable name for a type or a tuple of types, e.g. 'str or NoneType'."""
+    types = param_type if isinstance(param_type, tuple) else (param_type,)
+    return " or ".join(t.__name__ for t in types)
 
 # pylint: disable=too-many-locals
 def get_inverted_scores(

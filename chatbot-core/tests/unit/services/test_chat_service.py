@@ -1,8 +1,10 @@
 """Unit tests for chat service logic."""
 
 import asyncio
+import json
 import logging
-from unittest.mock import MagicMock
+from types import MappingProxyType
+from unittest.mock import MagicMock, create_autospec
 import pytest
 from api.services import chat_service
 from api.services.chat_service import (
@@ -12,6 +14,8 @@ from api.services.chat_service import (
     retrieve_context,
 )
 from api.config.loader import CONFIG
+from api.tools.tools import TOOL_REGISTRY
+from api.tools.utils import get_default_tools_call
 
 
 from api.models.schemas import ChatResponse, FileAttachment, FileType
@@ -513,3 +517,76 @@ def test_get_chatbot_reply_multiple_file_attachments(
 
     assert isinstance(response, ChatResponse)
     assert response.reply == "Multi-file reply"
+
+
+# Tool calls in the format RETRIEVER_AGENT_PROMPT asks for, including a null plugin_name.
+PROMPT_FORMAT_TOOL_CALLS = [
+    {
+        "tool": "search_plugin_docs",
+        "params": {
+            "query": "how to configure credentials for a jenkins plugin",
+            "keywords": "plugin credentials configuration",
+            "plugin_name": None,
+        },
+    },
+    {
+        "tool": "search_jenkins_docs",
+        "params": {"query": "jenkins credentials configuration", "keywords": "credentials"},
+    },
+]
+
+
+def autospec_tool_registry(mocker):
+    """Replace the search tools with mocks that keep their signatures.
+
+    A call with a missing or unexpected parameter raises TypeError, like the real tools.
+    """
+    registry = {}
+    for name, tool_fn in TOOL_REGISTRY.items():
+        mock_tool = create_autospec(tool_fn)
+        mock_tool.return_value = f"{name} output"
+        registry[name] = mock_tool
+    mocker.patch.object(chat_service, "TOOL_REGISTRY", MappingProxyType(registry))
+    return registry
+
+
+def test_get_agent_tool_calls_keeps_valid_calls_with_null_plugin_name(mocker):
+    """Test that tool calls in the format the prompt asks for are not replaced by the default."""
+    mocker.patch.object(
+        chat_service, "generate_answer", return_value=json.dumps(PROMPT_FORMAT_TOOL_CALLS)
+    )
+
+    # pylint: disable=protected-access
+    tool_calls = chat_service._get_agent_tool_calls("missing plugin dependency")
+
+    assert tool_calls == PROMPT_FORMAT_TOOL_CALLS
+
+
+@pytest.mark.parametrize(
+    "llm_output",
+    [
+        "not json",
+        json.dumps({"tool": "search_jenkins_docs"}),
+        json.dumps([{"tool": "search_jenkins_docs", "params": {"query": "q"}}]),
+    ],
+)
+def test_get_agent_tool_calls_falls_back_to_default_calls(mocker, llm_output):
+    """Test that invalid tool calls from the LLM are replaced by the default calls."""
+    mocker.patch.object(chat_service, "generate_answer", return_value=llm_output)
+
+    # pylint: disable=protected-access
+    tool_calls = chat_service._get_agent_tool_calls("install jenkins")
+
+    assert tool_calls == get_default_tools_call("install jenkins")
+
+
+def test_execute_search_tools_runs_default_calls(mocker):
+    """Test that the fallback tool calls can be executed by every search tool."""
+    registry = autospec_tool_registry(mocker)
+
+    # pylint: disable=protected-access
+    result = chat_service._execute_search_tools(get_default_tools_call("install jenkins"))
+
+    for name, mock_tool in registry.items():
+        mock_tool.assert_called_once()
+        assert f"{name} output" in result
