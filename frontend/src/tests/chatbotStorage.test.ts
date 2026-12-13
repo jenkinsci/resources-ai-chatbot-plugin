@@ -85,6 +85,29 @@ describe("storageUtils", () => {
       const result = loadChatbotSessions();
       expect(result).toEqual([]);
     });
+
+    it("clears the loading state of sessions saved while a reply was pending", () => {
+      const pendingSession: ChatSession = {
+        id: "session-pending",
+        messages: [
+          { id: "msg-1", sender: "user", text: "How do I restart a pipeline?" },
+        ],
+        createdAt: "2024-01-03T00:00:00Z",
+        isLoading: true,
+        loadingStatus: "Generating...",
+      };
+      sessionStorage.setItem(
+        "chatbot-sessions",
+        JSON.stringify([pendingSession, mockSessions[0]]),
+      );
+
+      const result = loadChatbotSessions();
+
+      expect(result).toEqual([
+        { ...pendingSession, isLoading: false, loadingStatus: null },
+        mockSessions[0],
+      ]);
+    });
   });
 
   describe("loadChatbotLastSessionId", () => {

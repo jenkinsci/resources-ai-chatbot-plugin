@@ -221,6 +221,37 @@ describe("Chatbot component", () => {
     );
   });
 
+  it("does not restore a session in the loading state after a page reload", () => {
+    sessionStorage.setItem(
+      "chatbot-sessions",
+      JSON.stringify([
+        {
+          id: "session-1",
+          messages: [
+            {
+              id: "msg-1",
+              sender: "user",
+              text: "How do I restart a pipeline?",
+            },
+          ],
+          createdAt: "2024-01-01",
+          isLoading: true,
+          loadingStatus: getChatbotText("generatingMessage"),
+        },
+      ]),
+    );
+    sessionStorage.setItem("chatbot-last-session-id", "session-1");
+
+    render(<Chatbot />);
+    fireEvent.click(
+      screen.getByRole("button", { name: getChatbotText("toggleButtonLabel") }),
+    );
+
+    const messages = screen.getByTestId("messages");
+    expect(messages).not.toHaveTextContent("Loading...");
+    expect(messages).toHaveTextContent("How do I restart a pipeline?");
+  });
+
   it("sends a message and shows bot reply", async () => {
     sessionStorage.setItem(
       "chatbot-sessions",

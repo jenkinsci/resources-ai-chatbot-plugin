@@ -1,11 +1,26 @@
 import { type ChatSession, isChatSession } from "../model/ChatSession";
 
 /**
+ * Clears the loading state of a restored session.
+ *
+ * Sessions are saved on `beforeunload`, which can happen while a reply is
+ * still being generated. That request does not survive the page reload, so a
+ * restored session must not start in the loading state.
+ */
+const clearLoadingState = (session: ChatSession): ChatSession => ({
+  ...session,
+  isLoading: false,
+  loadingStatus: null,
+});
+
+/**
  * Loads the saved chatbot sessions from sessionStorage.
  *
  * This function attempts to retrieve and parse the serialized chat sessions
  * stored under the 'chatbot-sessions' key in sessionStorage.
  * If the data is invalid, not present, or contains invalid session objects, it returns an empty array.
+ * The loading state of each restored session is cleared, because any request
+ * that was in flight when the sessions were saved no longer exists.
  *
  * @returns {ChatSession[]} An array of chat sessions, or an empty array if none are found or parsing fails.
  */
@@ -16,7 +31,7 @@ export const loadChatbotSessions = (): ChatSession[] => {
       const parsed = JSON.parse(saved);
 
       if (Array.isArray(parsed) && parsed.every(isChatSession)) {
-        return parsed;
+        return parsed.map(clearLoadingState);
       } else {
         console.error("Invalid chat session data structure:", parsed);
       }
