@@ -18,6 +18,8 @@ jest.mock("docx", () => ({
     toBlob: jest.fn(() => Promise.resolve(new Blob())),
   },
   Paragraph: jest.fn(),
+  Tab: jest.fn(),
+  TextRun: jest.fn(),
 }));
 
 fetchMock.enableMocks();

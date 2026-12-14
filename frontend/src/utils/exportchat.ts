@@ -1,5 +1,5 @@
 import type { Message } from "../model/Message";
-import { Document, Packer, Paragraph } from "docx";
+import { Document, Packer, Paragraph, Tab, TextRun } from "docx";
 import jsPDF from "jspdf";
 
 /* -------------------------
@@ -42,12 +42,22 @@ export const exportAsMd = (messages: Message[]) => {
 -------------------------- */
 
 export const exportAsDocx = async (messages: Message[]) => {
+  const paragraphs = messages.map(({ sender, text }) => {
+    const lines = `${sender}: ${text}`.split(/\r\n|\r|\n/);
+    return new Paragraph({
+      children: lines.map(
+        (line, index) =>
+          new TextRun({
+            break: index > 0 ? 1 : undefined,
+            children: line
+              .split(/(\t)/)
+              .map((part) => (part === "\t" ? new Tab() : part)),
+          }),
+      ),
+    });
+  });
   const doc = new Document({
-    sections: [
-      {
-        children: messages.map((m) => new Paragraph(`${m.sender}: ${m.text}`)),
-      },
-    ],
+    sections: [{ children: paragraphs }],
   });
 
   const blob = await Packer.toBlob(doc);

@@ -4,7 +4,7 @@ import {
   exportAsDocx,
   exportAsPdf,
 } from "../utils/exportchat";
-import { Document, Packer, Paragraph } from "docx";
+import { Document, Packer, Paragraph, Tab, TextRun } from "docx";
 import jsPDF from "jspdf";
 import type { Message } from "../model/Message";
 
@@ -123,10 +123,41 @@ describe("exportchat", () => {
       await exportAsDocx(messages);
 
       expect(Paragraph).toHaveBeenCalledTimes(2);
-      expect(Paragraph).toHaveBeenNthCalledWith(1, "user: hello");
-      expect(Paragraph).toHaveBeenNthCalledWith(2, "jenkins-bot: hi there");
+      expect(TextRun).toHaveBeenNthCalledWith(1, { children: ["user: hello"] });
+      expect(TextRun).toHaveBeenNthCalledWith(2, {
+        children: ["jenkins-bot: hi there"],
+      });
+      const runs = jest.mocked(TextRun).mock.instances;
+      expect(Paragraph).toHaveBeenNthCalledWith(1, { children: [runs[0]] });
+      expect(Paragraph).toHaveBeenNthCalledWith(2, { children: [runs[1]] });
       expect(Packer.toBlob).toHaveBeenCalledTimes(1);
       expect(anchor.download).toBe("chat.docx");
+    });
+
+    it("preserves line endings, blank lines, and code indentation", async () => {
+      await exportAsDocx([
+        {
+          id: "1",
+          sender: "user",
+          text: "\r\npipeline {\r\t  agent any\n\n}\r",
+        },
+      ]);
+
+      expect(Paragraph).toHaveBeenCalledTimes(1);
+      expect(Tab).toHaveBeenCalledTimes(1);
+      expect(
+        jest.mocked(TextRun).mock.calls.map(([options]) => options),
+      ).toEqual([
+        { children: ["user: "] },
+        { break: 1, children: ["pipeline {"] },
+        {
+          break: 1,
+          children: ["", jest.mocked(Tab).mock.instances[0], "  agent any"],
+        },
+        { break: 1, children: [""] },
+        { break: 1, children: ["}"] },
+        { break: 1, children: [""] },
+      ]);
     });
 
     it("downloads the blob produced by Packer", async () => {
