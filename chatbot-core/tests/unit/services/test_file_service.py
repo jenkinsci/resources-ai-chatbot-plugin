@@ -8,6 +8,7 @@ from api.services.file_service import (
     is_image_file,
     is_supported_file,
     validate_file_size,
+    validate_filename,
     validate_file_content_type,
     detect_mime_type_from_content,
     process_text_file,
@@ -470,7 +471,15 @@ class TestValidateFilename:
 
     def test_accepts_valid_filenames(self):
         """Test that valid filenames are accepted."""
-        for name in ("script.py", "readme.md", "Jenkinsfile", "Dockerfile", "my.file.name.py", ".env", ".gitignore"):
+        for name in (
+            "script.py",
+            "readme.md",
+            "Jenkinsfile",
+            "Dockerfile",
+            "my.file.name.py",
+            ".env",
+            ".gitignore",
+        ):
             validate_filename(name)
 
     def test_accepts_unicode_filenames(self):
