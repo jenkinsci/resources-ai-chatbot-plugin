@@ -38,3 +38,19 @@ def test_health_check_response_format(simple_client):
     # Check types
     assert isinstance(data["status"], str)
     assert isinstance(data["llm_available"], bool)
+
+
+def test_health_check_llm_unavailable_without_llama_cpp(simple_client, monkeypatch):
+    """Test that llm_available is False when llama-cpp leaves the provider without a model."""
+    # pylint: disable=import-outside-toplevel
+    from api.models import llama_cpp_provider
+
+    monkeypatch.setattr(llama_cpp_provider, "LLAMA_CPP_AVAILABLE", False)
+    monkeypatch.setattr(
+        llama_cpp_provider, "llm_provider", llama_cpp_provider.LlamaCppProvider()
+    )
+
+    response = simple_client.get("/health")
+
+    assert response.status_code == 200
+    assert response.json()["llm_available"] is False
