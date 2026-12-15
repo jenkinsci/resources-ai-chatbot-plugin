@@ -55,6 +55,13 @@ MAX_IMAGE_FILE_SIZE = 10 * 1024 * 1024
 # Maximum text content length to include in context
 MAX_TEXT_CONTENT_LENGTH = 10000
 
+# Filename validation limits and disallowed characters
+MAX_FILENAME_LENGTH = 255
+ASCII_CONTROL_MAX = 0x1F
+C1_CONTROL_MIN = 0x7F
+C1_CONTROL_MAX = 0x9F
+FORBIDDEN_FILENAME_CHARS = '<>"/\\'
+
 
 class FileProcessingError(Exception):
     """Custom exception for file processing errors."""
@@ -77,18 +84,19 @@ def validate_filename(filename: str) -> None:
     if not filename:
         raise FileProcessingError("Invalid filename: filename must not be empty.")
 
-    if len(filename) > 255:
+    if len(filename) > MAX_FILENAME_LENGTH:
         raise FileProcessingError(
-            "Invalid filename: filename exceeds the maximum length of 255 characters."
+            "Invalid filename: filename exceeds the maximum length of "
+            f"{MAX_FILENAME_LENGTH} characters."
         )
 
     for char in filename:
         code = ord(char)
-        if code <= 0x1f or 0x7f <= code <= 0x9f:
+        if code <= ASCII_CONTROL_MAX or C1_CONTROL_MIN <= code <= C1_CONTROL_MAX:
             raise FileProcessingError(
                 "Invalid filename: control characters are not allowed."
             )
-        if char in '<>"/\\':
+        if char in FORBIDDEN_FILENAME_CHARS:
             raise FileProcessingError(
                 "Invalid filename: forbidden characters are not allowed."
             )
