@@ -22,7 +22,7 @@ from api.prompts.prompts import (
 
 from api.services.memory import get_session, get_session_async
 from api.services.file_service import format_file_context
-from api.tools.log_parser import extract_relevant_log_lines, looks_like_build_log
+from api.tools.log_parser import extract_relevant_log_lines, is_pasted_build_log
 from api.tools.sanitizer import sanitize_logs
 from api.tools.tools import TOOL_REGISTRY
 from api.tools.utils import (
@@ -109,7 +109,7 @@ def get_chatbot_reply(
         raise RuntimeError(
             f"Session '{session_id}' not found in the memory store.")
 
-    context = retrieve_context(_get_retrieval_query(user_input))
+    context = retrieve_context(_build_retrieval_query(user_input))
     logger.debug("Context retrieved: %s", _sanitize_log_payload(context))
 
     # Process file context if files are provided
@@ -613,7 +613,7 @@ async def get_chatbot_reply_stream(
         raise RuntimeError(
             f"Session '{session_id}' not found in memory store.")
 
-    context = retrieve_context(_get_retrieval_query(user_input))
+    context = retrieve_context(_build_retrieval_query(user_input))
     logger.debug("Context retrieved: %s", _sanitize_log_payload(context))
 
     prompt = build_prompt(user_input, context, memory)
@@ -680,7 +680,7 @@ def _generate_search_query_from_logs(log_text: str) -> str:
     return search_query.strip()
 
 
-def _get_retrieval_query(user_input: str) -> str:
+def _build_retrieval_query(user_input: str) -> str:
     """
     Pick the text used for vector search.
 
@@ -690,7 +690,7 @@ def _get_retrieval_query(user_input: str) -> str:
     could be generated, is searched as typed. The prompt still gets the
     user's full message.
     """
-    if not looks_like_build_log(user_input):
+    if not is_pasted_build_log(user_input):
         return user_input
 
     log_context = prepare_log_context(user_input)

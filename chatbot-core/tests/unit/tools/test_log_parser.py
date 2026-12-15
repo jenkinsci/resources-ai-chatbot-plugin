@@ -3,7 +3,7 @@
 from api.tools.log_parser import (
     extract_error_context,
     extract_relevant_log_lines,
-    looks_like_build_log,
+    is_pasted_build_log,
 )
 from api.tools.sanitizer import sanitize_logs
 
@@ -107,25 +107,25 @@ def test_sanitizes_selected_error_context():
     assert "ghp_fake" not in result
 
 
-def test_looks_like_build_log_detects_pasted_failure():
+def test_is_pasted_build_log_detects_pasted_failure():
     """A multi-line paste with a Jenkins failure marker is a log."""
     log = "\n".join(["Started by user admin", "[Pipeline] sh", "+ make", "[ERROR] compile failed"])
 
-    assert looks_like_build_log(log)
+    assert is_pasted_build_log(log)
 
 
-def test_looks_like_build_log_detects_failure_footer_only():
+def test_is_pasted_build_log_detects_failure_footer_only():
     """The 'Finished: FAILURE' footer alone marks a pasted log."""
     log = "\n".join(["Started by timer", "+ ./run.sh", "Finished: FAILURE"])
 
-    assert looks_like_build_log(log)
+    assert is_pasted_build_log(log)
 
 
-def test_looks_like_build_log_ignores_one_line_question():
+def test_is_pasted_build_log_ignores_one_line_question():
     """A short question that mentions BUILD FAILURE is not a log."""
-    assert not looks_like_build_log("What does BUILD FAILURE mean in Maven?")
+    assert not is_pasted_build_log("What does BUILD FAILURE mean in Maven?")
 
 
-def test_looks_like_build_log_ignores_text_without_markers():
+def test_is_pasted_build_log_ignores_text_without_markers():
     """Multi-line text with no failure marker is not a log."""
-    assert not looks_like_build_log("How do I\nconfigure a\nmultibranch pipeline?")
+    assert not is_pasted_build_log("How do I\nconfigure a\nmultibranch pipeline?")

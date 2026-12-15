@@ -77,9 +77,9 @@ def extract_relevant_log_lines(
     return _render_selected_lines(lines, sorted(selected_indexes))
 
 
-def looks_like_build_log(text: str, min_lines: int = MIN_PASTED_LOG_LINES) -> bool:
+def is_pasted_build_log(text: str, min_lines: int = MIN_PASTED_LOG_LINES) -> bool:
     """
-    Tell whether a message looks like a pasted Jenkins console log.
+    Tell whether a message is a pasted Jenkins console log.
 
     Args:
         text (str): The user's message.
