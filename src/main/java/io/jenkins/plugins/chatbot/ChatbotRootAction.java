@@ -28,9 +28,28 @@ import org.kohsuke.stapler.StaplerResponse;
  * This action:
  * 1. Authenticates users via Jenkins' User.current()
  * 2. Authorizes access by checking Jenkins.READ permission
- * 3. Injects the authenticated user_id into request payloads
- * 4. Proxies requests to the Python backend (localhost:8000)
+ * 3. Injects the authenticated user_id into request payloads (and strips client-supplied
+ *    user_id for anonymous callers to prevent identity spoofing)
+ * 4. Proxies HTTP requests to the Python backend (localhost:8000)
  * 5. Ensures session isolation per user
+ *
+ * <p><strong>WebSocket Streaming Design (Issue #167 / Epic #78):</strong>
+ * {@link HttpURLConnection} only supports HTTP/1.1 request/response and cannot tunnel
+ * WebSocket upgrades ({@code Upgrade: websocket}). Native Jetty/Servlet WebSocket proxying
+ * inside a Stapler {@code RootAction} is tightly coupled to container-specific WebSocket
+ * APIs not exposed in the Jenkins Plugin BOM. Instead, streaming uses short-lived,
+ * single-use stream tickets:
+ * <ol>
+ *   <li>Client calls {@code POST /chatbot/api/chatbot/sessions/{id}/stream-ticket} through
+ *       this Gatekeeper proxy (with Jenkins session cookie and CSRF crumb).</li>
+ *   <li>Gatekeeper verifies {@code User.current()} / {@code Jenkins.READ}, injects the
+ *       server-verified {@code user_id} (or strips it when anonymous), and forwards the
+ *       request to the Python backend.</li>
+ *   <li>Python backend validates session ownership and issues a 30-second, single-use
+ *       cryptographic ticket bound to {@code (session_id, owner)}.</li>
+ *   <li>Client opens the WebSocket directly to the Python backend using
+ *       {@code ?ticket=<one-time-ticket>} (never passing {@code user_id}).</li>
+ * </ol>
  *
  * Available at: JENKINS_URL/chatbot/api/chatbot/*
  */
@@ -38,7 +57,30 @@ import org.kohsuke.stapler.StaplerResponse;
 public class ChatbotRootAction implements UnprotectedRootAction {
 
     private static final Logger LOGGER = Logger.getLogger(ChatbotRootAction.class.getName());
-    private static final String PYTHON_BACKEND_URL = "http://localhost:8000";
+    static final String DEFAULT_PYTHON_BACKEND_URL = "http://localhost:8000";
+    private static final int SC_UPGRADE_REQUIRED = 426;
+
+    private String pythonBackendUrl = DEFAULT_PYTHON_BACKEND_URL;
+
+    /**
+     * Package-private hook for testing against a local mock backend server.
+     */
+    void setPythonBackendUrl(String pythonBackendUrl) {
+        this.pythonBackendUrl = pythonBackendUrl;
+    }
+
+    /**
+     * Returns the WebSocket base URL corresponding to the configured Python backend URL.
+     */
+    public static String toWebSocketUrl(String httpUrl) {
+        if (httpUrl.startsWith("https://")) {
+            return "wss://" + httpUrl.substring("https://".length());
+        }
+        if (httpUrl.startsWith("http://")) {
+            return "ws://" + httpUrl.substring("http://".length());
+        }
+        return httpUrl;
+    }
 
     @Override
     public String getIconFileName() {
@@ -78,6 +120,26 @@ public class ChatbotRootAction implements UnprotectedRootAction {
 
         LOGGER.log(Level.INFO, "ChatbotRootAction received request: {0} {1}", new Object[] {req.getMethod(), path});
 
+        // Reject direct WebSocket upgrade requests over the HTTP Gatekeeper proxy.
+        // HttpURLConnection does not support WebSocket upgrade handshakes; clients must
+        // request a short-lived single-use ticket via POST /sessions/{id}/stream-ticket
+        // and connect directly to the backend WebSocket endpoint with ?ticket=...
+        String upgradeHeader = req.getHeader("Upgrade");
+        if (upgradeHeader != null && "websocket".equalsIgnoreCase(upgradeHeader.trim())) {
+            LOGGER.log(Level.WARNING, "Rejected direct WebSocket upgrade through HTTP proxy for path: {0}", path);
+            rsp.setStatus(SC_UPGRADE_REQUIRED);
+            rsp.setContentType("application/json");
+            rsp.setCharacterEncoding(StandardCharsets.UTF_8.name());
+            JSONObject errorBody = new JSONObject();
+            errorBody.put(
+                    "detail",
+                    "WebSocket upgrades are not supported through the HTTP Gatekeeper proxy. "
+                            + "Obtain a single-use stream ticket via POST /chatbot/api/chatbot/sessions/{id}/stream-ticket "
+                            + "and connect to the backend WebSocket endpoint with ?ticket=<ticket>.");
+            rsp.getWriter().write(errorBody.toString());
+            return;
+        }
+
         // Authenticate user (optional - allow anonymous access)
         User user = User.current();
         String userId = null;
@@ -107,13 +169,14 @@ public class ChatbotRootAction implements UnprotectedRootAction {
     }
 
     /**
-     * Proxy the request to the Python backend, injecting user_id into the payload.
+     * Proxy the request to the Python backend, injecting the verified user_id into JSON payloads
+     * (and stripping any client-supplied user_id for anonymous callers).
      */
     private void proxyRequest(StaplerRequest req, StaplerResponse rsp, String userId, String path)
             throws IOException, JSONException {
 
         String method = req.getMethod();
-        String backendUrl = PYTHON_BACKEND_URL + path;
+        String backendUrl = pythonBackendUrl + path;
 
         LOGGER.log(Level.FINE, "Proxying {0} request to: {1}", new Object[] {method, backendUrl});
 
@@ -122,13 +185,14 @@ public class ChatbotRootAction implements UnprotectedRootAction {
         conn.setRequestMethod(method);
         conn.setDoInput(true);
 
-        // Copy headers from original request (excluding Host and Authorization)
+        // Copy headers from original request (excluding Host, Authorization, Cookie, Content-Length)
         java.util.Enumeration<String> headerNames = req.getHeaderNames();
-        while (headerNames.hasMoreElements()) {
+        while (headerNames != null && headerNames.hasMoreElements()) {
             String headerName = headerNames.nextElement();
             if (!headerName.equalsIgnoreCase("Host")
                     && !headerName.equalsIgnoreCase("Authorization")
-                    && !headerName.equalsIgnoreCase("Cookie")) {
+                    && !headerName.equalsIgnoreCase("Cookie")
+                    && !headerName.equalsIgnoreCase("Content-Length")) {
                 String headerValue = req.getHeader(headerName);
                 conn.setRequestProperty(headerName, headerValue);
             }
@@ -139,29 +203,41 @@ public class ChatbotRootAction implements UnprotectedRootAction {
             conn.setDoOutput(true);
 
             String contentType = req.getContentType();
-            if (contentType != null && contentType.contains("application/json")) {
+            boolean isJsonContent = contentType != null && contentType.contains("application/json");
+            boolean isEmptyJsonEndpoint = (contentType == null || contentType.isBlank())
+                    && (path.endsWith("/sessions") || path.endsWith("/stream-ticket"));
+
+            if (isJsonContent || isEmptyJsonEndpoint) {
+                if (isEmptyJsonEndpoint) {
+                    conn.setRequestProperty("Content-Type", "application/json");
+                }
+
                 // Read the original JSON payload
                 StringBuilder bodyBuilder = new StringBuilder();
                 try (BufferedReader reader = req.getReader()) {
                     String line;
-                    while ((line = reader.readLine()) != null) {
+                    while (reader != null && (line = reader.readLine()) != null) {
                         bodyBuilder.append(line);
                     }
                 }
 
-                String originalBody = bodyBuilder.toString();
+                String originalBody = bodyBuilder.toString().trim();
                 JSONObject jsonBody;
 
-                // Parse and inject user_id (only if authenticated)
+                // Parse and inject/strip user_id
                 if (originalBody.isEmpty()) {
                     jsonBody = new JSONObject();
                 } else {
                     jsonBody = new JSONObject(originalBody);
                 }
 
-                // Only inject user_id for authenticated users
+                // Prevent identity spoofing (Epic #78):
+                // - Authenticated users always get their Jenkins-verified user_id injected.
+                // - Anonymous users must have any client-supplied user_id stripped.
                 if (userId != null) {
                     jsonBody.put("user_id", userId);
+                } else {
+                    jsonBody.remove("user_id");
                 }
 
                 String modifiedBody = jsonBody.toString();

@@ -7,6 +7,7 @@
     window.jenkinsConfig = {
       rootURL: '${rootURL}',
       apiBaseURL: '${rootURL}/chatbot',
+      wsBaseURL: '${it.wsBaseUrl}',
       crumb: '${it.getCrumbRequestField()}',
       crumbValue: '${it.getCrumb()}'
     };

@@ -3,10 +3,12 @@ Handles in-memory chat session state (conversation memory).
 Provides utility functions for session lifecycle.
 """
 import asyncio
+import secrets
+import time
 import uuid
 from datetime import datetime, timedelta
 from threading import Lock
-from typing import List
+from typing import List, Optional
 from langchain.memory import ConversationBufferMemory
 from api.config.loader import CONFIG
 from api.services.sessionmanager import (
@@ -23,7 +25,10 @@ from api.services.sessionmanager import (
 
 _sessions = {}
 _user_sessions = {}  # Track which sessions belong to which users
+_stream_tickets = {}  # ticket -> {"session_id": str, "user_id": str, "expires_at": float}
 _lock = Lock()
+
+STREAM_TICKET_TTL_SECONDS = 30
 
 
 def init_session(user_id: str = None) -> str:
@@ -159,6 +164,14 @@ def delete_session(session_id: str) -> bool:
             if not _user_sessions[user_id]:
                 del _user_sessions[user_id]
 
+        # Invalidate any pending stream tickets for the deleted session
+        stale_tickets = [
+            t for t, data in _stream_tickets.items()
+            if data["session_id"] == session_id
+        ]
+        for t in stale_tickets:
+            _stream_tickets.pop(t, None)
+
     if in_memory_deleted:
         delete_session_file(session_id)
 
@@ -180,10 +193,17 @@ def session_exists(session_id: str) -> bool:
 
 
 def reset_sessions():
-    """Helper function to clear all sessions. Useful for testing."""
+    """Helper function to clear all sessions and stream tickets. Useful for testing."""
     with _lock:
         _sessions.clear()
         _user_sessions.clear()
+        _stream_tickets.clear()
+
+
+def reset_stream_tickets():
+    """Helper function to clear all stream tickets. Useful for testing."""
+    with _lock:
+        _stream_tickets.clear()
 
 
 def get_last_accessed(session_id: str) -> datetime | None:
@@ -357,3 +377,103 @@ def get_session_user_id(session_id: str) -> str | None:
             return metadata.get("user_id", "anonymous")
 
         return None
+
+
+def validate_session_access(session_id: str, user_id: Optional[str]) -> bool:
+    """
+    Strictly validate whether a caller (authenticated or anonymous) may access a session.
+
+    Unlike legacy validate_session_owner, this enforces Epic #78 isolation for BOTH
+    authenticated and anonymous callers:
+    - Authenticated caller (user_id provided): allowed only if session owner == user_id.
+    - Anonymous caller (user_id is None/empty): allowed only if session is an anonymous
+      session (owner == f"anonymous:{session_id}"), never an authenticated user's session.
+
+    Args:
+        session_id (str): The session identifier.
+        user_id (Optional[str]): Verified Jenkins user ID, or None for anonymous callers.
+
+    Returns:
+        bool: True if access is authorized, False otherwise.
+    """
+    stored_user_id = get_session_user_id(session_id)
+    if not stored_user_id:
+        return False
+
+    if user_id:
+        return stored_user_id == user_id
+
+    return stored_user_id == f"anonymous:{session_id}"
+
+
+def _prune_expired_tickets_locked(now: float) -> None:
+    """Remove expired stream tickets. Must be called while holding _lock."""
+    expired = [
+        ticket
+        for ticket, data in _stream_tickets.items()
+        if data["expires_at"] <= now
+    ]
+    for ticket in expired:
+        _stream_tickets.pop(ticket, None)
+
+
+def create_stream_ticket(
+    session_id: str,
+    user_id: str,
+    ttl_seconds: float = STREAM_TICKET_TTL_SECONDS,
+) -> str:
+    """
+    Create a short-lived, single-use WebSocket stream ticket bound to (session_id, user_id).
+
+    Args:
+        session_id (str): The session identifier the ticket authorizes.
+        user_id (str): The verified session owner (Jenkins user ID or anonymous:<session_id>).
+        ttl_seconds (float): Ticket lifetime in seconds.
+
+    Returns:
+        str: Cryptographically random URL-safe ticket string.
+    """
+    now = time.monotonic()
+    ticket = secrets.token_urlsafe(32)
+    with _lock:
+        _prune_expired_tickets_locked(now)
+        _stream_tickets[ticket] = {
+            "session_id": session_id,
+            "user_id": user_id,
+            "expires_at": now + ttl_seconds,
+        }
+    return ticket
+
+
+def consume_stream_ticket(ticket: str, session_id: str) -> Optional[str]:
+    """
+    Validate and atomically consume a single-use WebSocket stream ticket.
+
+    The ticket is always removed on the first consumption attempt (even if expired
+    or bound to a different session) to prevent replay or probing.
+
+    Args:
+        ticket (str): The ticket presented on the WebSocket URL.
+        session_id (str): The session ID from the WebSocket path.
+
+    Returns:
+        Optional[str]: The verified session owner user_id if valid, else None.
+    """
+    if not ticket:
+        return None
+
+    now = time.monotonic()
+    with _lock:
+        _prune_expired_tickets_locked(now)
+        ticket_data = _stream_tickets.pop(ticket, None)
+
+    if not ticket_data:
+        return None
+
+    if ticket_data["expires_at"] <= now:
+        return None
+
+    if ticket_data["session_id"] != session_id:
+        return None
+
+    return ticket_data["user_id"]

@@ -161,6 +161,29 @@ class DeleteResponse(BaseModel):
     message: str
 
 
+class StreamTicketRequest(BaseModel):
+    """
+    Request model for issuing a short-lived single-use WebSocket stream ticket.
+
+    Fields:
+        user_id (Optional[str]): Jenkins user ID (injected by Java gatekeeper,
+                                 or None for anonymous access).
+    """
+    user_id: Optional[str] = None
+
+
+class StreamTicketResponse(BaseModel):
+    """
+    Response model containing a short-lived single-use WebSocket stream ticket.
+
+    Fields:
+        ticket (str): Cryptographically random single-use ticket bound to the session.
+        expires_in (int): Ticket time-to-live in seconds.
+    """
+    ticket: str
+    expires_in: int
+
+
 class QueryType(Enum):
     """
     Enum that represents the possible query types:

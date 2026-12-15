@@ -19,6 +19,7 @@ import asyncio
 from typing import List, Optional
 from fastapi import (
     APIRouter,
+    Body,
     HTTPException,
     Response,
     WebSocket,
@@ -39,6 +40,8 @@ from api.models.schemas import (
     CreateSessionRequest,
     DeleteResponse,
     SessionResponse,
+    StreamTicketRequest,
+    StreamTicketResponse,
     FileAttachment,
     SupportedExtensionsResponse,
 )
@@ -47,10 +50,15 @@ from api.services.chat_service import (
     get_chatbot_reply_stream,
 )
 from api.services.memory import (
+    STREAM_TICKET_TTL_SECONDS,
+    consume_stream_ticket,
+    create_stream_ticket,
     delete_session,
+    get_session_user_id,
     session_exists,
     persist_session,
     init_session,
+    validate_session_access,
     validate_session_owner,
 )
 from api.services.file_service import (
@@ -83,39 +91,98 @@ router = APIRouter()
 # =========================
 # WebSocket Endpoints
 # =========================
+@router.post(
+    "/sessions/{session_id}/stream-ticket",
+    response_model=StreamTicketResponse,
+)
+def issue_stream_ticket(
+    session_id: str,
+    request: StreamTicketRequest = Body(default_factory=StreamTicketRequest),
+):
+    """
+    Issue a short-lived, single-use WebSocket stream ticket for a session.
+
+    Design (Issue #167 / Epic #78):
+    Because Jenkins' Java Gatekeeper proxy uses HttpURLConnection (which cannot
+    tunnel WebSocket upgrades), clients first request a single-use ticket over
+    HTTP through the Gatekeeper. The Gatekeeper injects the server-verified
+    Jenkins user_id (or strips it for anonymous users). This endpoint enforces
+    strict session ownership before minting a 30-second single-use ticket bound
+    to (session_id, verified_owner).
+    """
+    if not session_exists(session_id):
+        raise HTTPException(
+            status_code=404,
+            detail="Session not found.",
+        )
+
+    if not validate_session_access(session_id, request.user_id):
+        raise HTTPException(
+            status_code=403,
+            detail="Unauthorized: Session belongs to another user.",
+        )
+
+    owner_id = get_session_user_id(session_id) or f"anonymous:{session_id}"
+    ticket = create_stream_ticket(session_id, owner_id)
+    return StreamTicketResponse(
+        ticket=ticket,
+        expires_in=STREAM_TICKET_TTL_SECONDS,
+    )
+
+
 @router.websocket("/sessions/{session_id}/stream")
 async def chatbot_stream(
         websocket: WebSocket,
         session_id: str,
-        user_id: Optional[str] = None):
+        ticket: Optional[str] = None):
     """
     WebSocket endpoint for real-time token streaming.
 
-    Accepts WebSocket connections and streams chatbot responses
-    token-by-token for a more interactive user experience.
+    Accepts WebSocket connections authenticated via a short-lived, single-use
+    stream ticket minted by POST /sessions/{session_id}/stream-ticket through
+    the Java Gatekeeper proxy. Never accepts or trusts a client-supplied user_id
+    query parameter (Epic #78 / Issue #167).
 
     Args:
         websocket (WebSocket): The WebSocket connection.
         session_id (str): The session identifier.
-        user_id (Optional[str]): The Jenkins user ID (passed as query parameter).
+        ticket (Optional[str]): Single-use stream ticket issued by /stream-ticket.
     """
     logger.info("WebSocket connection attempt for session: %s", session_id)
     await websocket.accept()
     logger.info("WebSocket accepted for session: %s", session_id)
 
+    if not ticket:
+        await websocket.send_text(
+            json.dumps({"error": "Unauthorized: Missing stream ticket"})
+        )
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return
+
+    ticket_owner = consume_stream_ticket(ticket, session_id)
+    if not ticket_owner:
+        await websocket.send_text(
+            json.dumps({"error": "Unauthorized: Invalid or expired stream ticket"})
+        )
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return
+
     if not session_exists(session_id):
         await websocket.send_text(
             json.dumps({"error": "Session not found"})
         )
-        await websocket.close()
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
         return
 
-    # Validate session ownership if user_id provided
-    if user_id and not validate_session_owner(session_id, user_id):
+    # Verify session ownership matches the ticket's verified owner
+    if not validate_session_access(
+        session_id,
+        None if ticket_owner.startswith("anonymous:") else ticket_owner,
+    ):
         await websocket.send_text(
             json.dumps({"error": "Unauthorized: Session belongs to another user"})
         )
-        await websocket.close()
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
         return
 
     try:
@@ -184,7 +251,8 @@ def start_chat(request: CreateSessionRequest, response: Response):
     response.headers["Location"] = (
         f"/sessions/{session_id}/message"
     )
-    return SessionResponse(session_id=session_id, user_id=request.user_id)
+    resolved_user_id = request.user_id or get_session_user_id(session_id) or f"anonymous:{session_id}"
+    return SessionResponse(session_id=session_id, user_id=resolved_user_id)
 
 
 @router.delete(
