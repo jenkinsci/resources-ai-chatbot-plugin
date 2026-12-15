@@ -22,7 +22,7 @@ from api.prompts.prompts import (
 
 from api.services.memory import get_session, get_session_async
 from api.services.file_service import format_file_context
-from api.tools.log_parser import extract_relevant_log_lines
+from api.tools.log_parser import extract_relevant_log_lines, looks_like_build_log
 from api.tools.sanitizer import sanitize_logs
 from api.tools.tools import TOOL_REGISTRY
 from api.tools.utils import (
@@ -109,7 +109,7 @@ def get_chatbot_reply(
         raise RuntimeError(
             f"Session '{session_id}' not found in the memory store.")
 
-    context = retrieve_context(user_input)
+    context = retrieve_context(_get_retrieval_query(user_input))
     logger.debug("Context retrieved: %s", _sanitize_log_payload(context))
 
     # Process file context if files are provided
@@ -613,7 +613,7 @@ async def get_chatbot_reply_stream(
         raise RuntimeError(
             f"Session '{session_id}' not found in memory store.")
 
-    context = retrieve_context(user_input)
+    context = retrieve_context(_get_retrieval_query(user_input))
     logger.debug("Context retrieved: %s", _sanitize_log_payload(context))
 
     prompt = build_prompt(user_input, context, memory)
@@ -672,10 +672,37 @@ def _generate_search_query_from_logs(log_text: str) -> str:
     Uses the LLM to extract a concise error signature from the logs
     to use as a search query for the vector database.
     """
-    # Use .format() directly since we are using generate_answer
     prompt = LOG_SUMMARY_PROMPT.format(log_data=log_text)
-
-    # Generate response using the existing function in this file
-    search_query = generate_answer(prompt)
+    search_query, succeeded = _generate_answer_with_status(prompt)
+    if not succeeded:
+        return ""
 
     return search_query.strip()
+
+
+def _get_retrieval_query(user_input: str) -> str:
+    """
+    Pick the text used for vector search.
+
+    A pasted build log is reduced to its sanitized error lines and turned
+    into a short search query, because thousands of log lines retrieve
+    unrelated documents. Any other message, or a log for which no query
+    could be generated, is searched as typed. The prompt still gets the
+    user's full message.
+    """
+    if not looks_like_build_log(user_input):
+        return user_input
+
+    log_context = prepare_log_context(user_input)
+    if not log_context:
+        return user_input
+
+    search_query = _generate_search_query_from_logs(log_context)
+    if not search_query:
+        logger.warning("Could not build a search query from the pasted log; "
+                       "searching the full message instead")
+        return user_input
+
+    logger.info("Using a %d-char search query for a %d-char pasted log",
+                len(search_query), len(user_input))
+    return search_query
