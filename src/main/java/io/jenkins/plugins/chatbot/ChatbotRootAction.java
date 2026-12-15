@@ -4,6 +4,10 @@ import hudson.Extension;
 import hudson.model.UnprotectedRootAction;
 import hudson.model.User;
 import hudson.security.csrf.CrumbExclusion;
+import jakarta.servlet.FilterChain;
+import jakarta.servlet.ServletException;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
@@ -13,14 +17,11 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.logging.Level;
 import java.util.logging.Logger;
-import javax.servlet.ServletException;
-import javax.servlet.http.HttpServletRequest;
-import javax.servlet.http.HttpServletResponse;
 import jenkins.model.Jenkins;
-import org.json.JSONException;
-import org.json.JSONObject;
-import org.kohsuke.stapler.StaplerRequest;
-import org.kohsuke.stapler.StaplerResponse;
+import net.sf.json.JSONException;
+import net.sf.json.JSONObject;
+import org.kohsuke.stapler.StaplerRequest2;
+import org.kohsuke.stapler.StaplerResponse2;
 
 /**
  * ChatbotRootAction serves as the secure "Gatekeeper" proxy for the chatbot backend.
@@ -30,7 +31,7 @@ import org.kohsuke.stapler.StaplerResponse;
  * 2. Authorizes access by checking Jenkins.READ permission
  * 3. Injects the authenticated user_id into request payloads (and strips client-supplied
  *    user_id for anonymous callers to prevent identity spoofing)
- * 4. Proxies HTTP requests to the Python backend (localhost:8000)
+ * 4. Proxies HTTP requests to the configured Python backend
  * 5. Ensures session isolation per user
  *
  * <p><strong>WebSocket Streaming Design (Issue #167 / Epic #78):</strong>
@@ -60,13 +61,24 @@ public class ChatbotRootAction implements UnprotectedRootAction {
     static final String DEFAULT_PYTHON_BACKEND_URL = "http://localhost:8000";
     private static final int SC_UPGRADE_REQUIRED = 426;
 
-    private String pythonBackendUrl = DEFAULT_PYTHON_BACKEND_URL;
+    private String pythonBackendUrlOverride;
 
     /**
      * Package-private hook for testing against a local mock backend server.
      */
     void setPythonBackendUrl(String pythonBackendUrl) {
-        this.pythonBackendUrl = pythonBackendUrl;
+        this.pythonBackendUrlOverride = pythonBackendUrl;
+    }
+
+    private String resolveBackendUrl() {
+        if (pythonBackendUrlOverride != null && !pythonBackendUrlOverride.isBlank()) {
+            return pythonBackendUrlOverride;
+        }
+        try {
+            return BackendConfiguration.get().getBackendUrl();
+        } catch (IllegalStateException ignored) {
+            return DEFAULT_PYTHON_BACKEND_URL;
+        }
     }
 
     /**
@@ -105,7 +117,7 @@ public class ChatbotRootAction implements UnprotectedRootAction {
      * {@link ChatbotCrumbExclusion} because the frontend sends requests with
      * Jenkins crumb tokens in headers. The Python backend validates session
      * ownership per user_id, ensuring requests cannot be forged cross-user.
-     * Additionally, this endpoint only proxies to a fixed localhost backend URL,
+     * Additionally, this endpoint only proxies to the admin-configured backend URL,
      * not user-specified URLs.
      *
      * @param req the Stapler request
@@ -114,7 +126,7 @@ public class ChatbotRootAction implements UnprotectedRootAction {
      * @throws ServletException if servlet error occurs
      */
     @SuppressWarnings("lgtm[jenkins/csrf]") // CSRF handled via crumb exclusion and user_id validation
-    public void doDynamic(StaplerRequest req, StaplerResponse rsp) throws IOException, ServletException {
+    public void doDynamic(StaplerRequest2 req, StaplerResponse2 rsp) throws IOException, ServletException {
         // Extract the path after /chatbot/
         String path = req.getRestOfPath();
 
@@ -172,11 +184,11 @@ public class ChatbotRootAction implements UnprotectedRootAction {
      * Proxy the request to the Python backend, injecting the verified user_id into JSON payloads
      * (and stripping any client-supplied user_id for anonymous callers).
      */
-    private void proxyRequest(StaplerRequest req, StaplerResponse rsp, String userId, String path)
+    private void proxyRequest(StaplerRequest2 req, StaplerResponse2 rsp, String userId, String path)
             throws IOException, JSONException {
 
         String method = req.getMethod();
-        String backendUrl = pythonBackendUrl + path;
+        String backendUrl = resolveBackendUrl() + path;
 
         LOGGER.log(Level.FINE, "Proxying {0} request to: {1}", new Object[] {method, backendUrl});
 
@@ -228,7 +240,7 @@ public class ChatbotRootAction implements UnprotectedRootAction {
                 if (originalBody.isEmpty()) {
                     jsonBody = new JSONObject();
                 } else {
-                    jsonBody = new JSONObject(originalBody);
+                    jsonBody = JSONObject.fromObject(originalBody);
                 }
 
                 // Prevent identity spoofing (Epic #78):
@@ -250,7 +262,6 @@ public class ChatbotRootAction implements UnprotectedRootAction {
                 }
             } else {
                 // For non-JSON requests (e.g., multipart), forward as-is
-                // Note: multipart file uploads would need special handling for user_id injection
                 try (InputStream is = req.getInputStream();
                         OutputStream os = conn.getOutputStream()) {
                     byte[] buffer = new byte[8192];
@@ -301,11 +312,8 @@ public class ChatbotRootAction implements UnprotectedRootAction {
     @Extension
     public static class ChatbotCrumbExclusion extends CrumbExclusion {
         @Override
-        public boolean process(
-                HttpServletRequest request,
-                javax.servlet.http.HttpServletResponse response,
-                javax.servlet.FilterChain chain)
-                throws IOException, javax.servlet.ServletException {
+        public boolean process(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
+                throws IOException, ServletException {
             String pathInfo = request.getPathInfo();
 
             // Exclude /chatbot/* from CSRF protection since we handle auth in the action

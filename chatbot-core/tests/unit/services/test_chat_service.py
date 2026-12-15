@@ -1,10 +1,29 @@
 """Unit tests for chat service logic."""
 
+import asyncio
 import logging
+from unittest.mock import MagicMock
 import pytest
-from api.services.chat_service import get_chatbot_reply, retrieve_context
+from api.services import chat_service
+from api.services.chat_service import (
+    generate_answer,
+    get_chatbot_reply,
+    get_chatbot_reply_stream,
+    retrieve_context,
+)
 from api.config.loader import CONFIG
-from api.models.schemas import ChatResponse
+
+
+from api.models.schemas import ChatResponse, FileAttachment, FileType
+
+
+def expected_context_for_all_sources(text: str) -> str:
+    """Build expected context when each configured source returns the same text."""
+    return "\n\n".join(
+        f"[Source: {source_name}]\n{text}"
+        for source_name in CONFIG["tool_names"].values()
+    )
+
 
 def test_get_chatbot_reply_success(
     mock_get_session,
@@ -26,8 +45,10 @@ def test_get_chatbot_reply_success(
 
     assert isinstance(response, ChatResponse)
     assert response.reply == "LLM answers to the query"
-    mock_chat_memory.add_user_message.assert_called_once_with("Query for the LLM")
-    mock_chat_memory.add_ai_message.assert_called_once_with("LLM answers to the query")
+    mock_chat_memory.add_user_message.assert_called_once_with(
+        "Query for the LLM")
+    mock_chat_memory.add_ai_message.assert_called_once_with(
+        "LLM answers to the query")
 
 
 def test_get_chatbot_reply_session_not_found(mock_get_session):
@@ -37,7 +58,164 @@ def test_get_chatbot_reply_session_not_found(mock_get_session):
     with pytest.raises(RuntimeError) as exc_info:
         get_chatbot_reply("missing-session-id", "Query for the LLM")
 
-    assert "Session 'missing-session-id' not found in the memory store." in str(exc_info.value)
+    assert "Session 'missing-session-id' not found in the memory store." in str(
+        exc_info.value)
+
+
+def test_get_chatbot_reply_does_not_log_raw_content(
+    mock_get_session,
+    mock_retrieve_context,
+    mock_prompt_builder,
+    mock_llm_provider,
+    caplog
+):
+    """Ensure sensitive payloads are not logged at INFO level."""
+    logging.getLogger("API").propagate = True
+
+    sensitive_query = "token=abc123"
+    sensitive_context = "internal secret context"
+    sensitive_prompt = "prompt contains password=top-secret"
+
+    mock_chat_memory = MagicMock()
+    mock_session = mock_get_session.return_value
+    mock_session.chat_memory = mock_chat_memory
+    mock_retrieve_context.return_value = sensitive_context
+    mock_prompt_builder.return_value = sensitive_prompt
+    mock_llm_provider.generate.return_value = "safe response"
+
+    with caplog.at_level(logging.INFO):
+        get_chatbot_reply("session-id", sensitive_query)
+
+    assert sensitive_query not in caplog.text
+    assert sensitive_context not in caplog.text
+    assert sensitive_prompt not in caplog.text
+    assert "New message from session 'session-id'" in caplog.text
+
+
+def test_get_chatbot_reply_debug_logs_are_sanitized(
+    mock_get_session,
+    mock_retrieve_context,
+    mock_prompt_builder,
+    mock_llm_provider,
+    caplog
+):
+    """Ensure payload-heavy debug logs keep structure but redact secrets."""
+    logging.getLogger("API").propagate = True
+
+    sanitized_query = "api_key=[REDACTED]"
+    sanitized_context = "password=[REDACTED]"
+    sanitized_prompt = "Authorization: [REDACTED]"
+
+    mock_chat_memory = MagicMock()
+    mock_session = mock_get_session.return_value
+    mock_session.chat_memory = mock_chat_memory
+    mock_retrieve_context.return_value = "context password=top-secret"
+    mock_prompt_builder.return_value = (
+        "prompt Authorization: Bearer "
+        "ghp_1234567890abcdef1234567890abcdef1234"
+    )
+    mock_llm_provider.generate.return_value = "safe response"
+
+    with caplog.at_level(logging.DEBUG, logger="API"):
+        get_chatbot_reply("session-id", "api_key=abc123")
+
+    assert "api_key=abc123" not in caplog.text
+    assert "password=top-secret" not in caplog.text
+    assert "ghp_1234567890abcdef1234567890abcdef1234" not in caplog.text
+    assert sanitized_query in caplog.text
+    assert sanitized_context in caplog.text
+    assert sanitized_prompt in caplog.text
+
+
+def test_generate_answer_error_logs_sanitized_prompt(mock_llm_provider, caplog):
+    """Ensure failed prompt logging is sanitized across ERROR and DEBUG paths."""
+    logging.getLogger("API").propagate = True
+    sensitive_prompt = "api_key=very-secret-key"
+    mock_llm_provider.generate.side_effect = RuntimeError("provider failure")
+
+    with caplog.at_level(logging.DEBUG, logger="API"):
+        response = generate_answer(sensitive_prompt)
+
+    assert response == "Sorry, I'm having trouble generating a response right now."
+    assert sensitive_prompt not in caplog.text
+    assert "LLM generation failed" in caplog.text
+    assert "api_key=[REDACTED]" in caplog.text
+
+
+FALLBACK_REPLY = "Sorry, I'm having trouble generating a response right now."
+
+
+def test_get_chatbot_reply_llm_failure_skips_memory(
+    mock_get_session,
+    mock_retrieve_context,
+    mock_prompt_builder,
+    mock_llm_provider
+):
+    """On provider failure the fallback is returned but the turn is not saved."""
+    mock_chat_memory = MagicMock()
+    mock_get_session.return_value.chat_memory = mock_chat_memory
+    mock_retrieve_context.return_value = "Context"
+    mock_prompt_builder.return_value = "Built prompt"
+    mock_llm_provider.generate.side_effect = RuntimeError("provider failure")
+
+    response = get_chatbot_reply("session-id", "Query for the LLM")
+
+    assert response.reply == FALLBACK_REPLY
+    mock_chat_memory.add_user_message.assert_not_called()
+    mock_chat_memory.add_ai_message.assert_not_called()
+
+
+def _run_stream(mocker, mock_llm_provider, tokens, error=None):
+    """Run get_chatbot_reply_stream against a fake provider stream."""
+    mock_chat_memory = MagicMock()
+    session = MagicMock(chat_memory=mock_chat_memory)
+    mocker.patch(
+        "api.services.chat_service.get_session_async",
+        new=mocker.AsyncMock(return_value=session))
+    mocker.patch("api.services.chat_service.retrieve_context", return_value="Context")
+    mocker.patch("api.services.chat_service.build_prompt", return_value="Built prompt")
+
+    async def fake_stream(**_kwargs):
+        for token in tokens:
+            yield token
+        if error is not None:
+            raise error
+
+    mock_llm_provider.generate_stream = fake_stream
+
+    async def collect():
+        return [token async for token in get_chatbot_reply_stream("session-id", "Query")]
+
+    return asyncio.run(collect()), mock_chat_memory
+
+
+def test_get_chatbot_reply_stream_saves_successful_reply(mocker, mock_llm_provider):
+    """A completed stream saves the full reply to memory."""
+    tokens, chat_memory = _run_stream(mocker, mock_llm_provider, ["Hello", " there"])
+
+    assert tokens == ["Hello", " there"]
+    chat_memory.add_user_message.assert_called_once_with("Query")
+    chat_memory.add_ai_message.assert_called_once_with("Hello there")
+
+
+def test_get_chatbot_reply_stream_llm_failure_skips_memory(mocker, mock_llm_provider):
+    """A stream that fails before any token yields the fallback and saves nothing."""
+    tokens, chat_memory = _run_stream(
+        mocker, mock_llm_provider, [], RuntimeError("provider failure"))
+
+    assert tokens == [FALLBACK_REPLY]
+    chat_memory.add_user_message.assert_not_called()
+    chat_memory.add_ai_message.assert_not_called()
+
+
+def test_get_chatbot_reply_stream_partial_failure_skips_memory(mocker, mock_llm_provider):
+    """Partial tokens followed by a failure are streamed but not saved."""
+    tokens, chat_memory = _run_stream(
+        mocker, mock_llm_provider, ["Partial", " answer"], RuntimeError("dropped"))
+
+    assert tokens == ["Partial", " answer", FALLBACK_REPLY]
+    chat_memory.add_user_message.assert_not_called()
+    chat_memory.add_ai_message.assert_not_called()
 
 
 def test_retrieve_context_with_placeholders(mock_get_relevant_documents):
@@ -53,10 +231,11 @@ def test_retrieve_context_with_placeholders(mock_get_relevant_documents):
     assert document["code_blocks"][1] in result
     assert "[[CODE_BLOCK_0]]" not in result
     assert "[[CODE_SNIPPET_1]]" not in result
-    assert result == (
+    expected_text = (
         "Here is a code block: print('Hello, code block'), and here you have "
         "a code snippet: print('Hello, code snippet')"
     )
+    assert result == expected_context_for_all_sources(expected_text)
 
 
 def test_retrieve_context_no_documents(mock_get_relevant_documents):
@@ -67,9 +246,11 @@ def test_retrieve_context_no_documents(mock_get_relevant_documents):
 
     assert result == CONFIG["retrieval"]["empty_context_message"]
 
+
 def test_retrieve_context_missing_id(mock_get_relevant_documents, caplog):
     """Test retrieve_context skips chunks missing an ID and logs a warning."""
-    mock_get_relevant_documents.return_value = (get_mock_documents("missing_id"), None)
+    mock_get_relevant_documents.return_value = (
+        get_mock_documents("missing_id"), None)
     logging.getLogger("API").propagate = True
 
     with caplog.at_level(logging.WARNING):
@@ -81,14 +262,15 @@ def test_retrieve_context_missing_id(mock_get_relevant_documents, caplog):
 
 def test_retrieve_context_missing_text(mock_get_relevant_documents, caplog):
     """Test retrieve_context skips chunks missing text and logs a warning."""
-    mock_get_relevant_documents.return_value = (get_mock_documents("missing_text"), None)
+    mock_get_relevant_documents.return_value = (
+        get_mock_documents("missing_text"), None)
     logging.getLogger("API").propagate = True
 
     with caplog.at_level(logging.WARNING):
         result = retrieve_context("Query with missing text")
 
     assert CONFIG["retrieval"]["empty_context_message"] == result
-    assert "Text of chunk with ID doc-111 is missing" in caplog.text
+    assert "Text of chunk with ID doc-111 (source 'plugins') is missing" in caplog.text
 
 
 def test_retrieve_context_with_missing_code(mock_get_relevant_documents, caplog):
@@ -104,11 +286,27 @@ def test_retrieve_context_with_missing_code(mock_get_relevant_documents, caplog)
 
     assert document["code_blocks"][0] in result
     assert "[MISSING_CODE]" in result
-    assert result == (
-        "Snippet 1: print('Only one snippet'), Snippet 2: [MISSING_CODE]"
-    )
+    expected_text = "Snippet 1: print('Only one snippet'), Snippet 2: [MISSING_CODE]"
+    assert result == expected_context_for_all_sources(expected_text)
     assert "More placeholders than code blocks in chunk with ID doc-111" in caplog.text
 
+
+def test_retrieve_context_appends_graph_context(
+    mock_get_relevant_documents,
+    mocker,
+):
+    """Test retrieve_context appends GraphRAG context when available."""
+    mock_get_relevant_documents.return_value = (get_mock_documents("plain"), None)
+    graph_context_mock = mocker.patch(
+        "api.services.chat_service.build_graph_runtime_context",
+        return_value="[Source: plugin_relation_graph]\ngit DEPENDS_ON scm-api",
+    )
+
+    result = retrieve_context("What does git depend on?")
+
+    assert "[Source: plugins]\nPlugin documentation text" in result
+    assert "[Source: plugin_relation_graph]\ngit DEPENDS_ON scm-api" in result
+    graph_context_mock.assert_called_once()
 
 
 def get_mock_documents(doc_type: str):
@@ -141,7 +339,7 @@ def get_mock_documents(doc_type: str):
                 "code_blocks": ["print('no text here')"]
             }
         ]
-    if doc_type== "missing_code":
+    if doc_type == "missing_code":
         return [
             {
                 "id": "doc-111",
@@ -151,4 +349,167 @@ def get_mock_documents(doc_type: str):
                 "code_blocks": ["print('Only one snippet')"]
             }
         ]
+    if doc_type == "plain":
+        return [
+            {
+                "id": "doc-111",
+                "chunk_text": "Plugin documentation text",
+                "code_blocks": []
+            }
+        ]
     return []
+
+
+def test_execute_search_tools_skips_unknown_tool(caplog):
+    """Test that unknown/hallucinated tool names do not crash the pipeline."""
+    # Enable Pytest to capture the custom 'API' logger warnings
+    logging.getLogger("API").propagate = True
+
+    tool_calls = [
+        {"tool": "hallucinated_tool_name", "params": {"query": "test"}}
+    ]
+
+    # Call via the module namespace to avoid "private import" linter errors
+    with caplog.at_level(logging.WARNING):
+        # pylint: disable=protected-access
+        result = chat_service._execute_search_tools(tool_calls)
+
+    assert result == ""
+    assert "Unknown tool 'hallucinated_tool_name'" in caplog.text
+
+
+def test_get_chatbot_reply_with_file_attachment(
+    mock_get_session,
+    mock_retrieve_context,
+    mock_prompt_builder,
+    mock_llm_provider,
+    mocker
+):
+    """Test get_chatbot_reply with file attachments exercises
+    _process_file_context and _format_user_message_for_memory."""
+    mock_chat_memory = mocker.MagicMock()
+    mock_session = mock_get_session.return_value
+    mock_session.chat_memory = mock_chat_memory
+
+    mock_retrieve_context.return_value = "Context"
+    mock_prompt_builder.return_value = "Built prompt"
+    mock_llm_provider.generate.return_value = "Reply with file context"
+
+    files = [FileAttachment(
+        filename="test.txt",
+        type=FileType.TEXT,
+        content="File content here",
+        mime_type="text/plain"
+    )]
+
+    response = get_chatbot_reply("session-id", "Analyze this file", files)
+
+    assert isinstance(response, ChatResponse)
+    assert response.reply == "Reply with file context"
+    mock_chat_memory.add_user_message.assert_called_once()
+    mock_chat_memory.add_ai_message.assert_called_once_with(
+        "Reply with file context")
+
+
+def test_get_chatbot_reply_memory_updated_correctly(
+    mock_get_session,
+    mock_retrieve_context,
+    mock_prompt_builder,
+    mock_llm_provider,
+    mocker
+):
+    """Test that memory is updated with both user message and AI reply."""
+    mock_chat_memory = mocker.MagicMock()
+    mock_session = mock_get_session.return_value
+    mock_session.chat_memory = mock_chat_memory
+
+    mock_retrieve_context.return_value = "Some context"
+    mock_prompt_builder.return_value = "Built prompt"
+    mock_llm_provider.generate.return_value = "AI response"
+
+    get_chatbot_reply("session-id", "User message")
+
+    mock_chat_memory.add_user_message.assert_called_once_with("User message")
+    mock_chat_memory.add_ai_message.assert_called_once_with("AI response")
+
+
+def test_get_chatbot_reply_empty_context(
+    mock_get_session,
+    mock_retrieve_context,
+    mock_prompt_builder,
+    mock_llm_provider,
+    mocker
+):
+    """Test get_chatbot_reply when retrieve_context returns empty string."""
+    mock_chat_memory = mocker.MagicMock()
+    mock_session = mock_get_session.return_value
+    mock_session.chat_memory = mock_chat_memory
+
+    mock_retrieve_context.return_value = ""
+    mock_prompt_builder.return_value = "Built prompt"
+    mock_llm_provider.generate.return_value = "Fallback reply"
+
+    response = get_chatbot_reply("session-id", "Unknown query")
+
+    assert isinstance(response, ChatResponse)
+    assert response.reply == "Fallback reply"
+
+
+def test_get_chatbot_reply_prompt_builder_called_with_context(
+    mock_get_session,
+    mock_retrieve_context,
+    mock_prompt_builder,
+    mock_llm_provider,
+    mocker
+):
+    """Test that build_prompt is called with the retrieved context."""
+    mock_chat_memory = mocker.MagicMock()
+    mock_session = mock_get_session.return_value
+    mock_session.chat_memory = mock_chat_memory
+
+    mock_retrieve_context.return_value = "Important context"
+    mock_prompt_builder.return_value = "Built prompt"
+    mock_llm_provider.generate.return_value = "Response"
+
+    get_chatbot_reply("session-id", "My query")
+
+    mock_prompt_builder.assert_called_once()
+    call_args = mock_prompt_builder.call_args
+    assert "Important context" in str(call_args)
+
+
+def test_get_chatbot_reply_multiple_file_attachments(
+    mock_get_session,
+    mock_retrieve_context,
+    mock_prompt_builder,
+    mock_llm_provider,
+    mocker
+):
+    """Test get_chatbot_reply with multiple file attachments."""
+    mock_chat_memory = mocker.MagicMock()
+    mock_session = mock_get_session.return_value
+    mock_session.chat_memory = mock_chat_memory
+
+    mock_retrieve_context.return_value = "Context"
+    mock_prompt_builder.return_value = "Built prompt"
+    mock_llm_provider.generate.return_value = "Multi-file reply"
+
+    files = [
+        FileAttachment(
+            filename="file1.txt",
+            type=FileType.TEXT,
+            content="Content of file 1",
+            mime_type="text/plain"
+        ),
+        FileAttachment(
+            filename="file2.txt",
+            type=FileType.TEXT,
+            content="Content of file 2",
+            mime_type="text/plain"
+        ),
+    ]
+
+    response = get_chatbot_reply("session-id", "Analyze these files", files)
+
+    assert isinstance(response, ChatResponse)
+    assert response.reply == "Multi-file reply"

@@ -1,5 +1,7 @@
 """Integration Tests for the chatbot."""
 
+from pathlib import Path
+
 from pydantic import ValidationError
 import pytest
 from api.models.schemas import ChatResponse
@@ -117,11 +119,7 @@ def test_multiple_messages_in_session(client, mock_llm_provider, mock_get_releva
     mock_llm_provider.generate.side_effect = [
         "Reply 1", "Reply 2", "Reply 3"
     ]
-    mock_get_relevant_documents.side_effect = [
-        get_relevant_documents_output(),
-        get_relevant_documents_output(),
-        get_relevant_documents_output()
-    ]
+    mock_get_relevant_documents.return_value = get_relevant_documents_output()
     session_id = client.post("/sessions", json={"user_id": "test-user"}).json()["session_id"]
     for i in range(3):
         resp = client.post(f"/sessions/{session_id}/message", json={"message": f"Msg {i+1}"})
@@ -151,6 +149,71 @@ def test_multiple_sessions_are_isolated(client, mock_llm_provider, mock_get_rele
     assert response_deleted_session.json() == {"detail": "Session not found."}
 
 
+def test_get_history_empty_session(client):
+    """Should return an empty message list for a newly created session."""
+    session_id = client.post("/sessions").json()["session_id"]
+
+    response = client.get(f"/sessions/{session_id}/message")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["session_id"] == session_id
+    assert data["messages"] == []
+
+
+def test_get_history_with_messages(client, mock_llm_provider, mock_get_relevant_documents):
+    """Should return the conversation history after exchanging messages."""
+    mock_llm_provider.generate.return_value = "Bot reply"
+    mock_get_relevant_documents.return_value = get_relevant_documents_output()
+
+    session_id = client.post("/sessions").json()["session_id"]
+    client.post(f"/sessions/{session_id}/message", json={"message": "Hello"})
+
+    response = client.get(f"/sessions/{session_id}/message")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["session_id"] == session_id
+    assert len(data["messages"]) == 2
+    assert data["messages"][0]["role"] == "human"
+    assert data["messages"][0]["content"] == "Hello"
+    assert data["messages"][1]["role"] == "ai"
+    assert data["messages"][1]["content"] == "Bot reply"
+
+
+def test_llm_failure_is_not_saved_to_history(
+    client, mock_llm_provider, mock_get_relevant_documents
+):
+    """Should return the fallback reply without saving the failed turn."""
+    mock_llm_provider.generate.side_effect = RuntimeError("provider failure")
+    mock_get_relevant_documents.return_value = get_relevant_documents_output()
+
+    session_id = client.post("/sessions").json()["session_id"]
+    response = client.post(f"/sessions/{session_id}/message", json={"message": "Hello"})
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "reply": "Sorry, I'm having trouble generating a response right now."
+    }
+    history = client.get(f"/sessions/{session_id}/message").json()
+    assert history["messages"] == []
+
+
+def test_get_history_nonexistent_session(client):
+    """Should return 404 when retrieving history of a non-existent session."""
+    response = client.get("/sessions/nonexistent-session/message")
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Session not found."}
+
+
+def test_get_history_deleted_session(client):
+    """Should return 404 when retrieving history of a deleted session."""
+    session_id = client.post("/sessions").json()["session_id"]
+    client.delete(f"/sessions/{session_id}")
+
+    response = client.get(f"/sessions/{session_id}/message")
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Session not found."}
+
+
 def get_relevant_documents_output():
     """Utility to return the output of the mock of get_relevant_documents."""
     return ([
@@ -158,3 +221,136 @@ def get_relevant_documents_output():
             "id": "docid",
             "chunk_text": "Relevant chunk text."
         }],[0.84])
+
+
+def test_upload_nonexistent_session(client):
+    """Should return 404 when uploading to a non-existent session."""
+    files = {"files": ("sample.txt", b"Hello", "text/plain")}
+    data = {"message": "Test message"}
+
+    response = client.post(
+        "/sessions/nonexistent-session/message/upload",
+        files=files,
+        data=data,
+    )
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Session not found."}
+
+
+def test_upload_empty_payload(client):
+    """Should return 422 when sending an empty upload payload."""
+    session_id = client.post("/sessions").json()["session_id"]
+
+    response = client.post(
+        f"/sessions/{session_id}/message/upload",
+        data={},
+    )
+
+    assert response.status_code == 422
+    errors = response.json()["detail"]
+    assert any("Field required" in e["msg"] for e in errors)
+
+
+def test_upload_unsupported_file_type(client):
+    """Should return 400 when uploading a file with an unsupported extension."""
+    session_id = client.post("/sessions").json()["session_id"]
+    files = {"files": ("archive.zip", b"PK\x03\x04", "application/zip")}
+    data = {"message": "Process this zip file"}
+
+    response = client.post(
+        f"/sessions/{session_id}/message/upload",
+        files=files,
+        data=data,
+    )
+
+    assert response.status_code == 400
+    assert response.json() == {"detail": "Unable to process uploaded file."}
+
+
+@pytest.mark.parametrize(
+    "file_info",
+    [
+        ("sample.txt", b"Hello text file content", "text/plain"),
+        ("image.png", b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR", "image/png"),
+    ],
+)
+def test_upload_valid_file_success(
+    client, mock_llm_provider, mock_get_relevant_documents, file_info
+):
+    """Should return 200 and LLM response when uploading valid text and image files."""
+    filename, content, content_type = file_info
+    create_resp = client.post("/sessions")
+    session_id = create_resp.json()["session_id"]
+
+    mock_llm_provider.generate.return_value = "Mocked LLM reply for file upload."
+    mock_get_relevant_documents.return_value = get_relevant_documents_output()
+
+    files = {"files": (filename, content, content_type)}
+    data = {"message": "Please analyze this file."}
+
+    response = client.post(
+        f"/sessions/{session_id}/message/upload",
+        files=files,
+        data=data,
+    )
+
+    assert response.status_code == 200
+    res_json = response.json()
+    assert "reply" in res_json
+    assert res_json["reply"] == "Mocked LLM reply for file upload."
+
+
+def test_full_file_upload_lifecycle(
+    client, mock_llm_provider, mock_get_relevant_documents
+):
+    """Should handle full lifecycle: upload file, delete session, then verify upload fails."""
+    create_resp = client.post("/sessions")
+    session_id = create_resp.json()["session_id"]
+
+    mock_llm_provider.generate.return_value = "Mocked LLM reply for file upload."
+    mock_get_relevant_documents.return_value = get_relevant_documents_output()
+
+    files = {"files": ("sample.txt", b"Hello text file content", "text/plain")}
+    data = {"message": "Please analyze this file."}
+
+    upload_resp = client.post(
+        f"/sessions/{session_id}/message/upload",
+        files=files,
+        data=data,
+    )
+    assert upload_resp.status_code == 200
+    res_json = upload_resp.json()
+    assert "reply" in res_json
+    assert res_json["reply"] == "Mocked LLM reply for file upload."
+
+    delete_resp = client.delete(f"/sessions/{session_id}")
+    assert delete_resp.status_code == 200
+
+    failed_upload_resp = client.post(
+        f"/sessions/{session_id}/message/upload",
+        files=files,
+        data=data,
+    )
+    assert failed_upload_resp.status_code == 404
+    assert failed_upload_resp.json() == {"detail": "Session not found."}
+
+
+def test_session_file_is_written_to_isolated_directory(
+    client, tmp_path, mock_llm_provider, mock_get_relevant_documents
+):
+    """Should persist the session file in the test tmp directory only.
+
+    Regression test for integration tests writing session files into
+    the real chatbot-core/data/sessions directory.
+    """
+    mock_llm_provider.generate.return_value = "Bot reply"
+    mock_get_relevant_documents.return_value = get_relevant_documents_output()
+
+    session_id = client.post("/sessions").json()["session_id"]
+    response = client.post(f"/sessions/{session_id}/message", json={"message": "Hello"})
+
+    assert response.status_code == 200
+    assert list(tmp_path.rglob(f"{session_id}.json"))
+    real_sessions_dir = Path(__file__).resolve().parents[2] / "data" / "sessions"
+    assert not (real_sessions_dir / f"{session_id}.json").exists()

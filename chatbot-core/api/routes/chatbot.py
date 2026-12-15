@@ -12,6 +12,7 @@ to the chat service logic.
 import json
 import logging
 import asyncio
+import os
 
 # =========================
 # Third-party imports
@@ -38,22 +39,31 @@ from api.models.schemas import (
     ChatRequest,
     ChatResponse,
     CreateSessionRequest,
+    LogPreviewRequest,
+    LogPreviewResponse,
     DeleteResponse,
+    MessageHistoryResponse,
     SessionResponse,
     StreamTicketRequest,
     StreamTicketResponse,
     FileAttachment,
     SupportedExtensionsResponse,
+    ProviderMetadata,
+    ProvidersResponse,
 )
+from api.config.providers import load_provider_catalog
 from api.services.chat_service import (
     get_chatbot_reply,
     get_chatbot_reply_stream,
+    provider_manager,
+    prepare_log_context,
 )
 from api.services.memory import (
     STREAM_TICKET_TTL_SECONDS,
     consume_stream_ticket,
     create_stream_ticket,
     delete_session,
+    get_session,
     get_session_user_id,
     session_exists,
     persist_session,
@@ -69,6 +79,7 @@ from api.services.file_service import (
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.DEBUG)
+DEFAULT_LOG_ANALYSIS_MESSAGE = "Analyze the provided failed Jenkins build logs."
 
 # --- Optional dependency checks (feature flags) ---
 LLM_AVAILABLE = False  # pylint: disable=invalid-name
@@ -86,6 +97,80 @@ except ImportError:
     logger.warning("Retrieval not available - limited functionality")
 
 router = APIRouter()
+
+
+async def _process_uploaded_files(
+    files: Optional[List[UploadFile]],
+) -> List[FileAttachment]:
+    """Process uploaded files and close each upload after reading it.
+
+    Args:
+        files: Uploaded files received from the multipart request.
+
+    Returns:
+        Processed file attachments.
+
+    Raises:
+        HTTPException: If an uploaded file cannot be processed.
+    """
+    processed_files: List[FileAttachment] = []
+
+    if not files:
+        return processed_files
+
+    for upload_file in files:
+        try:
+            content = await upload_file.read()
+            processed = process_uploaded_file(
+                content, upload_file.filename or "unknown"
+            )
+            processed_files.append(FileAttachment(**processed))
+        except FileProcessingError as exc:
+            logger.warning("File processing failed: %s", exc, exc_info=True)
+            raise HTTPException(
+                status_code=400,
+                detail="Unable to process uploaded file.",
+            ) from exc
+        except Exception as exc:
+            logger.error("Unexpected file processing error: %s", exc, exc_info=True)
+            raise HTTPException(
+                status_code=500,
+                detail="Unable to process uploaded file.",
+            ) from exc
+        finally:
+            await upload_file.close()
+
+    return processed_files
+
+
+@router.post("/log-preview", response_model=LogPreviewResponse)
+def log_preview(request: LogPreviewRequest) -> LogPreviewResponse:
+    """Extract and sanitize Jenkins output without invoking the LLM."""
+    return LogPreviewResponse(preview=prepare_log_context(request.log_text))
+
+
+@router.get("/providers", response_model=ProvidersResponse)
+def get_providers() -> ProvidersResponse:
+    """Return safe metadata for configured providers.
+
+    Returns:
+        ProvidersResponse: Provider metadata and configuration status.
+    """
+    providers = load_provider_catalog()
+    return ProvidersResponse(
+        providers=[
+            ProviderMetadata(
+                id=provider.id,
+                label=provider.label,
+                model=provider.model,
+                configured=(
+                    provider.id == "local"
+                    or bool(os.getenv(provider.api_key_env))
+                ),
+            )
+            for provider in providers
+        ]
+    )
 
 
 # =========================
@@ -188,23 +273,69 @@ async def chatbot_stream(
     try:
         while True:
             data = await websocket.receive_text()
-            message_data = json.loads(data)
+
+            try:
+                message_data = json.loads(data)
+            except json.JSONDecodeError:
+                logger.warning(
+                    "Malformed JSON from session %s", session_id
+                )
+                await websocket.send_text(
+                    json.dumps({"error": "Invalid JSON format."})
+                )
+                continue
+
+            if not isinstance(message_data, dict):
+                logger.warning(
+                    "Invalid JSON payload type from session %s: %s",
+                    session_id,
+                    type(message_data).__name__,
+                )
+                await websocket.send_text(
+                    json.dumps(
+                        {"error": "Invalid message payload. Expected JSON object."}
+                    )
+                )
+                continue
+
             user_message = message_data.get("message", "")
+            provider_id = message_data.get("provider", "local")
 
             if not user_message:
                 continue
 
-            async for token in get_chatbot_reply_stream(
-                session_id,
-                user_message,
-            ):
+            if not isinstance(provider_id, str):
                 await websocket.send_text(
-                    json.dumps({"token": token})
+                    json.dumps({"error": "Provider ID must be a string."})
                 )
+                continue
+
+            try:
+                with provider_manager.activate(provider_id):
+                    async for token in get_chatbot_reply_stream(
+                        session_id,
+                        user_message,
+                    ):
+                        await websocket.send_text(
+                            json.dumps({"token": token})
+                        )
+            except ValueError as exc:
+                logger.error(
+                    "WebSocket provider error for session %s: %s",
+                    session_id,
+                    exc,
+                    exc_info=True,
+                )
+                await websocket.send_text(
+                    json.dumps({"error": "Unable to generate a response."})
+                )
+                continue
 
             await websocket.send_text(
                 json.dumps({"end": True})
             )
+
+            asyncio.create_task(asyncio.to_thread(persist_session, session_id))
 
     except WebSocketDisconnect:
         logger.info(
@@ -238,7 +369,10 @@ async def chatbot_stream(
     response_model=SessionResponse,
     status_code=status.HTTP_201_CREATED,
 )
-def start_chat(request: CreateSessionRequest, response: Response):
+def start_chat(
+    response: Response,
+    request: CreateSessionRequest = Body(default_factory=CreateSessionRequest),
+):
     """
     Create a new chat session for an authenticated user.
 
@@ -295,6 +429,41 @@ def delete_chat(session_id: str, user_id: str = None):
     )
 
 
+@router.get(
+    "/sessions/{session_id}/message",
+    response_model=MessageHistoryResponse,
+)
+def get_chat_history(session_id: str):
+    """
+    Retrieve the conversation history for a session.
+
+    Returns the ordered list of messages exchanged in the
+    given session. Restores persisted sessions from disk
+    if they are not currently in memory.
+
+    Args:
+        session_id (str): The session identifier.
+
+    Returns:
+        MessageHistoryResponse: The session ID and message list.
+    """
+    session = get_session(session_id)
+    if not session:
+        raise HTTPException(
+            status_code=404,
+            detail="Session not found.",
+        )
+
+    messages = [
+        {"role": msg.type, "content": msg.content}
+        for msg in session.chat_memory.messages
+    ]
+    return MessageHistoryResponse(
+        session_id=session_id,
+        messages=messages,
+    )
+
+
 # Chat Endpoint
 @router.post("/sessions/{session_id}/message", response_model=ChatResponse)
 def chatbot_reply(
@@ -319,7 +488,6 @@ def chatbot_reply(
             status_code=404,
             detail="Session not found.",
         )
-
     # Validate session ownership if user_id provided
     if request.user_id and not validate_session_owner(
             session_id, request.user_id):
@@ -328,7 +496,14 @@ def chatbot_reply(
             detail="Unauthorized: Session belongs to another user.",
         )
 
-    reply = get_chatbot_reply(session_id, request.message)
+    message = request.message.strip() or DEFAULT_LOG_ANALYSIS_MESSAGE
+    try:
+        provider = provider_manager.resolve(request.provider)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    with provider_manager.activate_provider(provider):
+        reply = get_chatbot_reply(session_id, message)
     _background_tasks.add_task(
         persist_session,
         session_id,
@@ -343,9 +518,11 @@ def chatbot_reply(
 )
 async def chatbot_reply_with_files(
     session_id: str,
+    background_tasks: BackgroundTasks,
     message: str = Form(...),
     files: Optional[List[UploadFile]] = File(None),
     user_id: Optional[str] = Form(None),
+    provider: str = Form("local"),
 ):
     """
     POST endpoint to handle chatbot replies with file uploads.
@@ -382,6 +559,11 @@ async def chatbot_reply_with_files(
             detail="Unauthorized: Session belongs to another user.",
         )
 
+    try:
+        selected_provider = provider_manager.resolve(provider)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     # Validate that at least message or files are provided
     has_message = message and message.strip()
     has_files = files and len(files) > 0
@@ -392,26 +574,7 @@ async def chatbot_reply_with_files(
             detail="Either message or files must be provided.",
         )
 
-    # Process uploaded files
-    processed_files: List[FileAttachment] = []
-
-    if files:
-        for upload_file in files:
-            try:
-                content = await upload_file.read()
-                processed = process_uploaded_file(
-                    content, upload_file.filename or "unknown"
-                )
-                processed_files.append(FileAttachment(**processed))
-            except FileProcessingError as e:
-                raise HTTPException(status_code=400, detail=str(e)) from e
-            except Exception as e:
-                raise HTTPException(
-                    status_code=500,
-                    detail=f"Failed to process file: {type(e).__name__}",
-                ) from e
-            finally:
-                await upload_file.close()
+    processed_files = await _process_uploaded_files(files)
 
     # Use default message if only files provided
     final_message = (
@@ -420,12 +583,18 @@ async def chatbot_reply_with_files(
         else "Please analyze the attached file(s)."
     )
 
-    return await asyncio.to_thread(
-        get_chatbot_reply,
+    with provider_manager.activate_provider(selected_provider):
+        reply = await asyncio.to_thread(
+            get_chatbot_reply,
+            session_id,
+            final_message,
+            processed_files if processed_files else None
+        )
+    background_tasks.add_task(
+        persist_session,
         session_id,
-        final_message,
-        processed_files if processed_files else None
     )
+    return reply
 
 
 # =========================

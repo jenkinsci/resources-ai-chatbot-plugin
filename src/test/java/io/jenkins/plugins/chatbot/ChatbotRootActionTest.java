@@ -1,11 +1,17 @@
 package io.jenkins.plugins.chatbot;
 
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.sun.net.httpserver.HttpServer;
 import hudson.model.User;
 import hudson.security.ACL;
 import hudson.security.ACLContext;
+import jakarta.servlet.ServletOutputStream;
+import jakarta.servlet.WriteListener;
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -21,92 +27,86 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
-import javax.servlet.ServletOutputStream;
-import javax.servlet.WriteListener;
 import jenkins.model.Jenkins;
-import org.json.JSONObject;
-import org.junit.Rule;
-import org.junit.Test;
+import net.sf.json.JSONObject;
+import org.junit.jupiter.api.Test;
 import org.jvnet.hudson.test.JenkinsRule;
 import org.jvnet.hudson.test.MockAuthorizationStrategy;
-import org.kohsuke.stapler.StaplerRequest;
-import org.kohsuke.stapler.StaplerResponse;
+import org.jvnet.hudson.test.junit.jupiter.WithJenkins;
+import org.kohsuke.stapler.StaplerRequest2;
+import org.kohsuke.stapler.StaplerResponse2;
 
 /**
  * Unit tests for ChatbotRootAction authentication, authorization, and
  * Issue #167 WebSocket stream-ticket Gatekeeper behavior.
  */
-public class ChatbotRootActionTest {
-
-    @Rule
-    public JenkinsRule jenkins = new JenkinsRule();
+@WithJenkins
+class ChatbotRootActionTest {
 
     @Test
-    public void testGetUrlName() {
+    void testGetUrlName(JenkinsRule jenkins) {
         ChatbotRootAction action = new ChatbotRootAction();
         assertEquals("chatbot", action.getUrlName());
     }
 
     @Test
-    public void testNoIconInSidePanel() {
+    void testNoIconInSidePanel(JenkinsRule jenkins) {
         ChatbotRootAction action = new ChatbotRootAction();
         assertNull(action.getIconFileName());
     }
 
     @Test
-    public void testNoDisplayName() {
+    void testNoDisplayName(JenkinsRule jenkins) {
         ChatbotRootAction action = new ChatbotRootAction();
         assertNull(action.getDisplayName());
     }
 
     @Test
-    public void testToWebSocketUrl() {
+    void testToWebSocketUrl(JenkinsRule jenkins) {
         assertEquals("ws://localhost:8000", ChatbotRootAction.toWebSocketUrl("http://localhost:8000"));
         assertEquals("wss://chatbot.example.com", ChatbotRootAction.toWebSocketUrl("https://chatbot.example.com"));
     }
 
     @Test
-    public void testAuthenticationRequired() throws Exception {
-        // Set up Jenkins with authentication
+    void testAuthenticationRequired(JenkinsRule jenkins) {
         jenkins.getInstance().setSecurityRealm(jenkins.createDummySecurityRealm());
 
         MockAuthorizationStrategy authStrategy = new MockAuthorizationStrategy();
         authStrategy.grant(Jenkins.READ).everywhere().to("authenticated");
         jenkins.getInstance().setAuthorizationStrategy(authStrategy);
 
-        // This test verifies the action exists and can be instantiated
         ChatbotRootAction action =
                 jenkins.getInstance().getExtensionList(ChatbotRootAction.class).get(0);
-        assertNotNull("ChatbotRootAction should be registered", action);
+        assertNotNull(action, "ChatbotRootAction should be registered");
         assertEquals("chatbot", action.getUrlName());
     }
 
     @Test
-    public void testCrumbExclusionForChatbotPath() {
+    void testCrumbExclusionForChatbotPath(JenkinsRule jenkins) {
         ChatbotRootAction.ChatbotCrumbExclusion exclusion = new ChatbotRootAction.ChatbotCrumbExclusion();
-        assertNotNull("CrumbExclusion should be instantiated", exclusion);
+        assertNotNull(exclusion, "CrumbExclusion should be instantiated");
     }
 
     @Test
-    public void testDirectWebSocketUpgradeRejectedWith426() throws Exception {
+    void testDirectWebSocketUpgradeRejectedWith426(JenkinsRule jenkins) throws Exception {
         ChatbotRootAction action = new ChatbotRootAction();
         action.setPythonBackendUrl("http://127.0.0.1:1");
         Map<String, String> headers = new HashMap<>();
         headers.put("Upgrade", "websocket");
         headers.put("Connection", "Upgrade");
 
-        StaplerRequest req = createMockRequest("GET", "/api/chatbot/sessions/s1/stream", null, "", headers);
+        StaplerRequest2 req = createMockRequest("GET", "/api/chatbot/sessions/s1/stream", null, "", headers);
         ResponseCapture capture = new ResponseCapture();
 
         action.doDynamic(req, capture.asStaplerResponse());
 
         assertEquals(426, capture.status);
         String body = capture.getBodyAsString();
-        assertTrue("Expected error body mentioning stream-ticket, got: " + body, body.contains("stream-ticket"));
+        assertTrue(body.contains("stream-ticket"), "Expected error body mentioning stream-ticket, got: " + body);
     }
 
     @Test
-    public void testStreamTicketInjectsVerifiedUserIdAndOverridesSpoofedUserId() throws Exception {
+    void testStreamTicketInjectsVerifiedUserIdAndOverridesSpoofedUserId(JenkinsRule jenkins) throws Exception {
         jenkins.getInstance().setSecurityRealm(jenkins.createDummySecurityRealm());
         MockAuthorizationStrategy authStrategy = new MockAuthorizationStrategy();
         authStrategy.grant(Jenkins.READ).everywhere().to("alice");
@@ -125,8 +125,7 @@ public class ChatbotRootActionTest {
 
             Map<String, String> headers = new HashMap<>();
             headers.put("Content-Type", "application/json");
-            // Client attempts to spoof bob's user_id
-            StaplerRequest req = createMockRequest(
+            StaplerRequest2 req = createMockRequest(
                     "POST",
                     "/api/chatbot/sessions/sess-1/stream-ticket",
                     "application/json",
@@ -140,10 +139,10 @@ public class ChatbotRootActionTest {
 
             assertEquals(200, capture.status);
             assertNotNull(receivedBody.get());
-            JSONObject forwarded = new JSONObject(receivedBody.get());
+            JSONObject forwarded = JSONObject.fromObject(receivedBody.get());
             assertEquals("alice", forwarded.getString("user_id"));
 
-            JSONObject respJson = new JSONObject(capture.getBodyAsString());
+            JSONObject respJson = JSONObject.fromObject(capture.getBodyAsString());
             assertEquals("t-alice", respJson.getString("ticket"));
         } finally {
             server.stop(0);
@@ -151,7 +150,7 @@ public class ChatbotRootActionTest {
     }
 
     @Test
-    public void testStreamTicketStripsSpoofedUserIdForAnonymousUser() throws Exception {
+    void testStreamTicketStripsSpoofedUserIdForAnonymousUser(JenkinsRule jenkins) throws Exception {
         AtomicReference<String> receivedBody = new AtomicReference<>();
         HttpServer server = startMockBackend(receivedBody, 200, "{\"ticket\":\"t-anon\",\"expires_in\":30}");
 
@@ -162,8 +161,7 @@ public class ChatbotRootActionTest {
 
             Map<String, String> headers = new HashMap<>();
             headers.put("Content-Type", "application/json");
-            // Anonymous caller attempts to spoof admin's user_id
-            StaplerRequest req = createMockRequest(
+            StaplerRequest2 req = createMockRequest(
                     "POST",
                     "/api/chatbot/sessions/sess-anon/stream-ticket",
                     "application/json",
@@ -177,18 +175,17 @@ public class ChatbotRootActionTest {
 
             assertEquals(200, capture.status);
             assertNotNull(receivedBody.get());
-            JSONObject forwarded = new JSONObject(receivedBody.get());
-            assertFalse("Anonymous request must not forward spoofed user_id", forwarded.has("user_id"));
+            JSONObject forwarded = JSONObject.fromObject(receivedBody.get());
+            assertFalse(forwarded.has("user_id"), "Anonymous request must not forward spoofed user_id");
         } finally {
             server.stop(0);
         }
     }
 
     @Test
-    public void testStreamTicketForbiddenWithoutReadPermission() throws Exception {
+    void testStreamTicketForbiddenWithoutReadPermission(JenkinsRule jenkins) throws Exception {
         jenkins.getInstance().setSecurityRealm(jenkins.createDummySecurityRealm());
         MockAuthorizationStrategy authStrategy = new MockAuthorizationStrategy();
-        // Grant READ only to alice, not bob
         authStrategy.grant(Jenkins.READ).everywhere().to("alice");
         jenkins.getInstance().setAuthorizationStrategy(authStrategy);
 
@@ -209,7 +206,7 @@ public class ChatbotRootActionTest {
             User bob = User.getById("bob", true);
             assertNotNull(bob);
 
-            StaplerRequest req = createMockRequest(
+            StaplerRequest2 req = createMockRequest(
                     "POST",
                     "/api/chatbot/sessions/sess-1/stream-ticket",
                     "application/json",
@@ -222,7 +219,7 @@ public class ChatbotRootActionTest {
             }
 
             assertEquals(403, capture.status);
-            assertEquals("Backend should not be called for unauthorized user", 0, backendHits.get());
+            assertEquals(0, backendHits.get(), "Backend should not be called for unauthorized user");
         } finally {
             server.stop(0);
         }
@@ -245,11 +242,11 @@ public class ChatbotRootActionTest {
         return server;
     }
 
-    private static StaplerRequest createMockRequest(
+    private static StaplerRequest2 createMockRequest(
             String method, String restOfPath, String contentType, String body, Map<String, String> headers) {
-        return (StaplerRequest) Proxy.newProxyInstance(
+        return (StaplerRequest2) Proxy.newProxyInstance(
                 ChatbotRootActionTest.class.getClassLoader(),
-                new Class<?>[] {StaplerRequest.class},
+                new Class<?>[] {StaplerRequest2.class},
                 (proxy, m, args) -> {
                     switch (m.getName()) {
                         case "getMethod":
@@ -291,7 +288,7 @@ public class ChatbotRootActionTest {
             return outputStream.toString(StandardCharsets.UTF_8);
         }
 
-        StaplerResponse asStaplerResponse() {
+        StaplerResponse2 asStaplerResponse() {
             ServletOutputStream servletOut = new ServletOutputStream() {
                 @Override
                 public boolean isReady() {
@@ -307,9 +304,9 @@ public class ChatbotRootActionTest {
                 }
             };
 
-            return (StaplerResponse) Proxy.newProxyInstance(
+            return (StaplerResponse2) Proxy.newProxyInstance(
                     ChatbotRootActionTest.class.getClassLoader(),
-                    new Class<?>[] {StaplerResponse.class},
+                    new Class<?>[] {StaplerResponse2.class},
                     (proxy, m, args) -> {
                         switch (m.getName()) {
                             case "setStatus":

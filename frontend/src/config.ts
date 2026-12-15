@@ -1,3 +1,5 @@
+declare const __VITE_API_BASE_URL__: string | undefined;
+
 // Jenkins configuration interface
 interface JenkinsConfig {
   rootURL: string;
@@ -7,12 +9,16 @@ interface JenkinsConfig {
   crumbValue: string;
 }
 
-// Type assertion for window.jenkinsConfig
 declare global {
   interface Window {
     jenkinsConfig?: JenkinsConfig;
   }
 }
+
+export const DEFAULT_API_BASE_URL = "http://localhost:8000";
+
+const removeTrailingSlashes = (value: string): string =>
+  value.replace(/\/+$/, "");
 
 const toWebSocketBaseUrl = (httpUrl: string): string => {
   if (httpUrl.startsWith("https://")) {
@@ -24,15 +30,41 @@ const toWebSocketBaseUrl = (httpUrl: string): string => {
   return httpUrl;
 };
 
-// Read configuration from Jenkins-injected window.jenkinsConfig
-// Falls back to localhost for development
-export const API_BASE_URL =
-  window.jenkinsConfig?.apiBaseURL || "http://localhost:8000";
+export const resolveApiBaseUrl = (
+  runtimeApiBaseUrl?: string,
+  viteApiBaseUrl?: string,
+): string => {
+  const configuredUrl = runtimeApiBaseUrl?.trim() || viteApiBaseUrl?.trim();
+  return removeTrailingSlashes(configuredUrl || DEFAULT_API_BASE_URL);
+};
+
+const runtimeApiBaseUrl =
+  window.jenkinsConfig?.apiBaseURL ||
+  document.getElementById("chatbot-root")?.dataset.apiBaseUrl;
+
+export const API_BASE_URL = resolveApiBaseUrl(
+  runtimeApiBaseUrl,
+  typeof __VITE_API_BASE_URL__ === "undefined"
+    ? undefined
+    : __VITE_API_BASE_URL__,
+);
+
+const runtimeWsBaseUrl =
+  window.jenkinsConfig?.wsBaseURL ||
+  document.getElementById("chatbot-root")?.dataset.wsBaseUrl;
 
 // Direct backend WebSocket base URL for ticket-authenticated streaming (Issue #167).
 // Never routes WebSocket upgrades through the Java HTTP Gatekeeper proxy.
-export const WS_BASE_URL =
-  window.jenkinsConfig?.wsBaseURL || toWebSocketBaseUrl(API_BASE_URL);
+export const WS_BASE_URL = removeTrailingSlashes(
+  runtimeWsBaseUrl?.trim() || toWebSocketBaseUrl(API_BASE_URL),
+);
+
+const runtimeStaticBaseUrl =
+  document.getElementById("chatbot-root")?.dataset.staticBase;
+
+export const STATIC_BASE_URL = removeTrailingSlashes(
+  runtimeStaticBaseUrl || "",
+);
 
 export const JENKINS_CRUMB_FIELD = window.jenkinsConfig?.crumb || "";
 

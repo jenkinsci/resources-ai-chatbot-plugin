@@ -10,6 +10,7 @@ from datetime import datetime, timedelta
 from threading import Lock
 from typing import List, Optional
 from langchain.memory import ConversationBufferMemory
+from langchain_core.messages import HumanMessage, AIMessage, SystemMessage
 from api.config.loader import CONFIG
 from api.services.sessionmanager import (
     delete_session_file,
@@ -17,7 +18,8 @@ from api.services.sessionmanager import (
     session_exists_in_json,
     append_message,
     save_session_metadata,
-    load_session_metadata
+    load_session_metadata,
+    get_persisted_session_ids,
 )
 # sessionId --> {"memory": ConversationBufferMemory, "last_accessed": datetime, "user_id": str}
 # user_id --> Set[session_id]
@@ -27,6 +29,13 @@ _sessions = {}
 _user_sessions = {}  # Track which sessions belong to which users
 _stream_tickets = {}  # ticket -> {"session_id": str, "user_id": str, "expires_at": float}
 _lock = Lock()
+_ROLE_TO_MESSAGE_CLASS = {
+    "human": HumanMessage,
+    "user": HumanMessage,
+    "ai": AIMessage,
+    "assistant": AIMessage,
+    "system": SystemMessage,
+}
 
 STREAM_TICKET_TTL_SECONDS = 30
 
@@ -65,8 +74,31 @@ def init_session(user_id: str = None) -> str:
     return session_id
 
 
+def _restore_persisted_message(memory: ConversationBufferMemory, message: object) -> None:
+    """
+    Restore one persisted message into LangChain memory.
 
-def get_session(session_id: str) -> ConversationBufferMemory | None:
+    Persisted snapshots are dicts with {"role": ..., "content": ...}.
+    We convert them back to message objects so downstream code can safely
+    rely on attributes like msg.type and msg.content.
+    """
+    if not isinstance(message, dict):
+        return
+
+    role = message.get("role", "human")
+    normalized_role = role.lower() if isinstance(role, str) else "human"
+
+    content = message.get("content", "")
+    if content is None:
+        content = ""
+    elif not isinstance(content, str):
+        content = str(content)
+
+    message_class = _ROLE_TO_MESSAGE_CLASS.get(normalized_role, HumanMessage)
+    memory.chat_memory.add_message(message_class(content=content))
+
+
+def get_session(session_id: str) -> Optional[ConversationBufferMemory]:
     """
     Retrieve the chat session memory for the given session ID.
     Lazily restores from disk if missing in memory.
@@ -75,7 +107,7 @@ def get_session(session_id: str) -> ConversationBufferMemory | None:
         session_id (str): The session identifier.
 
     Returns:
-        ConversationBufferMemory | None: The memory object if found, else None.
+        Optional[ConversationBufferMemory]: The memory object if found, else None.
     """
 
     with _lock:
@@ -97,12 +129,7 @@ def get_session(session_id: str) -> ConversationBufferMemory | None:
 
         memory = ConversationBufferMemory(return_messages=True)
         for msg in history:
-            memory.chat_memory.add_message(  # pylint: disable=no-member
-                {
-                    "role": msg["role"],
-                    "content": msg["content"],
-                }
-            )
+            _restore_persisted_message(memory, msg)
 
         _sessions[session_id] = {
             "memory": memory,
@@ -117,7 +144,7 @@ def get_session(session_id: str) -> ConversationBufferMemory | None:
 
         return memory
 
-async def get_session_async(session_id: str) -> ConversationBufferMemory | None:
+async def get_session_async(session_id: str) -> Optional[ConversationBufferMemory]:
     """
     Async wrapper for get_session to prevent event loop blocking.
     """
@@ -133,7 +160,10 @@ def persist_session(session_id: str) -> None:
     """
     session_data = get_session(session_id)
     if session_data:
-        messages = list(session_data.chat_memory.messages)
+        messages = [
+            {"role": msg.type, "content": msg.content}
+            for msg in session_data.chat_memory.messages
+        ]
         append_message(session_id, messages)
 
 
@@ -206,54 +236,67 @@ def reset_stream_tickets():
         _stream_tickets.clear()
 
 
-def get_last_accessed(session_id: str) -> datetime | None:
+
+def reload_persisted_sessions() -> int:
+    """
+    Load all persisted sessions from disk into memory.
+    Called once at application startup so that session_exists()
+    can remain a fast, memory-only check.
+
+    Returns:
+        int: The number of sessions restored.
+    """
+    session_ids = get_persisted_session_ids()
+    loaded = 0
+    for session_id in session_ids:
+        if get_session(session_id) is not None:
+            loaded += 1
+    return loaded
+
+
+def get_last_accessed(session_id: str) -> Optional[datetime]:
     """
     Get the last accessed timestamp for a given session.
+
+    Only returns a timestamp for sessions currently held in memory.
+    Disk-persisted sessions do not store a last_accessed timestamp,
+    so None is returned for those.
 
     Args:
         session_id (str): The session identifier.
 
     Returns:
-        datetime | None: The last accessed timestamp if session exists, else None.
+        Optional[datetime]: The last accessed timestamp if session exists
+                            in memory, else None.
     """
     with _lock:
         session_data = _sessions.get(session_id)
         if session_data is not None:
             return session_data["last_accessed"]
-
-        history = load_session(session_id)
-        if not history:
-            return None
-
-    return history["last_accessed"]
+    return None
 
 
 def set_last_accessed(session_id: str, timestamp: datetime) -> bool:
     """
     Set the last accessed timestamp for a given session (for testing purposes).
 
+    Only works for sessions currently held in memory. Disk-persisted
+    sessions do not store a last_accessed timestamp.
+
     Args:
         session_id (str): The session identifier.
         timestamp (datetime): The timestamp to set.
 
     Returns:
-        bool: True if session exists and timestamp was set, False otherwise.
+        bool: True if session exists in memory and timestamp was set,
+              False otherwise.
     """
     with _lock:
         session_data = _sessions.get(session_id)
-        if session_data:
-            session_data["last_accessed"] = timestamp
-            return True
-
-        history = load_session(session_id)
-        if not history:
+        if not session_data:
             return False
-
-        history["last_accessed"] = timestamp
+        session_data["last_accessed"] = timestamp
         return True
-
-    return False
-
 
 def get_session_count() -> int:
     """

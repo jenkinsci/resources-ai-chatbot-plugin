@@ -58,6 +58,17 @@ def mock_get_chatbot_reply(mocker):
     return mocker.patch("api.routes.chatbot.get_chatbot_reply")
 
 @pytest.fixture
+def mock_get_chatbot_reply_stream(mocker):
+    """Mock the get_chatbot_reply_stream function."""
+    return mocker.patch("api.routes.chatbot.get_chatbot_reply_stream")
+
+@pytest.fixture
+def mock_persist_session(mocker):
+    """Mock the persist_session function."""
+    return mocker.patch("api.routes.chatbot.persist_session")
+
+
+@pytest.fixture
 def mock_process_uploaded_file(mocker):
     """Mock the process_uploaded_file function."""
     return mocker.patch("api.routes.chatbot.process_uploaded_file")
@@ -95,10 +106,14 @@ def mock_embed_documents(mocker):
 
 @pytest.fixture
 def patched_chunk_files(mocker):
-    """Fixture to patch CHUNK_FILES."""
+    """Patch source chunk file mappings."""
     return mocker.patch(
-        "rag.embedding.embed_chunks.CHUNK_FILES",
-        ["file1.json", "file2.json", "file3.json"]
+        "rag.embedding.embed_chunks.SOURCE_CHUNK_FILES",
+        {
+            "source1": "file1.json",
+            "source2": "file2.json",
+            "source3": "file3.json",
+        }
     )
 
 @pytest.fixture

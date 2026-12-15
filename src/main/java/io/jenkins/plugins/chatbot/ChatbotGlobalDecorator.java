@@ -5,8 +5,13 @@ import hudson.model.PageDecorator;
 
 @Extension
 public class ChatbotGlobalDecorator extends PageDecorator {
-    public ChatbotGlobalDecorator() {
-        super(ChatbotGlobalDecorator.class);
+    /**
+     * Returns the configured FastAPI backend URL for the Jelly view.
+     *
+     * @return the configured backend URL
+     */
+    public String getBackendUrl() {
+        return BackendConfiguration.get().getBackendUrl();
     }
 
     /**
@@ -14,6 +19,6 @@ public class ChatbotGlobalDecorator extends PageDecorator {
      * to the Python backend (Issue #167).
      */
     public String getWsBaseUrl() {
-        return ChatbotRootAction.toWebSocketUrl(ChatbotRootAction.DEFAULT_PYTHON_BACKEND_URL);
+        return ChatbotRootAction.toWebSocketUrl(getBackendUrl());
     }
 }

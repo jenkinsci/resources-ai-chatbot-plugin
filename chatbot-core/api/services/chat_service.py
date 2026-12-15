@@ -3,11 +3,13 @@
 import ast
 import json
 import re
-from typing import AsyncGenerator, List, Optional
+import inspect
+from typing import AsyncGenerator, List, Optional, Tuple
 
 from api.config.loader import CONFIG
 from api.models.embedding_model import EMBEDDING_MODEL
 from api.models.llama_cpp_provider import llm_provider
+from api.models.provider_manager import build_provider_manager, get_current_provider
 from api.models.schemas import ChatResponse, QueryType, try_str_to_query_type, FileAttachment
 from api.prompts.prompt_builder import build_prompt
 from api.prompts.prompts import (
@@ -20,24 +22,64 @@ from api.prompts.prompts import (
 
 from api.services.memory import get_session, get_session_async
 from api.services.file_service import format_file_context
+from api.tools.log_parser import extract_relevant_log_lines
+from api.tools.sanitizer import sanitize_logs
 from api.tools.tools import TOOL_REGISTRY
 from api.tools.utils import (
     get_default_tools_call,
     make_placeholder_replacer,
     validate_tool_calls,
 )
+try:
+    from rag.graph.runtime_context import build_graph_runtime_context
+except ImportError:
+    build_graph_runtime_context = None
+
 from rag.retriever.retrieve import get_relevant_documents
 from utils import LoggerFactory
 
 logger = LoggerFactory.instance().get_logger("api")
 llm_config = CONFIG["llm"]
 retrieval_config = CONFIG["retrieval"]
+provider_manager = build_provider_manager(llm_provider)
 CODE_BLOCK_PLACEHOLDER_PATTERN = r"\[\[(?:CODE_BLOCK|CODE_SNIPPET)_(\d+)\]\]"
+SOURCE_TOP_K_CONFIG_KEYS = {
+    "plugins": "top_k_plugins",
+    "docs": "top_k_docs",
+    "discourse": "top_k_discourse",
+}
 
-LOG_ANALYSIS_PATTERN = re.compile(
-    r"Here are the last \d+ characters of the log:\s*```\s*(.*?)\s*```\s*(.*)",
-    re.DOTALL
-)
+def _sanitize_log_payload(payload: object) -> str:
+    """
+    Convert payloads to strings and redact common secrets before logging them.
+    """
+    if payload is None:
+        return ""
+
+    return sanitize_logs(str(payload))
+
+
+def prepare_log_context(log_text: str) -> str:
+    """
+    Extract and sanitize relevant build-log lines for display and diagnosis.
+
+    Args:
+        log_text (str): Raw Jenkins build log text.
+
+    Returns:
+        str: Sanitized relevant log excerpt, or an empty string.
+    """
+    if not log_text or not log_text.strip():
+        return ""
+
+    relevant_log = extract_relevant_log_lines(log_text)
+    sanitized_log = sanitize_logs(relevant_log)
+    logger.info(
+        "Prepared build log context: raw=%d chars, sanitized excerpt=%d chars",
+        len(log_text),
+        len(sanitized_log),
+    )
+    return sanitized_log
 
 
 def get_chatbot_reply(
@@ -47,7 +89,8 @@ def get_chatbot_reply(
 ) -> ChatResponse:
     """
     Main chatbot entry point. Retrieves context, constructs a prompt with memory,
-    and generates an LLM response. Also updates the memory with the latest exchange.
+    and generates an LLM response. Also updates the memory with the latest exchange,
+    unless generation failed.
 
     Args:
         session_id (str): The unique ID for the chat session.
@@ -58,22 +101,29 @@ def get_chatbot_reply(
         ChatResponse: The generated assistant response.
     """
     logger.info("New message from session '%s'", session_id)
-    logger.info("Handling the user query: %s", user_input)
+    logger.debug("Handling the user query: %s",
+                 _sanitize_log_payload(user_input))
 
     memory = get_session(session_id)
     if memory is None:
-        raise RuntimeError(f"Session '{session_id}' not found in the memory store.")
+        raise RuntimeError(
+            f"Session '{session_id}' not found in the memory store.")
 
     context = retrieve_context(user_input)
-    logger.info("Context retrieved: %s", context)
+    logger.debug("Context retrieved: %s", _sanitize_log_payload(context))
 
     # Process file context if files are provided
     context = _process_file_context(context, files)
 
     prompt = build_prompt(user_input, context, memory)
 
-    logger.info("Generating answer with prompt: %s", prompt)
-    reply = generate_answer(prompt)
+    logger.debug("Generating answer with prompt: %s",
+                 _sanitize_log_payload(prompt))
+    reply, succeeded = _generate_answer_with_status(prompt)
+    if not succeeded:
+        logger.warning(
+            "Skipping memory update for session '%s' after LLM failure", session_id)
+        return ChatResponse(reply=reply)
 
     # Format user message with file info for memory
     user_message = _format_user_message_for_memory(user_input, files)
@@ -129,7 +179,8 @@ def get_chatbot_reply_new_architecture(
         ChatResponse: The generated assistant response.
     """
     logger.info("New message from session '%s'", session_id)
-    logger.info("Handling the user query: %s", user_input)
+    logger.debug("Handling the user query: %s",
+                 _sanitize_log_payload(user_input))
 
     memory = get_session(session_id)
     if memory is None:
@@ -188,11 +239,12 @@ def _handle_query_type(query: str, query_type: QueryType, memory) -> str:
 
         answers = []
         for sub_query in sub_queries:
-            logger.info("Handling the sub-query: %s.", sub_query)
+            logger.debug("Handling sub-query: %s.",
+                         _sanitize_log_payload(sub_query))
             answers.append(_get_reply_simple_query_pipeline(sub_query, memory))
 
         reply = _assemble_response(answers)
-        logger.info("Final response: %s", reply)
+        logger.debug("Final response: %s", _sanitize_log_payload(reply))
     else:
         reply = _get_reply_simple_query_pipeline(query, memory)
 
@@ -217,9 +269,9 @@ def _get_sub_queries(query: str) -> List[str]:
         queries = ast.literal_eval(queries_string)
     except (ValueError, TypeError, SyntaxError, MemoryError, RecursionError):
         logger.warning(
-            "Error in parsing the subqueries. The string may be not formed"
-            " correctly: %s. Setting to default array with 1 element.",
-            queries_string)
+            "Error in parsing sub-queries. Falling back to single query mode.")
+        logger.debug("Failed sub-query payload: %s",
+                     _sanitize_log_payload(queries_string))
         queries = [query]
 
     queries = [q.strip() for q in queries]
@@ -257,7 +309,8 @@ def _get_reply_simple_query_pipeline(query: str, memory) -> str:
 
         retrieved_context = _execute_search_tools(tool_calls)
 
-        logger.info("Retrieved context: %s", retrieved_context)
+        logger.debug("Retrieved context: %s",
+                     _sanitize_log_payload(retrieved_context))
 
         relevance = _get_query_context_relevance(query, retrieved_context)
         logger.info("Query context relevance %s", relevance)
@@ -286,7 +339,7 @@ def _get_agent_tool_calls(query: str):
     tool_calls = generate_answer(
         retriever_agent_prompt, llm_config["max_tokens_retriever_agent"] + (len(query) * 3))
 
-    logger.warning("Tool calls: %s", tool_calls)
+    logger.debug("Tool calls: %s", _sanitize_log_payload(tool_calls))
     try:
         tool_calls_parsed = json.loads(tool_calls)
         if not validate_tool_calls(tool_calls_parsed, logger):
@@ -294,17 +347,18 @@ def _get_agent_tool_calls(query: str):
                            "Going for the default config")
             tool_calls_parsed = get_default_tools_call(query)
     except json.JSONDecodeError:
-        logger.warning(
-            "Invalid JSON syntax in the tools output: %s.",
-            tool_calls)
+        logger.warning("Invalid JSON syntax in the tools output.")
+        logger.debug("Raw tool calls payload: %s",
+                     _sanitize_log_payload(tool_calls))
         logger.warning("Calling all the search tools with default settings.")
         tool_calls_parsed = get_default_tools_call(query)
     except (KeyError, ValueError, TypeError, AttributeError) as e:
         logger.warning(
-            "JSON structure or value error(%s %s) in the tools output: %s.",
+            "JSON structure or value error(%s %s) in the tools output.",
             type(e).__name__,
-            e,
-            tool_calls)
+            e)
+        logger.debug("Raw tool calls payload: %s",
+                     _sanitize_log_payload(tool_calls))
         logger.warning("Calling all the search tools with default settings.")
         tool_calls_parsed = get_default_tools_call(query)
 
@@ -323,8 +377,18 @@ def _execute_search_tools(tool_calls) -> str:
     """
     retrieved_results = []
     for call in tool_calls:
-        tool_name, params = call.get("tool"), call.get("params")
+        tool_name = call.get("tool")
+        params = call.get("params") or {}
+
         tool_fn = TOOL_REGISTRY.get(tool_name)
+
+        if tool_fn is None:
+            logger.warning("Unknown tool '%s' — skipping.", tool_name)
+            continue
+
+        # Check if the tool actually expects a logger before injecting it
+        if "logger" in inspect.signature(tool_fn).parameters:
+            params.setdefault("logger", logger)
 
         result = tool_fn(**params)
         retrieved_results.append({
@@ -333,12 +397,13 @@ def _execute_search_tools(tool_calls) -> str:
         })
 
     return "\n\n".join(
-        f"[Result of the search tool {res['tool']}]:\n{res.get('output', '')}".strip()
+        f"[Result of the search tool {res['tool']}]:\n{res.get('output', '')}".strip(
+        )
         for res in retrieved_results
     )
 
 
-def _get_query_context_relevance(query: str, context: str):
+def _get_query_context_relevance(query: str, context: str) -> int:
     """
     Returns the relevance of the retrieved context to the original query.
 
@@ -347,7 +412,7 @@ def _get_query_context_relevance(query: str, context: str):
         context (str): The retrieved context.
 
     Returns:
-        str: A relevance score or label as a string.
+        int: A relevance score (1 for relevant, 0 for not relevant).
     """
     prompt = CONTEXT_RELEVANCE_PROMPT.format(query=query, context=context)
 
@@ -362,8 +427,9 @@ def _get_query_context_relevance(query: str, context: str):
 # pylint: disable=duplicate-code
 def retrieve_context(user_input: str) -> str:
     """
-    Retrieves the most relevant document chunks for a user query
-    and reconstructs them by replacing placeholder tokens with actual code blocks.
+    Retrieves the most relevant document chunks for a user query across every
+    configured source (plugins, jenkins docs, community threads, ...) and
+    reconstructs them by replacing placeholder tokens with actual code blocks.
 
     Args:
         user_input (str): The input query string.
@@ -378,38 +444,62 @@ def retrieve_context(user_input: str) -> str:
             "Dev mode enabled - skipping RAG retrieval. Build indices to enable full RAG.")
         return "Dev mode: RAG indices not built. This is a placeholder context for testing."
 
-    data_retrieved, _ = get_relevant_documents(
-        user_input,
-        EMBEDDING_MODEL,
-        logger=logger,
-        source_name="plugins",
-        top_k=retrieval_config["top_k"]
-    )
-    if not data_retrieved:
-        logger.warning(retrieval_config["empty_context_message"])
-        return "No context available."
+    # Pull the same set of sources the new-architecture tools use.
+    tool_names = CONFIG.get("tool_names")
+    if not isinstance(tool_names, dict) or not tool_names:
+        raise ValueError("tool_names missing from config")
+
+    source_names = list(tool_names.values())
 
     context_texts = []
-    for item in data_retrieved:
-        item_id = item.get("id", "")
-        text = item.get("chunk_text", "")
-        if not item_id:
-            logger.warning(
-                "Id of retrieved context not found. Skipping element.")
+    for source_name in source_names:
+        top_k_config_key = SOURCE_TOP_K_CONFIG_KEYS.get(
+            source_name, "top_k")
+        top_k = retrieval_config[top_k_config_key]
+        data_retrieved, _ = get_relevant_documents(
+            user_input,
+            EMBEDDING_MODEL,
+            logger=logger,
+            source_name=source_name,
+            top_k=top_k,
+        )
+        if not data_retrieved:
+            logger.info("No relevant chunks from source '%s'.", source_name)
             continue
-        if text:
+
+        for item in data_retrieved:
+            item_id = item.get("id", "")
+            if not item_id:
+                logger.warning(
+                    "Id of retrieved context not found in source '%s'. Skipping element.",
+                    source_name,
+                )
+                continue
+            text = item.get("chunk_text", "")
+            if not text:
+                logger.warning(
+                    "Text of chunk with ID %s (source '%s') is missing",
+                    item_id, source_name,
+                )
+                continue
+
             code_iter = iter(item.get("code_blocks", []))
             replace = make_placeholder_replacer(code_iter, item_id, logger)
             text = re.sub(CODE_BLOCK_PLACEHOLDER_PATTERN, replace, text)
+            context_texts.append(f"[Source: {source_name}]\n{text}")
 
-            context_texts.append(text)
-        else:
-            logger.warning("Text of chunk with ID %s is missing", item_id)
-    return (
-        "\n\n".join(context_texts)
-        if context_texts
-        else retrieval_config["empty_context_message"]
-    )
+    if build_graph_runtime_context is None:
+        logger.warning("GraphRAG is unavailable; using semantic retrieval only.")
+    else:
+        graph_context = build_graph_runtime_context(user_input, logger)
+        if graph_context:
+            context_texts.append(graph_context)
+
+    if not context_texts:
+        logger.warning(retrieval_config["empty_context_message"])
+        return retrieval_config["empty_context_message"]
+
+    return "\n\n".join(context_texts)
 
 
 def generate_answer(prompt: str, max_tokens: Optional[int] = None) -> str:
@@ -420,71 +510,102 @@ def generate_answer(prompt: str, max_tokens: Optional[int] = None) -> str:
         prompt (str): The full prompt to send to the LLM.
 
     Returns:
-        str: The model's generated text response.
+        str: The model's generated text response, or a fallback message on failure.
     """
-    if llm_provider is None:
+    reply, _ = _generate_answer_with_status(prompt, max_tokens)
+    return reply
+
+
+def _generate_answer_with_status(
+        prompt: str, max_tokens: Optional[int] = None) -> Tuple[str, bool]:
+    """
+    Same as generate_answer, but also reports whether generation succeeded.
+
+    Returns:
+        Tuple[str, bool]: The reply (or fallback message) and True if the
+        provider produced it, False if a fallback message was returned.
+    """
+    provider = get_current_provider() or llm_provider
+    if provider is None:
         logger.warning(
             "LLM provider not available - returning fallback response")
-        return "LLM is not available. Please install llama-cpp-python and configure a model."
+        return "LLM is not available. Please install llama-cpp-python and configure a model.", False
     try:
-        return llm_provider.generate(
-            prompt=prompt,
-            max_tokens=max_tokens or llm_config["max_tokens"])
+        sanitized_prompt = sanitize_logs(prompt)
+        return provider.generate(
+            prompt=sanitized_prompt,
+            max_tokens=max_tokens or llm_config["max_tokens"]), True
     except (ImportError, AttributeError) as e:
         logger.error("LLM provider unavailable: %s", e)
-        return "LLM is not available. Please install llama-cpp-python and configure a model."
+        return "LLM is not available. Please install llama-cpp-python and configure a model.", False
     except (ValueError, RuntimeError) as exc:
-        logger.error("LLM generation failed for prompt: %r. Error: %r", prompt, exc)
-        return "Sorry, I'm having trouble generating a response right now."
-    except Exception:  # pylint: disable=broad-except
-        logger.exception("Unexpected error during LLM generation for prompt: %r", prompt)
-        return "Sorry, an unexpected error occurred. Please contact support."
+        logger.error("LLM generation failed: %s",
+                     _sanitize_log_payload(repr(exc)))
+        logger.debug("Failed prompt payload: %s",
+                     _sanitize_log_payload(prompt))
+        return "Sorry, I'm having trouble generating a response right now.", False
+    except Exception as exc:  # pylint: disable=broad-except
+        logger.error(
+            "Unexpected error during LLM generation: %s",
+            _sanitize_log_payload(repr(exc))
+        )
+        logger.debug("Failed prompt payload: %s",
+                     _sanitize_log_payload(prompt))
+        return "Sorry, an unexpected error occurred. Please contact support.", False
 
 
 async def generate_answer_stream(
-        prompt: str, max_tokens: Optional[int] = None) -> AsyncGenerator[str, None]:
+        prompt: str,
+        max_tokens: Optional[int] = None) -> AsyncGenerator[Tuple[str, bool], None]:
     """
     Generate streaming completion from LLM.
     Args:
         prompt: Full prompt for the model
         max_tokens: Token generation limit
     Yields:
-        str: Individual tokens
+        Tuple[str, bool]: A token and True, or a fallback message and False
+        if generation failed. Nothing is yielded after a fallback message.
     """
-    if llm_provider is None:
+    provider = get_current_provider() or llm_provider
+    if provider is None:
         logger.warning(
             "LLM provider not available - returning fallback response")
-        yield "LLM is not available. Please install llama-cpp-python and configure a model."
+        yield "LLM is not available. Please install llama-cpp-python and configure a model.", False
         return
     try:
-        async for token in llm_provider.generate_stream(
-            prompt=prompt,
+        sanitized_prompt = sanitize_logs(prompt)
+        async for token in provider.generate_stream(
+            prompt=sanitized_prompt,
             max_tokens=max_tokens or llm_config["max_tokens"]
         ):
-            yield token
+            yield token, True
     except (ImportError, AttributeError) as e:
         logger.error("LLM provider unavailable: %s", e)
-        yield "LLM is not available. Please install llama-cpp-python and configure a model."
+        yield "LLM is not available. Please install llama-cpp-python and configure a model.", False
     except (ValueError, RuntimeError) as exc:
         logger.error("LLM streaming generation failed: %r", exc, exc_info=True)
-        yield "Sorry, I'm having trouble generating a response right now."
+        yield "Sorry, I'm having trouble generating a response right now.", False
     except Exception:  # pylint: disable=broad-except
         logger.exception("Unexpected error during LLM streaming generation")
-        yield "Sorry, an unexpected error occurred. Please contact support."
+        yield "Sorry, an unexpected error occurred. Please contact support.", False
 
 
 async def get_chatbot_reply_stream(
-        session_id: str, user_input: str) -> AsyncGenerator[str, None]:
+        session_id: str,
+        user_input: str,
+) -> AsyncGenerator[str, None]:
     """
     Streaming version of get_chatbot_reply for WebSocket clients.
+
     Args:
         session_id: Unique session identifier
         user_input: User's message
+
     Yields:
         str: Individual tokens from LLM response
     """
     logger.info("Streaming message from session '%s'", session_id)
-    logger.info("Handling user query: %s", user_input)
+    logger.debug("Handling user query: %s", _sanitize_log_payload(user_input))
 
     memory = await get_session_async(session_id)
 
@@ -493,15 +614,25 @@ async def get_chatbot_reply_stream(
             f"Session '{session_id}' not found in memory store.")
 
     context = retrieve_context(user_input)
-    logger.info("Context retrieved: %s", context)
+    logger.debug("Context retrieved: %s", _sanitize_log_payload(context))
 
     prompt = build_prompt(user_input, context, memory)
-    logger.info("Generating streaming answer with prompt: %s", prompt)
+    logger.debug(
+        "Generating streaming answer with prompt: %s",
+        _sanitize_log_payload(prompt)
+    )
 
     full_reply = ""
-    async for token in generate_answer_stream(prompt):
+    succeeded = True
+    async for token, ok in generate_answer_stream(prompt):
+        succeeded = succeeded and ok
         full_reply += token
         yield token
+
+    if not succeeded:
+        logger.warning(
+            "Skipping memory update for session '%s' after LLM failure", session_id)
+        return
 
     memory.chat_memory.add_user_message(user_input)
     memory.chat_memory.add_ai_message(full_reply)
@@ -519,18 +650,22 @@ def _extract_query_type(response: str) -> str:
     return ""
 
 
-def _extract_relevance_score(response: str) -> str:
+def _extract_relevance_score(response: str) -> int:
     """
     Extracts relevance score (0 or 1) from a response labeled with 'Label: N'; defaults to 0.
     The search is case-insensitive.
+
+    Args:
+        response (str): The LLM output containing a 'Label: N' pattern.
+
+    Returns:
+        int: 1 if the response is relevant, 0 otherwise.
     """
     match = re.search(r"Label:\s*([01])", response, re.IGNORECASE)
     if match:
-        relevance_score = int(match.group(1))
-    else:
-        relevance_score = 0
+        return int(match.group(1))
+    return 0
 
-    return relevance_score
 
 def _generate_search_query_from_logs(log_text: str) -> str:
     """
