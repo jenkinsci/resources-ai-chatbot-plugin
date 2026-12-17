@@ -18,6 +18,9 @@ llm:
   gpu_layers: 0
   verbose: false
 
+chat:
+  max_message_length: 5000
+
 retrieval:
   embedding_model_name: "sentence-transformers/all-MiniLM-L6-v2"
   top_k: 3
