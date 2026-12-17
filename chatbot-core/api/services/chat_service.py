@@ -1,6 +1,7 @@
 """Chat service layer responsible for processing the requests forwarded by the controller."""
 
 import ast
+import asyncio
 import json
 import re
 import inspect
@@ -42,6 +43,9 @@ logger = LoggerFactory.instance().get_logger("api")
 llm_config = CONFIG["llm"]
 retrieval_config = CONFIG["retrieval"]
 provider_manager = build_provider_manager(llm_provider)
+# A search query generated from a pasted log names an error, so it is short.
+# The log that feeds the prompt is untrusted, so a longer reply is not used.
+MAX_LOG_SEARCH_QUERY_CHARS = 500
 CODE_BLOCK_PLACEHOLDER_PATTERN = r"\[\[(?:CODE_BLOCK|CODE_SNIPPET)_(\d+)\]\]"
 SOURCE_TOP_K_CONFIG_KEYS = {
     "plugins": "top_k_plugins",
@@ -109,7 +113,7 @@ def get_chatbot_reply(
         raise RuntimeError(
             f"Session '{session_id}' not found in the memory store.")
 
-    context = retrieve_context(_build_retrieval_query(user_input))
+    context = _retrieve_context_for(user_input)
     logger.debug("Context retrieved: %s", _sanitize_log_payload(context))
 
     # Process file context if files are provided
@@ -613,7 +617,9 @@ async def get_chatbot_reply_stream(
         raise RuntimeError(
             f"Session '{session_id}' not found in memory store.")
 
-    context = retrieve_context(_build_retrieval_query(user_input))
+    # Building the query for a pasted log makes a blocking LLM call, so it
+    # runs with the retrieval in a worker thread, off the event loop.
+    context = await asyncio.to_thread(_retrieve_context_for, user_input)
     logger.debug("Context retrieved: %s", _sanitize_log_payload(context))
 
     prompt = build_prompt(user_input, context, memory)
@@ -680,6 +686,11 @@ def _generate_search_query_from_logs(log_text: str) -> str:
     return search_query.strip()
 
 
+def _retrieve_context_for(user_input: str) -> str:
+    """Retrieve context for a message, searching a pasted log by a short query."""
+    return retrieve_context(_build_retrieval_query(user_input))
+
+
 def _build_retrieval_query(user_input: str) -> str:
     """
     Pick the text used for vector search.
@@ -687,8 +698,8 @@ def _build_retrieval_query(user_input: str) -> str:
     A pasted build log is reduced to its sanitized error lines and turned
     into a short search query, because thousands of log lines retrieve
     unrelated documents. Any other message, or a log for which no query
-    could be generated, is searched as typed. The prompt still gets the
-    user's full message.
+    could be generated or the query is too long, is searched as typed.
+    The prompt still gets the user's full message.
     """
     if not is_pasted_build_log(user_input):
         return user_input
@@ -701,6 +712,12 @@ def _build_retrieval_query(user_input: str) -> str:
     if not search_query:
         logger.warning("Could not build a search query from the pasted log; "
                        "searching the full message instead")
+        return user_input
+
+    if len(search_query) > MAX_LOG_SEARCH_QUERY_CHARS:
+        logger.warning("The search query built from the pasted log has %d chars "
+                       "(limit %d); searching the full message instead",
+                       len(search_query), MAX_LOG_SEARCH_QUERY_CHARS)
         return user_input
 
     logger.info("Using a %d-char search query for a %d-char pasted log",
