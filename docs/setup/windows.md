@@ -58,7 +58,7 @@ sudo apt update
 
 Install the required build tools:
 ```bash
-sudo apt install -y make cmake gcc g++ python3.11 python3.11-venv python3.11-dev
+sudo apt install -y make cmake gcc g++ python3.12 python3.12-venv python3.12-dev
 ```
 
 Verify the installations:
@@ -69,8 +69,8 @@ cmake --version
 # Verify gcc
 gcc --version
 
-# Verify Python 3.11
-python3.11 --version
+# Verify Python 3.12
+python3.12 --version
 ```
 
 ## Step 4 — Install Java 17
