@@ -42,4 +42,7 @@ CONFIG = load_config()
 
 def get_max_message_length():
     """Return the maximum allowed chat message length (characters)."""
-    return CONFIG.get("chat", {}).get("max_message_length", DEFAULT_MAX_MESSAGE_LENGTH)
+    limit = CONFIG.get("chat", {}).get("max_message_length")
+    if isinstance(limit, bool) or not isinstance(limit, (int, float)):
+        return DEFAULT_MAX_MESSAGE_LENGTH
+    return limit
