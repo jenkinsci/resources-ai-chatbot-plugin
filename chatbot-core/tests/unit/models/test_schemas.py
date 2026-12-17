@@ -45,6 +45,17 @@ def test_max_message_length_falls_back_to_default(monkeypatch):
     monkeypatch.delitem(CONFIG, "chat", raising=False)
     assert get_max_message_length() == DEFAULT_MAX_MESSAGE_LENGTH
 
+
+@pytest.mark.parametrize("value", [None, "invalid", True, [], {}])
+def test_invalid_max_message_length_uses_default(monkeypatch, value):
+    """Invalid YAML values must not break message validation."""
+    monkeypatch.setitem(CONFIG, "chat", {"max_message_length": value})
+    assert get_max_message_length() == DEFAULT_MAX_MESSAGE_LENGTH
+    ChatRequest(message="a" * DEFAULT_MAX_MESSAGE_LENGTH)
+    with pytest.raises(ValidationError):
+        ChatRequest(message="a" * (DEFAULT_MAX_MESSAGE_LENGTH + 1))
+
+
 def test_is_valid_query_type_returns_true_for_simple():
     """Test that is_valid_query_type returns True for SIMPLE."""
     assert is_valid_query_type("SIMPLE") is True
