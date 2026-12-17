@@ -7,12 +7,17 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.sun.net.httpserver.HttpServer;
+import hudson.model.UnprotectedRootAction;
 import hudson.model.User;
 import hudson.security.ACL;
 import hudson.security.ACLContext;
+import hudson.security.csrf.CrumbExclusion;
+import jakarta.servlet.ReadListener;
+import jakarta.servlet.ServletInputStream;
 import jakarta.servlet.ServletOutputStream;
 import jakarta.servlet.WriteListener;
 import java.io.BufferedReader;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
@@ -37,8 +42,8 @@ import org.kohsuke.stapler.StaplerRequest2;
 import org.kohsuke.stapler.StaplerResponse2;
 
 /**
- * Unit tests for ChatbotRootAction authentication, authorization, and
- * Issue #167 WebSocket stream-ticket Gatekeeper behavior.
+ * Unit tests for ChatbotRootAction authentication, authorization, CSRF enforcement,
+ * X-Jenkins-User-Id header injection/stripping, and Issue #167 stream-ticket Gatekeeper behavior.
  */
 @WithJenkins
 class ChatbotRootActionTest {
@@ -68,23 +73,20 @@ class ChatbotRootActionTest {
     }
 
     @Test
-    void testAuthenticationRequired(JenkinsRule jenkins) {
-        jenkins.getInstance().setSecurityRealm(jenkins.createDummySecurityRealm());
-
-        MockAuthorizationStrategy authStrategy = new MockAuthorizationStrategy();
-        authStrategy.grant(Jenkins.READ).everywhere().to("authenticated");
-        jenkins.getInstance().setAuthorizationStrategy(authStrategy);
-
+    void testIsProtectedRootActionWithoutBlanketCrumbExclusion(JenkinsRule jenkins) {
         ChatbotRootAction action =
                 jenkins.getInstance().getExtensionList(ChatbotRootAction.class).get(0);
         assertNotNull(action, "ChatbotRootAction should be registered");
         assertEquals("chatbot", action.getUrlName());
-    }
+        assertFalse(
+                action instanceof UnprotectedRootAction,
+                "ChatbotRootAction must not bypass Jenkins.READ via UnprotectedRootAction");
 
-    @Test
-    void testCrumbExclusionForChatbotPath(JenkinsRule jenkins) {
-        ChatbotRootAction.ChatbotCrumbExclusion exclusion = new ChatbotRootAction.ChatbotCrumbExclusion();
-        assertNotNull(exclusion, "CrumbExclusion should be instantiated");
+        for (CrumbExclusion exclusion : jenkins.getInstance().getExtensionList(CrumbExclusion.class)) {
+            assertFalse(
+                    exclusion.getClass().getName().contains("Chatbot"),
+                    "Chatbot must not register a blanket CrumbExclusion");
+        }
     }
 
     @Test
@@ -95,7 +97,7 @@ class ChatbotRootActionTest {
         headers.put("Upgrade", "websocket");
         headers.put("Connection", "Upgrade");
 
-        StaplerRequest2 req = createMockRequest("GET", "/api/chatbot/sessions/s1/stream", null, "", headers);
+        StaplerRequest2 req = createMockRequest("GET", "/api/chatbot/sessions/s1/stream", null, null, "", headers);
         ResponseCapture capture = new ResponseCapture();
 
         action.doDynamic(req, capture.asStaplerResponse());
@@ -106,14 +108,14 @@ class ChatbotRootActionTest {
     }
 
     @Test
-    void testStreamTicketInjectsVerifiedUserIdAndOverridesSpoofedUserId(JenkinsRule jenkins) throws Exception {
+    void testAuthenticatedCallerOverwritesSpoofedIdentityHeaderAndJsonBody(JenkinsRule jenkins) throws Exception {
         jenkins.getInstance().setSecurityRealm(jenkins.createDummySecurityRealm());
         MockAuthorizationStrategy authStrategy = new MockAuthorizationStrategy();
         authStrategy.grant(Jenkins.READ).everywhere().to("alice");
         jenkins.getInstance().setAuthorizationStrategy(authStrategy);
 
-        AtomicReference<String> receivedBody = new AtomicReference<>();
-        HttpServer server = startMockBackend(receivedBody, 200, "{\"ticket\":\"t-alice\",\"expires_in\":30}");
+        BackendCapture backendCapture = new BackendCapture();
+        HttpServer server = startMockBackend(backendCapture, 200, "{\"ticket\":\"t-alice\",\"expires_in\":30}");
 
         try {
             String backendUrl = "http://127.0.0.1:" + server.getAddress().getPort();
@@ -125,9 +127,11 @@ class ChatbotRootActionTest {
 
             Map<String, String> headers = new HashMap<>();
             headers.put("Content-Type", "application/json");
+            headers.put(ChatbotRootAction.USER_ID_HEADER, "bob");
             StaplerRequest2 req = createMockRequest(
                     "POST",
                     "/api/chatbot/sessions/sess-1/stream-ticket",
+                    null,
                     "application/json",
                     "{\"user_id\":\"bob\"}",
                     headers);
@@ -138,8 +142,8 @@ class ChatbotRootActionTest {
             }
 
             assertEquals(200, capture.status);
-            assertNotNull(receivedBody.get());
-            JSONObject forwarded = JSONObject.fromObject(receivedBody.get());
+            assertEquals("alice", backendCapture.userIdHeader.get());
+            JSONObject forwarded = JSONObject.fromObject(backendCapture.body.get());
             assertEquals("alice", forwarded.getString("user_id"));
 
             JSONObject respJson = JSONObject.fromObject(capture.getBodyAsString());
@@ -150,9 +154,11 @@ class ChatbotRootActionTest {
     }
 
     @Test
-    void testStreamTicketStripsSpoofedUserIdForAnonymousUser(JenkinsRule jenkins) throws Exception {
-        AtomicReference<String> receivedBody = new AtomicReference<>();
-        HttpServer server = startMockBackend(receivedBody, 200, "{\"ticket\":\"t-anon\",\"expires_in\":30}");
+    void testAnonymousCallerWithReadPermissionHasSpoofedIdentityHeaderAndBodyStripped(JenkinsRule jenkins)
+            throws Exception {
+        // Default JenkinsRule has unsecured authorization (Jenkins.READ granted to anonymous)
+        BackendCapture backendCapture = new BackendCapture();
+        HttpServer server = startMockBackend(backendCapture, 200, "{\"ticket\":\"t-anon\",\"expires_in\":30}");
 
         try {
             String backendUrl = "http://127.0.0.1:" + server.getAddress().getPort();
@@ -161,9 +167,11 @@ class ChatbotRootActionTest {
 
             Map<String, String> headers = new HashMap<>();
             headers.put("Content-Type", "application/json");
+            headers.put(ChatbotRootAction.USER_ID_HEADER, "admin");
             StaplerRequest2 req = createMockRequest(
                     "POST",
                     "/api/chatbot/sessions/sess-anon/stream-ticket",
+                    null,
                     "application/json",
                     "{\"user_id\":\"admin\"}",
                     headers);
@@ -174,16 +182,60 @@ class ChatbotRootActionTest {
             }
 
             assertEquals(200, capture.status);
-            assertNotNull(receivedBody.get());
-            JSONObject forwarded = JSONObject.fromObject(receivedBody.get());
-            assertFalse(forwarded.has("user_id"), "Anonymous request must not forward spoofed user_id");
+            assertNull(
+                    backendCapture.userIdHeader.get(),
+                    "Anonymous request must not forward spoofed X-Jenkins-User-Id header");
+            JSONObject forwarded = JSONObject.fromObject(backendCapture.body.get());
+            assertFalse(forwarded.has("user_id"), "Anonymous request must not forward spoofed user_id in JSON body");
         } finally {
             server.stop(0);
         }
     }
 
     @Test
-    void testStreamTicketForbiddenWithoutReadPermission(JenkinsRule jenkins) throws Exception {
+    void testAnonymousCallerForbiddenWhenAnonymousReadIsNotGranted(JenkinsRule jenkins) throws Exception {
+        jenkins.getInstance().setSecurityRealm(jenkins.createDummySecurityRealm());
+        MockAuthorizationStrategy authStrategy = new MockAuthorizationStrategy();
+        // Grant READ only to authenticated user alice, NOT to anonymous
+        authStrategy.grant(Jenkins.READ).everywhere().to("alice");
+        jenkins.getInstance().setAuthorizationStrategy(authStrategy);
+
+        AtomicInteger backendHits = new AtomicInteger(0);
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            backendHits.incrementAndGet();
+            exchange.sendResponseHeaders(200, -1);
+            exchange.close();
+        });
+        server.start();
+
+        try {
+            String backendUrl = "http://127.0.0.1:" + server.getAddress().getPort();
+            ChatbotRootAction action = new ChatbotRootAction();
+            action.setPythonBackendUrl(backendUrl);
+
+            StaplerRequest2 req = createMockRequest(
+                    "POST",
+                    "/api/chatbot/sessions/sess-1/stream-ticket",
+                    null,
+                    "application/json",
+                    "{}",
+                    Collections.singletonMap("Content-Type", "application/json"));
+            ResponseCapture capture = new ResponseCapture();
+
+            try (ACLContext ignored = ACL.as2(Jenkins.ANONYMOUS2)) {
+                action.doDynamic(req, capture.asStaplerResponse());
+            }
+
+            assertEquals(403, capture.status);
+            assertEquals(0, backendHits.get(), "Backend must not be called when anonymous lacks Jenkins.READ");
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void testAuthenticatedUserForbiddenWithoutReadPermission(JenkinsRule jenkins) throws Exception {
         jenkins.getInstance().setSecurityRealm(jenkins.createDummySecurityRealm());
         MockAuthorizationStrategy authStrategy = new MockAuthorizationStrategy();
         authStrategy.grant(Jenkins.READ).everywhere().to("alice");
@@ -209,6 +261,7 @@ class ChatbotRootActionTest {
             StaplerRequest2 req = createMockRequest(
                     "POST",
                     "/api/chatbot/sessions/sess-1/stream-ticket",
+                    null,
                     "application/json",
                     "{}",
                     Collections.singletonMap("Content-Type", "application/json"));
@@ -225,12 +278,153 @@ class ChatbotRootActionTest {
         }
     }
 
-    private static HttpServer startMockBackend(
-            AtomicReference<String> receivedBody, int statusCode, String responseJson) throws IOException {
+    @Test
+    void testMultipartUploadReceivesVerifiedIdentityHeaderForAuthenticatedAndStrippedForAnonymous(JenkinsRule jenkins)
+            throws Exception {
+        jenkins.getInstance().setSecurityRealm(jenkins.createDummySecurityRealm());
+        MockAuthorizationStrategy authStrategy = new MockAuthorizationStrategy();
+        authStrategy.grant(Jenkins.READ).everywhere().to("alice");
+        authStrategy.grant(Jenkins.READ).everywhere().to("anonymous");
+        jenkins.getInstance().setAuthorizationStrategy(authStrategy);
+
+        BackendCapture backendCapture = new BackendCapture();
+        HttpServer server = startMockBackend(backendCapture, 200, "{\"reply\":\"ok\"}");
+
+        try {
+            String backendUrl = "http://127.0.0.1:" + server.getAddress().getPort();
+            ChatbotRootAction action = new ChatbotRootAction();
+            action.setPythonBackendUrl(backendUrl);
+
+            String multipartType = "multipart/form-data; boundary=----Boundary123";
+            String multipartBody = "------Boundary123\r\n"
+                    + "Content-Disposition: form-data; name=\"user_id\"\r\n\r\n"
+                    + "mallory\r\n"
+                    + "------Boundary123--\r\n";
+
+            // 1. Authenticated user alice: receives X-Jenkins-User-Id: alice
+            User alice = User.getById("alice", true);
+            assertNotNull(alice);
+            Map<String, String> authHeaders = new HashMap<>();
+            authHeaders.put("Content-Type", multipartType);
+            authHeaders.put(ChatbotRootAction.USER_ID_HEADER, "mallory");
+            StaplerRequest2 authReq = createMockRequest(
+                    "POST",
+                    "/api/chatbot/sessions/sess-1/message/upload",
+                    null,
+                    multipartType,
+                    multipartBody,
+                    authHeaders);
+            ResponseCapture authCapture = new ResponseCapture();
+
+            try (ACLContext ignored = ACL.as2(alice.impersonate2())) {
+                action.doDynamic(authReq, authCapture.asStaplerResponse());
+            }
+
+            assertEquals(200, authCapture.status);
+            assertEquals("alice", backendCapture.userIdHeader.get());
+
+            // 2. Anonymous caller: spoofed X-Jenkins-User-Id header is stripped
+            backendCapture.reset();
+            Map<String, String> anonHeaders = new HashMap<>();
+            anonHeaders.put("Content-Type", multipartType);
+            anonHeaders.put(ChatbotRootAction.USER_ID_HEADER, "alice");
+            StaplerRequest2 anonReq = createMockRequest(
+                    "POST",
+                    "/api/chatbot/sessions/sess-anon/message/upload",
+                    null,
+                    multipartType,
+                    multipartBody,
+                    anonHeaders);
+            ResponseCapture anonCapture = new ResponseCapture();
+
+            try (ACLContext ignored = ACL.as2(Jenkins.ANONYMOUS2)) {
+                action.doDynamic(anonReq, anonCapture.asStaplerResponse());
+            }
+
+            assertEquals(200, anonCapture.status);
+            assertNull(backendCapture.userIdHeader.get(), "Anonymous multipart upload must not carry identity header");
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void testDeleteReceivesVerifiedIdentityHeaderAndSanitizesQueryString(JenkinsRule jenkins) throws Exception {
+        jenkins.getInstance().setSecurityRealm(jenkins.createDummySecurityRealm());
+        MockAuthorizationStrategy authStrategy = new MockAuthorizationStrategy();
+        authStrategy.grant(Jenkins.READ).everywhere().to("alice");
+        authStrategy.grant(Jenkins.READ).everywhere().to("anonymous");
+        jenkins.getInstance().setAuthorizationStrategy(authStrategy);
+
+        BackendCapture backendCapture = new BackendCapture();
+        HttpServer server = startMockBackend(backendCapture, 200, "{\"message\":\"deleted\"}");
+
+        try {
+            String backendUrl = "http://127.0.0.1:" + server.getAddress().getPort();
+            ChatbotRootAction action = new ChatbotRootAction();
+            action.setPythonBackendUrl(backendUrl);
+
+            // 1. Authenticated DELETE: X-Jenkins-User-Id overwritten to alice, user_id query param stripped
+            User alice = User.getById("alice", true);
+            assertNotNull(alice);
+            Map<String, String> authHeaders = new HashMap<>();
+            authHeaders.put(ChatbotRootAction.USER_ID_HEADER, "mallory");
+            StaplerRequest2 authReq = createMockRequest(
+                    "DELETE",
+                    "/api/chatbot/sessions/sess-1",
+                    "reason=cleanup&user_id=mallory",
+                    null,
+                    "",
+                    authHeaders);
+            ResponseCapture authCapture = new ResponseCapture();
+
+            try (ACLContext ignored = ACL.as2(alice.impersonate2())) {
+                action.doDynamic(authReq, authCapture.asStaplerResponse());
+            }
+
+            assertEquals(200, authCapture.status);
+            assertEquals("alice", backendCapture.userIdHeader.get());
+            assertEquals("reason=cleanup", backendCapture.queryString.get());
+
+            // 2. Anonymous DELETE: spoofed X-Jenkins-User-Id stripped
+            backendCapture.reset();
+            Map<String, String> anonHeaders = new HashMap<>();
+            anonHeaders.put(ChatbotRootAction.USER_ID_HEADER, "alice");
+            StaplerRequest2 anonReq = createMockRequest(
+                    "DELETE", "/api/chatbot/sessions/sess-anon", null, null, "", anonHeaders);
+            ResponseCapture anonCapture = new ResponseCapture();
+
+            try (ACLContext ignored = ACL.as2(Jenkins.ANONYMOUS2)) {
+                action.doDynamic(anonReq, anonCapture.asStaplerResponse());
+            }
+
+            assertEquals(200, anonCapture.status);
+            assertNull(backendCapture.userIdHeader.get(), "Anonymous DELETE must not carry identity header");
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    private static final class BackendCapture {
+        final AtomicReference<String> body = new AtomicReference<>();
+        final AtomicReference<String> userIdHeader = new AtomicReference<>();
+        final AtomicReference<String> queryString = new AtomicReference<>();
+
+        void reset() {
+            body.set(null);
+            userIdHeader.set(null);
+            queryString.set(null);
+        }
+    }
+
+    private static HttpServer startMockBackend(BackendCapture capture, int statusCode, String responseJson)
+            throws IOException {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/", exchange -> {
             byte[] reqBytes = exchange.getRequestBody().readAllBytes();
-            receivedBody.set(new String(reqBytes, StandardCharsets.UTF_8));
+            capture.body.set(new String(reqBytes, StandardCharsets.UTF_8));
+            capture.userIdHeader.set(exchange.getRequestHeaders().getFirst(ChatbotRootAction.USER_ID_HEADER));
+            capture.queryString.set(exchange.getRequestURI().getRawQuery());
             byte[] respBytes = responseJson.getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().add("Content-Type", "application/json");
             exchange.sendResponseHeaders(statusCode, respBytes.length);
@@ -243,7 +437,12 @@ class ChatbotRootActionTest {
     }
 
     private static StaplerRequest2 createMockRequest(
-            String method, String restOfPath, String contentType, String body, Map<String, String> headers) {
+            String method,
+            String restOfPath,
+            String queryString,
+            String contentType,
+            String body,
+            Map<String, String> headers) {
         return (StaplerRequest2) Proxy.newProxyInstance(
                 ChatbotRootActionTest.class.getClassLoader(),
                 new Class<?>[] {StaplerRequest2.class},
@@ -253,6 +452,8 @@ class ChatbotRootActionTest {
                             return method;
                         case "getRestOfPath":
                             return restOfPath;
+                        case "getQueryString":
+                            return queryString;
                         case "getContentType":
                             return contentType;
                         case "getHeader":
@@ -267,6 +468,28 @@ class ChatbotRootActionTest {
                             return Collections.enumeration(headers.keySet());
                         case "getReader":
                             return new BufferedReader(new StringReader(body));
+                        case "getInputStream":
+                            ByteArrayInputStream bais =
+                                    new ByteArrayInputStream(body.getBytes(StandardCharsets.UTF_8));
+                            return new ServletInputStream() {
+                                @Override
+                                public boolean isFinished() {
+                                    return bais.available() == 0;
+                                }
+
+                                @Override
+                                public boolean isReady() {
+                                    return true;
+                                }
+
+                                @Override
+                                public void setReadListener(ReadListener readListener) {}
+
+                                @Override
+                                public int read() {
+                                    return bais.read();
+                                }
+                            };
                         default:
                             return null;
                     }

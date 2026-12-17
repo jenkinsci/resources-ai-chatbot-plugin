@@ -360,42 +360,21 @@ def get_user_sessions(user_id: str) -> List[str]:
         return list(_user_sessions.get(user_id, set()))
 
 
-def validate_session_owner(session_id: str, user_id: str) -> bool:
+def validate_session_owner(session_id: str, user_id: Optional[str]) -> bool:
     """
-    Validate that a session belongs to a specific user.
+    Validate that a caller (authenticated or anonymous) owns a session.
+
+    Delegates to strict validate_session_access so anonymous callers (user_id=None)
+    can only access anonymous sessions and never authenticated users' sessions.
 
     Args:
         session_id (str): The session identifier.
-        user_id (str): The Jenkins user ID.
+        user_id (Optional[str]): The Jenkins user ID, or None for anonymous callers.
 
     Returns:
-        bool: True if the session belongs to the user, False otherwise.
+        bool: True if the session belongs to the caller, False otherwise.
     """
-    # If no user_id provided (anonymous access), allow access
-    # Session isolation is handled via unique anonymous tokens
-    if not user_id:
-        return True
-
-    with _lock:
-        # Check in-memory mapping first
-        if user_id in _user_sessions and session_id in _user_sessions[user_id]:
-            return True
-
-        # Check if session exists and load its metadata
-        session_data = _sessions.get(session_id)
-        if session_data:
-            return session_data.get("user_id") == user_id
-
-        # Load from disk if not in memory
-        metadata = load_session_metadata(session_id)
-        if metadata:
-            stored_user_id = metadata.get("user_id")
-            # For sessions with no stored user_id, deny access to authenticated users
-            if not stored_user_id:
-                return False
-            return stored_user_id == user_id
-
-        return False
+    return validate_session_access(session_id, user_id)
 
 
 

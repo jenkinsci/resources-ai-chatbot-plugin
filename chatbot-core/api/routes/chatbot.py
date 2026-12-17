@@ -21,8 +21,8 @@ from dataclasses import dataclass
 from typing import List, Optional
 from fastapi import (
     APIRouter,
-    Body,
     Depends,
+    Header,
     HTTPException,
     Response,
     WebSocket,
@@ -40,13 +40,11 @@ from fastapi import (
 from api.models.schemas import (
     ChatRequest,
     ChatResponse,
-    CreateSessionRequest,
     LogPreviewRequest,
     LogPreviewResponse,
     DeleteResponse,
     MessageHistoryResponse,
     SessionResponse,
-    StreamTicketRequest,
     StreamTicketResponse,
     FileAttachment,
     SupportedExtensionsResponse,
@@ -71,7 +69,6 @@ from api.services.memory import (
     persist_session,
     init_session,
     validate_session_access,
-    validate_session_owner,
 )
 from api.services.file_service import (
     process_uploaded_file,
@@ -82,6 +79,7 @@ from api.services.file_service import (
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.DEBUG)
 DEFAULT_LOG_ANALYSIS_MESSAGE = "Analyze the provided failed Jenkins build logs."
+JENKINS_USER_ID_HEADER = "X-Jenkins-User-Id"
 
 # --- Optional dependency checks (feature flags) ---
 LLM_AVAILABLE = False  # pylint: disable=invalid-name
@@ -99,6 +97,36 @@ except ImportError:
     logger.warning("Retrieval not available - limited functionality")
 
 router = APIRouter()
+
+
+def _get_caller_user_id(
+    x_jenkins_user_id: Optional[str] = Header(
+        default=None, alias=JENKINS_USER_ID_HEADER
+    ),
+) -> Optional[str]:
+    """Return the Gatekeeper-injected Jenkins user ID header, or None for anonymous."""
+    if x_jenkins_user_id is None:
+        return None
+    stripped = x_jenkins_user_id.strip()
+    return stripped or None
+
+
+def _require_session_access(
+    session_id: str,
+    caller_user_id: Optional[str],
+) -> None:
+    """Validate that a session exists and belongs to the verified caller."""
+    if not session_exists(session_id):
+        raise HTTPException(
+            status_code=404,
+            detail="Session not found.",
+        )
+
+    if not validate_session_access(session_id, caller_user_id):
+        raise HTTPException(
+            status_code=403,
+            detail="Unauthorized: Session belongs to another user.",
+        )
 
 
 async def _process_uploaded_files(
@@ -184,7 +212,7 @@ def get_providers() -> ProvidersResponse:
 )
 def issue_stream_ticket(
     session_id: str,
-    request: StreamTicketRequest = Body(default_factory=StreamTicketRequest),
+    caller_user_id: Optional[str] = Depends(_get_caller_user_id),
 ):
     """
     Issue a short-lived, single-use WebSocket stream ticket for a session.
@@ -193,21 +221,11 @@ def issue_stream_ticket(
     Because Jenkins' Java Gatekeeper proxy uses HttpURLConnection (which cannot
     tunnel WebSocket upgrades), clients first request a single-use ticket over
     HTTP through the Gatekeeper. The Gatekeeper injects the server-verified
-    Jenkins user_id (or strips it for anonymous users). This endpoint enforces
-    strict session ownership before minting a 30-second single-use ticket bound
-    to (session_id, verified_owner).
+    X-Jenkins-User-Id header (or strips it for anonymous users). This endpoint
+    enforces strict session ownership before minting a 30-second single-use
+    ticket bound to (session_id, verified_owner).
     """
-    if not session_exists(session_id):
-        raise HTTPException(
-            status_code=404,
-            detail="Session not found.",
-        )
-
-    if not validate_session_access(session_id, request.user_id):
-        raise HTTPException(
-            status_code=403,
-            detail="Unauthorized: Session belongs to another user.",
-        )
+    _require_session_access(session_id, caller_user_id)
 
     owner_id = get_session_user_id(session_id) or f"anonymous:{session_id}"
     ticket = create_stream_ticket(session_id, owner_id)
@@ -389,22 +407,21 @@ async def chatbot_stream(
 )
 def start_chat(
     response: Response,
-    request: CreateSessionRequest = Body(default_factory=CreateSessionRequest),
+    caller_user_id: Optional[str] = Depends(_get_caller_user_id),
 ):
     """
-    Create a new chat session for an authenticated user.
-
-    The user_id should be injected by the Java gatekeeper proxy.
+    Create a new chat session for the verified caller (or anonymous if no
+    X-Jenkins-User-Id header is present).
 
     Returns a unique session ID that can be used for subsequent
     chatbot interactions.
     """
-    session_id = init_session(request.user_id)
+    session_id = init_session(caller_user_id)
     response.headers["Location"] = (
         f"/sessions/{session_id}/message"
     )
     resolved_user_id = (
-        request.user_id
+        caller_user_id
         or get_session_user_id(session_id)
         or f"anonymous:{session_id}"
     )
@@ -415,30 +432,19 @@ def start_chat(
     "/sessions/{session_id}",
     response_model=DeleteResponse,
 )
-def delete_chat(session_id: str, user_id: str = None):
+def delete_chat(
+    session_id: str,
+    caller_user_id: Optional[str] = Depends(_get_caller_user_id),
+):
     """
     Delete an existing chat session.
 
     Removes all conversation history and resources associated
-    with the specified session. Validates that the session belongs
-    to the authenticated user.
-
-    Args:
-        session_id (str): The session identifier.
-        user_id (str): The Jenkins user ID (injected by gatekeeper).
+    with the specified session. Strictly validates that the session belongs
+    to the caller identified by X-Jenkins-User-Id (or is an anonymous session
+    when the header is absent).
     """
-    if not session_exists(session_id):
-        raise HTTPException(
-            status_code=404,
-            detail="Session not found.",
-        )
-
-    # Validate session ownership if user_id provided
-    if user_id and not validate_session_owner(session_id, user_id):
-        raise HTTPException(
-            status_code=403,
-            detail="Unauthorized: Session belongs to another user.",
-        )
+    _require_session_access(session_id, caller_user_id)
 
     if not delete_session(session_id):
         raise HTTPException(
@@ -455,25 +461,28 @@ def delete_chat(session_id: str, user_id: str = None):
     "/sessions/{session_id}/message",
     response_model=MessageHistoryResponse,
 )
-def get_chat_history(session_id: str):
+def get_chat_history(
+    session_id: str,
+    caller_user_id: Optional[str] = Depends(_get_caller_user_id),
+):
     """
     Retrieve the conversation history for a session.
 
     Returns the ordered list of messages exchanged in the
-    given session. Restores persisted sessions from disk
-    if they are not currently in memory.
-
-    Args:
-        session_id (str): The session identifier.
-
-    Returns:
-        MessageHistoryResponse: The session ID and message list.
+    given session after verifying strict session ownership.
+    Restores persisted sessions from disk if they are not currently in memory.
     """
     session = get_session(session_id)
     if not session:
         raise HTTPException(
             status_code=404,
             detail="Session not found.",
+        )
+
+    if not validate_session_access(session_id, caller_user_id):
+        raise HTTPException(
+            status_code=403,
+            detail="Unauthorized: Session belongs to another user.",
         )
 
     messages = [
@@ -489,34 +498,18 @@ def get_chat_history(session_id: str):
 # Chat Endpoint
 @router.post("/sessions/{session_id}/message", response_model=ChatResponse)
 def chatbot_reply(
-        session_id: str,
-        request: ChatRequest,
-        _background_tasks: BackgroundTasks):
+    session_id: str,
+    request: ChatRequest,
+    _background_tasks: BackgroundTasks,
+    caller_user_id: Optional[str] = Depends(_get_caller_user_id),
+):
     """
     POST endpoint to handle chatbot replies.
 
     Receives a user message and returns the assistant's reply.
-    Validates that the session exists and belongs to the user before processing.
-
-    Args:
-        session_id (str): The session identifier.
-        request (ChatRequest): The request containing the user message and user_id.
-
-    Returns:
-        ChatResponse: The assistant's reply.
+    Strictly validates that the session exists and belongs to the verified caller.
     """
-    if not session_exists(session_id):
-        raise HTTPException(
-            status_code=404,
-            detail="Session not found.",
-        )
-    # Validate session ownership if user_id provided
-    if request.user_id and not validate_session_owner(
-            session_id, request.user_id):
-        raise HTTPException(
-            status_code=403,
-            detail="Unauthorized: Session belongs to another user.",
-        )
+    _require_session_access(session_id, caller_user_id)
 
     message = request.message.strip() or DEFAULT_LOG_ANALYSIS_MESSAGE
     try:
@@ -540,21 +533,18 @@ class _UploadFormData:
 
     message: str
     files: Optional[List[UploadFile]]
-    user_id: Optional[str]
     provider: str
 
 
 def _parse_upload_form(
     message: str = Form(...),
     files: Optional[List[UploadFile]] = File(None),
-    user_id: Optional[str] = Form(None),
     provider: str = Form("local"),
 ) -> _UploadFormData:
     """FastAPI dependency parsing multipart form fields for file uploads."""
     return _UploadFormData(
         message=message,
         files=files,
-        user_id=user_id,
         provider=provider,
     )
 
@@ -567,41 +557,17 @@ async def chatbot_reply_with_files(
     session_id: str,
     background_tasks: BackgroundTasks,
     form_data: _UploadFormData = Depends(_parse_upload_form),
+    caller_user_id: Optional[str] = Depends(_get_caller_user_id),
 ):
     """
     POST endpoint to handle chatbot replies with file uploads.
 
     Receives a user message with optional file attachments and returns
-    the assistant's reply. Files are processed and their content is
-    included in the context for the LLM.
-
-    Supported file types:
-    - Text files: .txt, .log, .md, .json, .xml, .yaml, .yml, code files
-    - Image files: .png, .jpg, .jpeg, .gif, .webp, .bmp
-
-    Args:
-        session_id (str): The ID of the session from the URL path.
-        background_tasks (BackgroundTasks): FastAPI background task runner.
-        form_data (_UploadFormData): Parsed multipart form fields (message,
-            files, user_id, provider).
-
-    Returns:
-        ChatResponse: The chatbot's generated reply.
-
-    Raises:
-        HTTPException: 404 if session not found, 403 if unauthorized,
-                      400 if file processing fails,
-                      422 if message is empty and no files provided.
+    the assistant's reply. Strictly validates session ownership using the
+    Gatekeeper-injected X-Jenkins-User-Id header and ignores any client-supplied
+    user_id form field.
     """
-    if not session_exists(session_id):
-        raise HTTPException(status_code=404, detail="Session not found.")
-
-    # Validate session ownership if user_id provided
-    if form_data.user_id and not validate_session_owner(session_id, form_data.user_id):
-        raise HTTPException(
-            status_code=403,
-            detail="Unauthorized: Session belongs to another user.",
-        )
+    _require_session_access(session_id, caller_user_id)
 
     try:
         selected_provider = provider_manager.resolve(form_data.provider)

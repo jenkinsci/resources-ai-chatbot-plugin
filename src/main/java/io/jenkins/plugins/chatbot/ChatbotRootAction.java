@@ -1,12 +1,9 @@
 package io.jenkins.plugins.chatbot;
 
 import hudson.Extension;
-import hudson.model.UnprotectedRootAction;
+import hudson.model.RootAction;
 import hudson.model.User;
-import hudson.security.csrf.CrumbExclusion;
-import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
-import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -27,10 +24,12 @@ import org.kohsuke.stapler.StaplerResponse2;
  * ChatbotRootAction serves as the secure "Gatekeeper" proxy for the chatbot backend.
  *
  * This action:
- * 1. Authenticates users via Jenkins' User.current()
- * 2. Authorizes access by checking Jenkins.READ permission
- * 3. Injects the authenticated user_id into request payloads (and strips client-supplied
- *    user_id for anonymous callers to prevent identity spoofing)
+ * 1. Enforces Jenkins.READ permission for all callers (authenticated and anonymous alike;
+ *    anonymous callers are only allowed when Jenkins itself grants Jenkins.READ to anonymous)
+ * 2. Relies on Jenkins' built-in CSRF CrumbFilter for state-changing requests (no blanket
+ *    CrumbExclusion)
+ * 3. Strips any client-supplied X-Jenkins-User-Id header and injects the Jenkins-verified
+ *    user ID header on all proxied requests (JSON, multipart upload, GET history, DELETE)
  * 4. Proxies HTTP requests to the configured Python backend
  * 5. Ensures session isolation per user
  *
@@ -43,9 +42,9 @@ import org.kohsuke.stapler.StaplerResponse2;
  * <ol>
  *   <li>Client calls {@code POST /chatbot/api/chatbot/sessions/{id}/stream-ticket} through
  *       this Gatekeeper proxy (with Jenkins session cookie and CSRF crumb).</li>
- *   <li>Gatekeeper verifies {@code User.current()} / {@code Jenkins.READ}, injects the
- *       server-verified {@code user_id} (or strips it when anonymous), and forwards the
- *       request to the Python backend.</li>
+ *   <li>Gatekeeper verifies {@code Jenkins.READ} and {@code User.current()}, strips any
+ *       client-supplied {@code X-Jenkins-User-Id} header, injects the verified user ID header
+ *       for authenticated users, and forwards the request to the Python backend.</li>
  *   <li>Python backend validates session ownership and issues a 30-second, single-use
  *       cryptographic ticket bound to {@code (session_id, owner)}.</li>
  *   <li>Client opens the WebSocket directly to the Python backend using
@@ -55,10 +54,11 @@ import org.kohsuke.stapler.StaplerResponse2;
  * Available at: JENKINS_URL/chatbot/api/chatbot/*
  */
 @Extension
-public class ChatbotRootAction implements UnprotectedRootAction {
+public class ChatbotRootAction implements RootAction {
 
     private static final Logger LOGGER = Logger.getLogger(ChatbotRootAction.class.getName());
     static final String DEFAULT_PYTHON_BACKEND_URL = "http://localhost:8000";
+    public static final String USER_ID_HEADER = "X-Jenkins-User-Id";
     private static final int SC_UPGRADE_REQUIRED = 426;
 
     private String pythonBackendUrlOverride;
@@ -111,26 +111,35 @@ public class ChatbotRootAction implements UnprotectedRootAction {
 
     /**
      * Main entry point for all chatbot API requests.
-     * Handles authentication, authorization, and proxying to Python backend.
-     *
-     * CSRF Protection: This endpoint is excluded from Jenkins CSRF protection via
-     * {@link ChatbotCrumbExclusion} because the frontend sends requests with
-     * Jenkins crumb tokens in headers. The Python backend validates session
-     * ownership per user_id, ensuring requests cannot be forged cross-user.
-     * Additionally, this endpoint only proxies to the admin-configured backend URL,
-     * not user-specified URLs.
+     * Enforces Jenkins.READ for all callers (including anonymous), injects the
+     * trusted X-Jenkins-User-Id header for authenticated users, and proxies
+     * requests to the admin-configured Python backend.
      *
      * @param req the Stapler request
      * @param rsp the Stapler response
      * @throws IOException if I/O error occurs
      * @throws ServletException if servlet error occurs
      */
-    @SuppressWarnings("lgtm[jenkins/csrf]") // CSRF handled via crumb exclusion and user_id validation
     public void doDynamic(StaplerRequest2 req, StaplerResponse2 rsp) throws IOException, ServletException {
         // Extract the path after /chatbot/
         String path = req.getRestOfPath();
 
         LOGGER.log(Level.INFO, "ChatbotRootAction received request: {0} {1}", new Object[] {req.getMethod(), path});
+
+        // Enforce Jenkins.READ permission for ALL callers (authenticated and anonymous).
+        // Anonymous users are only permitted when Jenkins itself grants Jenkins.READ to anonymous.
+        User user = User.current();
+        String userId = user != null ? user.getId() : null;
+
+        Jenkins jenkins = Jenkins.get();
+        if (!jenkins.hasPermission(Jenkins.READ)) {
+            LOGGER.log(
+                    Level.WARNING,
+                    "Caller {0} lacks Jenkins.READ permission",
+                    userId != null ? userId : "anonymous");
+            rsp.sendError(HttpServletResponse.SC_FORBIDDEN, "Insufficient permissions");
+            return;
+        }
 
         // Reject direct WebSocket upgrade requests over the HTTP Gatekeeper proxy.
         // HttpURLConnection does not support WebSocket upgrade handshakes; clients must
@@ -152,23 +161,10 @@ public class ChatbotRootAction implements UnprotectedRootAction {
             return;
         }
 
-        // Authenticate user (optional - allow anonymous access)
-        User user = User.current();
-        String userId = null;
-
-        if (user != null) {
-            userId = user.getId();
+        if (userId != null) {
             LOGGER.log(Level.INFO, "Authenticated user: {0}", userId);
-
-            // Authorize user - check Jenkins READ permission (only for authenticated users)
-            Jenkins jenkins = Jenkins.get();
-            if (!jenkins.hasPermission(Jenkins.READ)) {
-                LOGGER.log(Level.WARNING, "User {0} lacks Jenkins.READ permission", userId);
-                rsp.sendError(HttpServletResponse.SC_FORBIDDEN, "Insufficient permissions");
-                return;
-            }
         } else {
-            LOGGER.log(Level.INFO, "Anonymous user accessing chatbot API");
+            LOGGER.log(Level.INFO, "Anonymous user accessing chatbot API (Jenkins.READ granted)");
         }
 
         // Proxy the request to Python backend
@@ -181,14 +177,40 @@ public class ChatbotRootAction implements UnprotectedRootAction {
     }
 
     /**
-     * Proxy the request to the Python backend, injecting the verified user_id into JSON payloads
-     * (and stripping any client-supplied user_id for anonymous callers).
+     * Filter out any client-supplied user_id query parameter while preserving other query parameters.
+     */
+    private static String sanitizeQueryString(String queryString) {
+        if (queryString == null || queryString.isEmpty()) {
+            return "";
+        }
+        StringBuilder sanitized = new StringBuilder();
+        for (String param : queryString.split("&")) {
+            if (param.isEmpty()) {
+                continue;
+            }
+            int eqIdx = param.indexOf('=');
+            String key = eqIdx >= 0 ? param.substring(0, eqIdx) : param;
+            if ("user_id".equalsIgnoreCase(key)) {
+                continue;
+            }
+            if (sanitized.length() > 0) {
+                sanitized.append('&');
+            }
+            sanitized.append(param);
+        }
+        return sanitized.toString();
+    }
+
+    /**
+     * Proxy the request to the Python backend, stripping any client-supplied X-Jenkins-User-Id
+     * header and injecting the verified user_id header on all requests (JSON, multipart, GET, DELETE).
      */
     private void proxyRequest(StaplerRequest2 req, StaplerResponse2 rsp, String userId, String path)
             throws IOException, JSONException {
 
         String method = req.getMethod();
-        String backendUrl = resolveBackendUrl() + path;
+        String sanitizedQuery = sanitizeQueryString(req.getQueryString());
+        String backendUrl = resolveBackendUrl() + path + (sanitizedQuery.isEmpty() ? "" : "?" + sanitizedQuery);
 
         LOGGER.log(Level.FINE, "Proxying {0} request to: {1}", new Object[] {method, backendUrl});
 
@@ -197,17 +219,26 @@ public class ChatbotRootAction implements UnprotectedRootAction {
         conn.setRequestMethod(method);
         conn.setDoInput(true);
 
-        // Copy headers from original request (excluding Host, Authorization, Cookie, Content-Length)
+        // Copy headers from original request, always stripping Host, Authorization,
+        // Cookie, Content-Length, and any client-supplied X-Jenkins-User-Id header.
         java.util.Enumeration<String> headerNames = req.getHeaderNames();
         while (headerNames != null && headerNames.hasMoreElements()) {
             String headerName = headerNames.nextElement();
             if (!headerName.equalsIgnoreCase("Host")
                     && !headerName.equalsIgnoreCase("Authorization")
                     && !headerName.equalsIgnoreCase("Cookie")
-                    && !headerName.equalsIgnoreCase("Content-Length")) {
+                    && !headerName.equalsIgnoreCase("Content-Length")
+                    && !headerName.equalsIgnoreCase(USER_ID_HEADER)) {
                 String headerValue = req.getHeader(headerName);
                 conn.setRequestProperty(headerName, headerValue);
             }
+        }
+
+        // Inject the server-verified identity header on ALL proxied requests (including
+        // multipart uploads, GET history, DELETE, and JSON POSTs) for authenticated users.
+        // Anonymous callers have no X-Jenkins-User-Id header.
+        if (userId != null) {
+            conn.setRequestProperty(USER_ID_HEADER, userId);
         }
 
         // Handle request body for POST/PUT/PATCH
@@ -236,16 +267,13 @@ public class ChatbotRootAction implements UnprotectedRootAction {
                 String originalBody = bodyBuilder.toString().trim();
                 JSONObject jsonBody;
 
-                // Parse and inject/strip user_id
                 if (originalBody.isEmpty()) {
                     jsonBody = new JSONObject();
                 } else {
                     jsonBody = JSONObject.fromObject(originalBody);
                 }
 
-                // Prevent identity spoofing (Epic #78):
-                // - Authenticated users always get their Jenkins-verified user_id injected.
-                // - Anonymous users must have any client-supplied user_id stripped.
+                // Defense-in-depth: also overwrite/strip user_id in JSON bodies.
                 if (userId != null) {
                     jsonBody.put("user_id", userId);
                 } else {
@@ -255,18 +283,18 @@ public class ChatbotRootAction implements UnprotectedRootAction {
                 String modifiedBody = jsonBody.toString();
                 LOGGER.log(Level.FINE, "Modified request body: {0}", modifiedBody);
 
-                // Write modified body to backend
                 try (OutputStream os = conn.getOutputStream()) {
                     byte[] input = modifiedBody.getBytes(StandardCharsets.UTF_8);
                     os.write(input, 0, input.length);
                 }
             } else {
-                // For non-JSON requests (e.g., multipart), forward as-is
+                // For non-JSON requests (e.g., multipart file uploads), forward body as-is;
+                // trusted caller identity is carried via X-Jenkins-User-Id header.
                 try (InputStream is = req.getInputStream();
                         OutputStream os = conn.getOutputStream()) {
                     byte[] buffer = new byte[8192];
                     int bytesRead;
-                    while ((bytesRead = is.read(buffer)) != -1) {
+                    while (is != null && (bytesRead = is.read(buffer)) != -1) {
                         os.write(buffer, 0, bytesRead);
                     }
                 }
@@ -300,29 +328,6 @@ public class ChatbotRootAction implements UnprotectedRootAction {
                     os.write(buffer, 0, bytesRead);
                 }
             }
-        }
-    }
-
-    /**
-     * CSRF Crumb Exclusion for the chatbot API.
-     *
-     * This allows the Python backend to be called through this proxy without
-     * requiring CSRF tokens on every request. The proxy itself enforces authentication.
-     */
-    @Extension
-    public static class ChatbotCrumbExclusion extends CrumbExclusion {
-        @Override
-        public boolean process(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
-                throws IOException, ServletException {
-            String pathInfo = request.getPathInfo();
-
-            // Exclude /chatbot/* from CSRF protection since we handle auth in the action
-            if (pathInfo != null && pathInfo.startsWith("/chatbot/")) {
-                chain.doFilter(request, response);
-                return true;
-            }
-
-            return false;
         }
     }
 }
