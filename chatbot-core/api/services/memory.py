@@ -137,18 +137,21 @@ def delete_session(session_id: str) -> bool:
     Args:
     session_id (str): The session identifier.
 
+    The persisted file is deleted even when the session is not loaded in
+    memory, so a session that only exists on disk can still be removed.
+
     Returns:
-        bool: True if the session existed and was deleted, False otherwise.
+        bool: True if the session existed in memory or on disk and was
+        deleted, False otherwise.
     """
     with _lock:
         if session_id is None:
             return True
         in_memory_deleted = _sessions.pop(session_id, None) is not None
 
-    if in_memory_deleted:
-        delete_session_file(session_id)
+    file_deleted = delete_session_file(session_id)
 
-    return in_memory_deleted
+    return in_memory_deleted or file_deleted
 
 
 def session_exists(session_id: str) -> bool:

@@ -1,6 +1,7 @@
 """Integration Tests for the chatbot."""
 
 from pathlib import Path
+import uuid
 
 from pydantic import ValidationError
 import pytest
@@ -57,6 +58,19 @@ def test_delete_existing_session(client):
     response = client.delete(f"/sessions/{session_id}")
     assert response.status_code == 200
     assert response.json() == {"message": f"Session {session_id} deleted."}
+
+
+def test_delete_session_persisted_only_on_disk(client, tmp_path):
+    """Should delete a session that is on disk but not loaded in memory."""
+    session_id = str(uuid.uuid4())
+    session_file = tmp_path / "sessions" / f"{session_id}.json"
+    session_file.write_text("[]", encoding="utf-8")
+
+    response = client.delete(f"/sessions/{session_id}")
+
+    assert response.status_code == 200
+    assert response.json() == {"message": f"Session {session_id} deleted."}
+    assert not session_file.exists()
 
 
 def test_delete_nonexistent_session(client):

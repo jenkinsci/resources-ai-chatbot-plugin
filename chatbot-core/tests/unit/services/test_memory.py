@@ -8,13 +8,20 @@ import pytest
 from langchain.memory import ConversationBufferMemory
 
 from api.prompts.prompt_builder import build_prompt
-from api.services import memory
+from api.services import memory, sessionmanager
 
 
 @pytest.fixture(autouse=True)
 def reset_memory_sessions():
     """Executed before any test to reset the _sessions across the tests."""
     memory.reset_sessions()
+
+
+@pytest.fixture(name="session_dir")
+def fixture_session_dir(tmp_path, monkeypatch):
+    """Point the session file helpers at a per-test directory."""
+    monkeypatch.setattr(sessionmanager, "_SESSION_DIRECTORY", str(tmp_path))
+    return tmp_path
 
 def test_init_session_creates_new_session():
     """Test that a new session is initialized with a valid UUID and is stored."""
@@ -73,6 +80,43 @@ def test_delete_session_returns_false_if_not_exists():
     deleted = memory.delete_session("missing-session-id")
 
     assert deleted is False
+
+def test_delete_session_returns_false_for_unknown_uuid(session_dir):
+    """A valid session ID with nothing in memory or on disk is not found."""
+    assert memory.delete_session(str(uuid.uuid4())) is False
+    assert not list(session_dir.iterdir())
+
+def test_delete_session_removes_disk_only_session(session_dir):
+    """A session persisted on disk but not loaded in memory is deleted."""
+    session_id = str(uuid.uuid4())
+    session_file = session_dir / f"{session_id}.json"
+    session_file.write_text('[{"role": "human", "content": "hi"}]', encoding="utf-8")
+
+    assert memory.delete_session(session_id) is True
+    assert not session_file.exists()
+    assert memory.get_session(session_id) is None
+
+def test_delete_session_removes_file_get_session_cannot_restore(session_dir):
+    """A file with no restorable history never reaches memory, but is still deleted."""
+    session_id = str(uuid.uuid4())
+    session_file = session_dir / f"{session_id}.json"
+    session_file.write_text("[]", encoding="utf-8")
+    assert memory.get_session(session_id) is None
+
+    assert memory.delete_session(session_id) is True
+    assert not session_file.exists()
+
+def test_delete_session_removes_memory_and_file(session_dir):
+    """A session in memory and on disk is removed from both."""
+    session_id = memory.init_session()
+    memory.get_session(session_id).chat_memory.add_user_message("hi")
+    memory.persist_session(session_id)
+    session_file = session_dir / f"{session_id}.json"
+    assert session_file.exists()
+
+    assert memory.delete_session(session_id) is True
+    assert not session_file.exists()
+    assert memory.session_exists(session_id) is False
 
 def test_session_exists_returns_true_for_existing_session():
     """Test that session_exists returns True for a valid, initialized session."""
