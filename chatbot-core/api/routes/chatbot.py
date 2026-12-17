@@ -13,6 +13,7 @@ import json
 import logging
 import asyncio
 import os
+from dataclasses import dataclass
 
 # =========================
 # Third-party imports
@@ -21,6 +22,7 @@ from typing import List, Optional
 from fastapi import (
     APIRouter,
     Body,
+    Depends,
     HTTPException,
     Response,
     WebSocket,
@@ -215,6 +217,52 @@ def issue_stream_ticket(
     )
 
 
+async def _authenticate_websocket(
+    websocket: WebSocket,
+    session_id: str,
+    ticket: Optional[str],
+) -> bool:
+    """Validate and consume a WebSocket stream ticket and verify session ownership.
+
+    Returns:
+        bool: True if the connection is authorized to stream, False if rejected/closed.
+    """
+    if not ticket:
+        await websocket.send_text(
+            json.dumps({"error": "Unauthorized: Missing stream ticket"})
+        )
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return False
+
+    ticket_owner = consume_stream_ticket(ticket, session_id)
+    if not ticket_owner:
+        await websocket.send_text(
+            json.dumps({"error": "Unauthorized: Invalid or expired stream ticket"})
+        )
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return False
+
+    if not session_exists(session_id):
+        await websocket.send_text(
+            json.dumps({"error": "Session not found"})
+        )
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return False
+
+    # Verify session ownership matches the ticket's verified owner
+    if not validate_session_access(
+        session_id,
+        None if ticket_owner.startswith("anonymous:") else ticket_owner,
+    ):
+        await websocket.send_text(
+            json.dumps({"error": "Unauthorized: Session belongs to another user"})
+        )
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return False
+
+    return True
+
+
 @router.websocket("/sessions/{session_id}/stream")
 async def chatbot_stream(
         websocket: WebSocket,
@@ -237,37 +285,7 @@ async def chatbot_stream(
     await websocket.accept()
     logger.info("WebSocket accepted for session: %s", session_id)
 
-    if not ticket:
-        await websocket.send_text(
-            json.dumps({"error": "Unauthorized: Missing stream ticket"})
-        )
-        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
-        return
-
-    ticket_owner = consume_stream_ticket(ticket, session_id)
-    if not ticket_owner:
-        await websocket.send_text(
-            json.dumps({"error": "Unauthorized: Invalid or expired stream ticket"})
-        )
-        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
-        return
-
-    if not session_exists(session_id):
-        await websocket.send_text(
-            json.dumps({"error": "Session not found"})
-        )
-        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
-        return
-
-    # Verify session ownership matches the ticket's verified owner
-    if not validate_session_access(
-        session_id,
-        None if ticket_owner.startswith("anonymous:") else ticket_owner,
-    ):
-        await websocket.send_text(
-            json.dumps({"error": "Unauthorized: Session belongs to another user"})
-        )
-        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+    if not await _authenticate_websocket(websocket, session_id, ticket):
         return
 
     try:
@@ -385,7 +403,11 @@ def start_chat(
     response.headers["Location"] = (
         f"/sessions/{session_id}/message"
     )
-    resolved_user_id = request.user_id or get_session_user_id(session_id) or f"anonymous:{session_id}"
+    resolved_user_id = (
+        request.user_id
+        or get_session_user_id(session_id)
+        or f"anonymous:{session_id}"
+    )
     return SessionResponse(session_id=session_id, user_id=resolved_user_id)
 
 
@@ -512,6 +534,31 @@ def chatbot_reply(
     return reply
 
 
+@dataclass
+class _UploadFormData:
+    """Multipart form fields for chatbot file upload requests."""
+
+    message: str
+    files: Optional[List[UploadFile]]
+    user_id: Optional[str]
+    provider: str
+
+
+def _parse_upload_form(
+    message: str = Form(...),
+    files: Optional[List[UploadFile]] = File(None),
+    user_id: Optional[str] = Form(None),
+    provider: str = Form("local"),
+) -> _UploadFormData:
+    """FastAPI dependency parsing multipart form fields for file uploads."""
+    return _UploadFormData(
+        message=message,
+        files=files,
+        user_id=user_id,
+        provider=provider,
+    )
+
+
 @router.post(
     "/sessions/{session_id}/message/upload",
     response_model=ChatResponse,
@@ -519,10 +566,7 @@ def chatbot_reply(
 async def chatbot_reply_with_files(
     session_id: str,
     background_tasks: BackgroundTasks,
-    message: str = Form(...),
-    files: Optional[List[UploadFile]] = File(None),
-    user_id: Optional[str] = Form(None),
-    provider: str = Form("local"),
+    form_data: _UploadFormData = Depends(_parse_upload_form),
 ):
     """
     POST endpoint to handle chatbot replies with file uploads.
@@ -537,9 +581,9 @@ async def chatbot_reply_with_files(
 
     Args:
         session_id (str): The ID of the session from the URL path.
-        message (str): The user's message (form field).
-        files (List[UploadFile]): Optional list of uploaded files.
-        user_id (Optional[str]): The Jenkins user ID (injected by gatekeeper).
+        background_tasks (BackgroundTasks): FastAPI background task runner.
+        form_data (_UploadFormData): Parsed multipart form fields (message,
+            files, user_id, provider).
 
     Returns:
         ChatResponse: The chatbot's generated reply.
@@ -553,20 +597,20 @@ async def chatbot_reply_with_files(
         raise HTTPException(status_code=404, detail="Session not found.")
 
     # Validate session ownership if user_id provided
-    if user_id and not validate_session_owner(session_id, user_id):
+    if form_data.user_id and not validate_session_owner(session_id, form_data.user_id):
         raise HTTPException(
             status_code=403,
             detail="Unauthorized: Session belongs to another user.",
         )
 
     try:
-        selected_provider = provider_manager.resolve(provider)
+        selected_provider = provider_manager.resolve(form_data.provider)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     # Validate that at least message or files are provided
-    has_message = message and message.strip()
-    has_files = files and len(files) > 0
+    has_message = form_data.message and form_data.message.strip()
+    has_files = form_data.files and len(form_data.files) > 0
 
     if not has_message and not has_files:
         raise HTTPException(
@@ -574,11 +618,11 @@ async def chatbot_reply_with_files(
             detail="Either message or files must be provided.",
         )
 
-    processed_files = await _process_uploaded_files(files)
+    processed_files = await _process_uploaded_files(form_data.files)
 
     # Use default message if only files provided
     final_message = (
-        message.strip()
+        form_data.message.strip()
         if has_message
         else "Please analyze the attached file(s)."
     )

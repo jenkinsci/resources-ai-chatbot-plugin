@@ -483,10 +483,8 @@ describe("chatbotApi", () => {
       global.WebSocket = MockWebSocket as unknown as typeof WebSocket;
 
       const tokens: string[] = [];
-      const result = await streamChatbotReply(
-        "session-xyz",
-        "Hi",
-        (t) => tokens.push(t),
+      const result = await streamChatbotReply("session-xyz", "Hi", (t) =>
+        tokens.push(t),
       );
 
       expect(capturedUrl).toBe(
