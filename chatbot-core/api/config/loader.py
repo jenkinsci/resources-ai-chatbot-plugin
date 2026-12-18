@@ -5,6 +5,8 @@ Loads config.yml into a dictionary and exposes it as CONFIG.
 """
 
 import os
+from collections.abc import Mapping
+
 import yaml
 from utils import LoggerFactory
 
@@ -40,6 +42,24 @@ def load_config():
 CONFIG = load_config()
 
 
-def get_max_message_length():
+def get_max_message_length() -> int:
     """Return the maximum allowed chat message length (characters)."""
-    return CONFIG.get("chat", {}).get("max_message_length", DEFAULT_MAX_MESSAGE_LENGTH)
+    chat = CONFIG.get("chat", {})
+    if not isinstance(chat, Mapping):
+        logger.warning(
+            "Expected a mapping for chat. Using the default limit of %d.",
+            DEFAULT_MAX_MESSAGE_LENGTH,
+        )
+        return DEFAULT_MAX_MESSAGE_LENGTH
+
+    limit = chat.get("max_message_length", DEFAULT_MAX_MESSAGE_LENGTH)
+    if isinstance(limit, float) and limit.is_integer():
+        limit = int(limit)
+    if isinstance(limit, int) and not isinstance(limit, bool) and limit > 0:
+        return limit
+
+    logger.warning(
+        "Expected a positive integer for chat.max_message_length. Using the default of %d.",
+        DEFAULT_MAX_MESSAGE_LENGTH,
+    )
+    return DEFAULT_MAX_MESSAGE_LENGTH
