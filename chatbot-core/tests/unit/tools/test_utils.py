@@ -54,38 +54,33 @@ class TestFilterRetrievedData:
         """Test that case, spaces and hyphens are ignored when matching titles."""
         chunk = {"metadata": {"title": "git-plugin"}}
 
-        semantic, keyword = filter_retrieved_data([chunk], [chunk], "Git Plugin")
+        chunks, scores = filter_retrieved_data([chunk], [0.3], "Git Plugin")
 
-        assert semantic == [chunk]
-        assert keyword == [chunk]
+        assert chunks == [chunk]
+        assert scores == [0.3]
 
-    def test_removes_chunk_of_other_plugin(self):
-        """Test that a chunk whose title does not match is removed."""
+    def test_removes_nonmatching_chunk_and_score(self):
+        """Retain the order and scores of matches on either side of an unrelated chunk."""
         git_plugin = {"metadata": {"title": "git-plugin"}}
         git_client = {"metadata": {"title": "git-client"}}
+        another_match = {"metadata": {"title": "Git Plugin"}}
 
-        semantic, keyword = filter_retrieved_data(
-            [git_plugin, git_client], [git_client], "Git Plugin"
+        chunks, scores = filter_retrieved_data(
+            [git_plugin, git_client, another_match], [9, 6, 4], "Git Plugin"
         )
 
-        assert semantic == [git_plugin]
-        assert keyword == []
+        assert chunks == [git_plugin, another_match]
+        assert scores == [9, 4]
 
-    def test_match_only_in_keyword_results(self):
-        """Test that a match found only by keyword search stays in the keyword list."""
-        chunk = {"metadata": {"title": "git-plugin"}}
+    def test_no_matches_return_empty_lists(self):
+        """Discard all scores when no chunks match the requested plugin."""
+        chunk = {"metadata": {"title": "git-client"}}
 
-        semantic, keyword = filter_retrieved_data([], [chunk], "Git Plugin")
-
-        assert semantic == []
-        assert keyword == [chunk]
+        assert filter_retrieved_data([chunk], [0.2], "Git Plugin") == ([], [])
 
     def test_empty_inputs_return_empty_lists(self):
         """Test that empty inputs give back two empty lists."""
-        semantic, keyword = filter_retrieved_data([], [], "Git Plugin")
-
-        assert semantic == []
-        assert keyword == []
+        assert filter_retrieved_data([], [], "Git Plugin") == ([], [])
 
 
 class TestGetDefaultToolsCall:

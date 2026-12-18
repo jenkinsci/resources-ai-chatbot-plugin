@@ -39,22 +39,48 @@ class TestSearchPluginDocs:
         mock_retrieve.assert_called_once()
         mock_extract.assert_called_once()
 
+    @patch("api.tools.tools.build_graph_runtime_context", None)
+    @patch("api.tools.tools.is_valid_plugin", return_value=True)
     @patch("api.tools.tools.extract_top_chunks")
-    @patch("api.tools.tools.filter_retrieved_data")
-    @patch("api.tools.tools.is_valid_plugin")
     @patch("api.tools.tools.retrieve_documents")
     def test_filters_data_when_valid_plugin_name(
-        self, mock_retrieve, mock_is_valid, mock_filter, mock_extract
+        self, mock_retrieve, mock_extract, _mock_is_valid
     ):
-        """Test that data is filtered when a valid plugin name is given."""
-        mock_retrieve.return_value = (["doc1"], [0.9], ["doc2"], [0.8])
-        mock_is_valid.return_value = True
-        mock_filter.return_value = (["filtered1"], ["filtered2"])
+        """Both retrieval methods must keep each matching chunk's original score."""
+        git = {"metadata": {"title": "git"}}
+        other = {"metadata": {"title": "slack"}}
+        mock_retrieve.return_value = ([other, git], [0.1, 0.5], [other, git], [9, 4])
         mock_extract.return_value = "filtered result"
         logger = MagicMock()
         result = search_plugin_docs("query", "keywords", logger, plugin_name="git")
         assert result == "filtered result"
-        mock_filter.assert_called_once()
+        mock_extract.assert_called_once_with(
+            [git], [0.5], [git], [4], top_k=CONFIG["retrieval"]["top_k_plugins"], logger=logger
+        )
+
+    @patch.dict("api.tools.tools.retrieval_config", top_k_plugins=5)
+    @patch("api.tools.tools.build_graph_runtime_context", None)
+    @patch("api.tools.tools.is_valid_plugin", return_value=True)
+    @patch("api.tools.tools.retrieve_documents")
+    def test_unrelated_plugin_does_not_change_top_five(self, mock_retrieve, _mock_is_valid):
+        """Regression for #587: filtering out X must not displace C from the top five."""
+        def chunks(ids):
+            return [
+                {
+                    "id": cid,
+                    "chunk_text": cid,
+                    "metadata": {"title": "slack" if cid == "X" else "git"},
+                }
+                for cid in ids
+            ]
+
+        mock_retrieve.return_value = (
+            chunks("XABCDEF"), [0.01, 0.50, 0.55, 0.65, 0.80, 0.90, 1.0],
+            chunks("FBEDCA"), [13, 10, 8, 7, 5, 3],
+        )
+
+        result = search_plugin_docs("query", "keywords", MagicMock(), plugin_name="git")
+        assert result.split() == ["B", "A", "F", "C", "D"]
 
     @patch("api.tools.tools.extract_top_chunks")
     @patch("api.tools.tools.is_valid_plugin")
