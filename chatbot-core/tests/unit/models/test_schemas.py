@@ -1,16 +1,54 @@
 """Unit tests for query type utility functions in api/models/schemas.py."""
 import pytest
+from pydantic import ValidationError
+from api.config.loader import CONFIG, get_max_message_length, DEFAULT_MAX_MESSAGE_LENGTH
+
 from api.models.schemas import (
     QueryType,
     is_valid_query_type,
     str_to_query_type,
     try_str_to_query_type,
+    ChatRequest,
 )
 
+
+def test_chat_request_accepts_message_at_max_length():
+    """Test that ChatRequest accepts a message exactly at the limit."""
+    message = "a" * get_max_message_length()
+    assert ChatRequest(message=message).message == message
+
+
+def test_chat_request_rejects_message_over_max_length():
+    """Test that ChatRequest rejects a message one character over the limit."""
+    message = "a" * (get_max_message_length() + 1)
+    with pytest.raises(ValidationError):
+        ChatRequest(message=message)
+
+
+def test_chat_request_still_rejects_whitespace_only_message():
+    """Test that the existing empty-message validation still works"""
+    with pytest.raises(ValidationError):
+        ChatRequest(message="   ")
+
+
+
+def test_chat_request_uses_configured_max_length(monkeypatch):
+    """Test that a configured chat.max_message_length is applied."""
+    monkeypatch.setitem(CONFIG, "chat", {"max_message_length": 10})
+    assert ChatRequest(message="a" * 10).message == "a" * 10
+    with pytest.raises(ValidationError):
+        ChatRequest(message="a" * 11)
+
+
+def test_max_message_length_falls_back_to_default(monkeypatch):
+    """Test that the default is used when chat config is missing."""
+    monkeypatch.delitem(CONFIG, "chat", raising=False)
+    assert get_max_message_length() == DEFAULT_MAX_MESSAGE_LENGTH
 
 def test_is_valid_query_type_returns_true_for_simple():
     """Test that is_valid_query_type returns True for SIMPLE."""
     assert is_valid_query_type("SIMPLE") is True
+
 
 
 def test_is_valid_query_type_returns_true_for_multi():
