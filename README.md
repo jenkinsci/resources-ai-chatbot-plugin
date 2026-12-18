@@ -10,7 +10,7 @@ This plugin was developed as part of a Google Summer of Code 2025 and 2026 proje
 
 ## Prerequisites
 
-- **Python**: 3.11+
+- **Python**: 3.12+
 - **Build tools**: `make`, `cmake` (≥3.14), C/C++ compiler (`gcc`/`clang`/MSVC)
 - **Java**: JDK 11+ and Maven 3.6+ (for plugin development)
 
@@ -18,10 +18,10 @@ This plugin was developed as part of a Google Summer of Code 2025 and 2026 proje
 
 ```bash
 # Ubuntu/Debian/WSL
-sudo apt install -y make cmake gcc g++ python3.11 python3.11-venv python3.11-dev
+sudo apt install -y make cmake gcc g++ python3.12 python3.12-venv python3.12-dev
 
 # macOS
-brew install cmake python@3.11 && xcode-select --install
+brew install cmake python@3.12 && xcode-select --install
 
 ```
 
@@ -99,7 +99,7 @@ The tutorial shows how to fork the repo, set up the backend, download the LLM mo
 
 - **Symptom**: `SyntaxError` or `ModuleNotFoundError` during setup or execution.
 - **Solution**:
-  - Ensure you are using **Python 3.11+**. Verify with `python --version`.
+  - Ensure you are using **Python 3.12+**. Verify with `python --version`.
   - Ensure the virtual environment is activated:
     ```bash
     source chatbot-core/venv/bin/activate

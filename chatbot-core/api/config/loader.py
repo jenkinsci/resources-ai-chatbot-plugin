@@ -10,6 +10,9 @@ from utils import LoggerFactory
 
 logger = LoggerFactory.instance().get_logger("api")
 
+DEFAULT_MAX_MESSAGE_LENGTH = 5000
+
+
 def load_config():
     """
     Loads and parses the config.yml file located in the same directory.
@@ -33,4 +36,10 @@ def load_config():
 
     return config
 
+
 CONFIG = load_config()
+
+
+def get_max_message_length():
+    """Return the maximum allowed chat message length (characters)."""
+    return CONFIG.get("chat", {}).get("max_message_length", DEFAULT_MAX_MESSAGE_LENGTH)
