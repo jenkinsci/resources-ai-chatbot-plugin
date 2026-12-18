@@ -565,3 +565,110 @@ def test_get_chatbot_reply_multiple_file_attachments(
 
     assert isinstance(response, ChatResponse)
     assert response.reply == "Multi-file reply"
+
+
+PASTED_LOG = "\n".join(
+    ["Started by user admin", "[Pipeline] sh"]
+    + [f"+ step {i}" for i in range(200)]
+    + ["java.lang.NullPointerException at Foo.bar", "[ERROR] BUILD FAILURE", "Finished: FAILURE"]
+)
+
+
+def test_pasted_log_is_searched_with_generated_query(
+    mock_get_session, mock_retrieve_context, mock_prompt_builder, mock_llm_provider, mocker
+):
+    """A pasted log is searched with the short query; the prompt keeps the full paste."""
+    mock_get_session.return_value.chat_memory = mocker.MagicMock()
+    mock_retrieve_context.return_value = "Context"
+    mock_prompt_builder.return_value = "Built prompt"
+    mock_llm_provider.generate.side_effect = ["NullPointerException BUILD FAILURE", "Answer"]
+
+    response = get_chatbot_reply("session-id", PASTED_LOG)
+
+    assert response.reply == "Answer"
+    mock_retrieve_context.assert_called_once_with("NullPointerException BUILD FAILURE")
+    assert mock_prompt_builder.call_args[0][0] == PASTED_LOG
+    query_prompt = mock_llm_provider.generate.call_args_list[0].kwargs["prompt"]
+    assert "step 0" not in query_prompt
+    assert "NullPointerException" in query_prompt
+
+
+def test_plain_question_is_searched_as_typed(
+    mock_get_session, mock_retrieve_context, mock_prompt_builder, mock_llm_provider, mocker
+):
+    """A normal question goes to retrieval unchanged, with no extra LLM call."""
+    mock_get_session.return_value.chat_memory = mocker.MagicMock()
+    mock_retrieve_context.return_value = "Context"
+    mock_prompt_builder.return_value = "Built prompt"
+    mock_llm_provider.generate.return_value = "Answer"
+
+    get_chatbot_reply("session-id", "How do I install a plugin?")
+
+    mock_retrieve_context.assert_called_once_with("How do I install a plugin?")
+    assert mock_llm_provider.generate.call_count == 1
+
+
+def test_pasted_log_falls_back_to_full_text_when_query_fails(
+    mock_get_session, mock_retrieve_context, mock_prompt_builder, mock_llm_provider, mocker
+):
+    """If the query cannot be generated, retrieval uses the message as typed."""
+    mock_get_session.return_value.chat_memory = mocker.MagicMock()
+    mock_retrieve_context.return_value = "Context"
+    mock_prompt_builder.return_value = "Built prompt"
+    mock_llm_provider.generate.side_effect = [RuntimeError("provider failure"), "Answer"]
+
+    response = get_chatbot_reply("session-id", PASTED_LOG)
+
+    assert response.reply == "Answer"
+    mock_retrieve_context.assert_called_once_with(PASTED_LOG)
+
+
+def test_stream_builds_query_and_retrieves_off_the_event_loop(mocker, mock_llm_provider):
+    """The streaming path uses the same retrieval query, built and searched in a worker thread."""
+    calling_threads = {}
+
+    def query_reply(**_kwargs):
+        calling_threads["query"] = threading.get_ident()
+        return "NullPointerException BUILD FAILURE"
+
+    def retrieve_reply(_query):
+        calling_threads["retrieve"] = threading.get_ident()
+        return "Context"
+
+    mocker.patch(
+        "api.services.chat_service.get_session_async",
+        new=mocker.AsyncMock(return_value=MagicMock(chat_memory=MagicMock())))
+    retrieve = mocker.patch(
+        "api.services.chat_service.retrieve_context", side_effect=retrieve_reply)
+    mocker.patch("api.services.chat_service.build_prompt", return_value="Built prompt")
+    mock_llm_provider.generate.side_effect = query_reply
+
+    async def fake_stream(**_kwargs):
+        yield "Answer"
+
+    mock_llm_provider.generate_stream = fake_stream
+
+    async def collect():
+        calling_threads["loop"] = threading.get_ident()
+        return [token async for token in get_chatbot_reply_stream("session-id", PASTED_LOG)]
+
+    assert asyncio.run(collect()) == ["Answer"]
+    retrieve.assert_called_once_with("NullPointerException BUILD FAILURE")
+    assert calling_threads["query"] != calling_threads["loop"]
+    assert calling_threads["retrieve"] != calling_threads["loop"]
+
+
+def test_pasted_log_falls_back_to_full_text_when_query_is_too_long(
+    mock_get_session, mock_retrieve_context, mock_prompt_builder, mock_llm_provider, mocker
+):
+    """A generated query over the length cap is not used; retrieval uses the message as typed."""
+    mock_get_session.return_value.chat_memory = mocker.MagicMock()
+    mock_retrieve_context.return_value = "Context"
+    mock_prompt_builder.return_value = "Built prompt"
+    too_long_query = "x" * (chat_service.MAX_LOG_SEARCH_QUERY_CHARS + 1)
+    mock_llm_provider.generate.side_effect = [too_long_query, "Answer"]
+
+    response = get_chatbot_reply("session-id", PASTED_LOG)
+
+    assert response.reply == "Answer"
+    mock_retrieve_context.assert_called_once_with(PASTED_LOG)
