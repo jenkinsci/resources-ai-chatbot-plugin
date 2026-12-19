@@ -1,5 +1,6 @@
 """Unit Tests for FastAPI routes."""
 
+import pytest
 from api.config.providers import ProviderDefinition
 from api.services.file_service import FileProcessingError
 
@@ -329,6 +330,30 @@ def test_websocket_empty_message_is_skipped(
         assert token == {"token": "response"}
         end = ws.receive_json()
         assert end == {"end": True}
+
+
+@pytest.mark.parametrize("message", [123, ["x"], {"text": "x"}, "   "])
+def test_websocket_invalid_message_returns_error_and_stays_alive(
+    client, mock_session_exists, mock_get_chatbot_reply_stream, message
+):
+    """Non-string or whitespace-only messages are rejected like the REST endpoint."""
+    mock_session_exists.return_value = True
+
+    async def fake_stream(_session_id, _message):
+        yield "ok"
+
+    mock_get_chatbot_reply_stream.side_effect = fake_stream
+
+    with client.websocket_connect("/sessions/test-session-id/stream") as ws:
+        ws.send_json({"message": message})
+        error_response = ws.receive_json()
+        assert error_response == {"error": "Invalid message. Expected a non-empty string."}
+
+        ws.send_json({"message": "Real question"})
+        assert ws.receive_json() == {"token": "ok"}
+        assert ws.receive_json() == {"end": True}
+
+    assert mock_get_chatbot_reply_stream.call_count == 1
 
 
 def test_websocket_non_object_json_returns_error_and_stays_alive(
