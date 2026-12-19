@@ -279,32 +279,38 @@ def is_valid_plugin(plugin_name: str) -> bool:
     return False
 
 def filter_retrieved_data(
-    semantic_data: List[Dict],
-    keyword_data: List[Dict],
+    chunks: List[Dict],
+    scores: List[float],
     plugin_name: str
-) -> Tuple[List[Dict], List[Dict]]:
+) -> Tuple[List[Dict], List[float]]:
     """
-    Filters semantic and keyword search results to only include items whose title
-    matches the given plugin name.
+    Filter chunks and their scores by plugin name while preserving retrieval order.
 
     Args:
-        semantic_data (List[Dict]): List of retrieved chunks from semantic search.
-        keyword_data (List[Dict]): List of retrieved chunks from keyword search.
-        plugin_name (str): The plugin name to filter against.
+        chunks (List[Dict]): Results from a single semantic or keyword search.
+        scores (List[float]): Retrieval scores in the same order as the chunks.
+        plugin_name (str): Name to match against each chunk's metadata title,
+            ignoring case, spaces, and hyphens.
 
     Returns:
-        Tuple[List[Dict], List[Dict]]: Filtered semantic and keyword data.
+        Tuple[List[Dict], List[float]]: Matching chunks and their corresponding
+        scores, or two empty lists if no chunks match.
+
+    Raises:
+        ValueError: If the number of scores differs from the number of chunks.
     """
     def tokenize(item: str) -> str:
         item = item.replace('-', '')
         return item.replace(' ', '').lower()
 
-    semantic_filtered_data = [item for item in semantic_data
-                              if tokenize(item["metadata"]["title"]) == tokenize(plugin_name)]
-    keyword_filtered_data = [item for item in keyword_data
-                             if tokenize(item["metadata"]["title"]) == tokenize(plugin_name)]
-
-    return semantic_filtered_data, keyword_filtered_data
+    target = tokenize(plugin_name)
+    filtered_chunks = []
+    filtered_scores = []
+    for chunk, score in zip(chunks, scores, strict=True):
+        if tokenize(chunk["metadata"]["title"]) == target:
+            filtered_chunks.append(chunk)
+            filtered_scores.append(score)
+    return filtered_chunks, filtered_scores
 
 def make_placeholder_replacer(code_iter, item_id, logger):
     """
