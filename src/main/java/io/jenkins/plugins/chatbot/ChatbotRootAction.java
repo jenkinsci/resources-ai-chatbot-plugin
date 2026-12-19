@@ -12,6 +12,8 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.Locale;
+import java.util.Set;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import jenkins.model.Jenkins;
@@ -60,6 +62,8 @@ public class ChatbotRootAction implements RootAction {
     static final String DEFAULT_PYTHON_BACKEND_URL = "http://localhost:8000";
     public static final String USER_ID_HEADER = "X-Jenkins-User-Id";
     private static final int SC_UPGRADE_REQUIRED = 426;
+    private static final Set<String> ALLOWED_METHODS = Set.of("GET", "POST", "DELETE");
+    private static final String API_PREFIX = "/api/chatbot/";
 
     private String pythonBackendUrlOverride;
 
@@ -111,9 +115,20 @@ public class ChatbotRootAction implements RootAction {
 
     /**
      * Main entry point for all chatbot API requests.
-     * Enforces Jenkins.READ for all callers (including anonymous), injects the
-     * trusted X-Jenkins-User-Id header for authenticated users, and proxies
-     * requests to the admin-configured Python backend.
+     *
+     * <p>Enforces {@code Jenkins.READ} for all callers (including anonymous), validates
+     * an explicit HTTP method allowlist ({@code GET}, {@code POST}, {@code DELETE}) and
+     * API path allowlist under {@code /api/chatbot/}, injects the trusted
+     * {@code X-Jenkins-User-Id} header for authenticated users, and proxies requests to
+     * the admin-configured Python backend.
+     *
+     * <p><strong>Note on {@code @RequirePOST}:</strong> {@code @RequirePOST} cannot be
+     * placed directly on {@code doDynamic} because it must proxy read-only {@code GET}
+     * endpoints (e.g. session history, providers, supported file extensions) and
+     * {@code DELETE} endpoints (session deletion) in addition to {@code POST}. Jenkins'
+     * standard CSRF {@code CrumbFilter} is actively enforced for state-changing requests
+     * because the blanket {@code ChatbotCrumbExclusion} has been removed, and
+     * {@code Jenkins.READ} is enforced on all callers before proxying.
      *
      * @param req the Stapler request
      * @param rsp the Stapler response
@@ -134,9 +149,7 @@ public class ChatbotRootAction implements RootAction {
         Jenkins jenkins = Jenkins.get();
         if (!jenkins.hasPermission(Jenkins.READ)) {
             LOGGER.log(
-                    Level.WARNING,
-                    "Caller {0} lacks Jenkins.READ permission",
-                    userId != null ? userId : "anonymous");
+                    Level.WARNING, "Caller {0} lacks Jenkins.READ permission", userId != null ? userId : "anonymous");
             rsp.sendError(HttpServletResponse.SC_FORBIDDEN, "Insufficient permissions");
             return;
         }
@@ -161,6 +174,30 @@ public class ChatbotRootAction implements RootAction {
             return;
         }
 
+        // Enforce explicit HTTP method allowlist.
+        String method = req.getMethod();
+        String normalizedMethod = method != null ? method.toUpperCase(Locale.ROOT) : "";
+        if (!ALLOWED_METHODS.contains(normalizedMethod)) {
+            LOGGER.log(
+                    Level.WARNING, "Rejected disallowed HTTP method: {0} for path: {1}", new Object[] {method, path});
+            rsp.setHeader("Allow", "GET, POST, DELETE");
+            rsp.sendError(HttpServletResponse.SC_METHOD_NOT_ALLOWED, "Method not allowed");
+            return;
+        }
+
+        // Reject malformed or traversal-like paths before checking allowed API prefixes.
+        if (hasInvalidPathChars(path)) {
+            LOGGER.log(Level.WARNING, "Rejected malformed request path: {0}", path);
+            rsp.sendError(HttpServletResponse.SC_BAD_REQUEST, "Invalid request path");
+            return;
+        }
+
+        if (!isAllowedApiPath(path)) {
+            LOGGER.log(Level.WARNING, "Rejected disallowed API path: {0}", path);
+            rsp.sendError(HttpServletResponse.SC_NOT_FOUND, "Endpoint not found");
+            return;
+        }
+
         if (userId != null) {
             LOGGER.log(Level.INFO, "Authenticated user: {0}", userId);
         } else {
@@ -174,6 +211,30 @@ public class ChatbotRootAction implements RootAction {
             LOGGER.log(Level.SEVERE, "Error proxying request to backend", e);
             rsp.sendError(HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "Failed to communicate with chatbot backend");
         }
+    }
+
+    private static boolean hasInvalidPathChars(String path) {
+        if (path == null || path.isEmpty() || !path.startsWith("/")) {
+            return true;
+        }
+        String lower = path.toLowerCase(Locale.ROOT);
+        return path.contains("..")
+                || path.contains("\\")
+                || path.contains("//")
+                || lower.contains("%2e")
+                || lower.contains("%2f")
+                || lower.contains("%5c");
+    }
+
+    private static boolean isAllowedApiPath(String path) {
+        if (!path.startsWith(API_PREFIX)) {
+            return false;
+        }
+        return path.equals("/api/chatbot/sessions")
+                || path.startsWith("/api/chatbot/sessions/")
+                || path.startsWith("/api/chatbot/files/")
+                || path.equals("/api/chatbot/providers")
+                || path.equals("/api/chatbot/log-preview");
     }
 
     /**
@@ -241,8 +302,8 @@ public class ChatbotRootAction implements RootAction {
             conn.setRequestProperty(USER_ID_HEADER, userId);
         }
 
-        // Handle request body for POST/PUT/PATCH
-        if ("POST".equals(method) || "PUT".equals(method) || "PATCH".equals(method)) {
+        // Handle request body for POST
+        if ("POST".equals(method)) {
             conn.setDoOutput(true);
 
             String contentType = req.getContentType();

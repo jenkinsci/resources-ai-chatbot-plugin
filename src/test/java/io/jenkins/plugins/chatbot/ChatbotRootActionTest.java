@@ -370,12 +370,7 @@ class ChatbotRootActionTest {
             Map<String, String> authHeaders = new HashMap<>();
             authHeaders.put(ChatbotRootAction.USER_ID_HEADER, "mallory");
             StaplerRequest2 authReq = createMockRequest(
-                    "DELETE",
-                    "/api/chatbot/sessions/sess-1",
-                    "reason=cleanup&user_id=mallory",
-                    null,
-                    "",
-                    authHeaders);
+                    "DELETE", "/api/chatbot/sessions/sess-1", "reason=cleanup&user_id=mallory", null, "", authHeaders);
             ResponseCapture authCapture = new ResponseCapture();
 
             try (ACLContext ignored = ACL.as2(alice.impersonate2())) {
@@ -390,8 +385,8 @@ class ChatbotRootActionTest {
             backendCapture.reset();
             Map<String, String> anonHeaders = new HashMap<>();
             anonHeaders.put(ChatbotRootAction.USER_ID_HEADER, "alice");
-            StaplerRequest2 anonReq = createMockRequest(
-                    "DELETE", "/api/chatbot/sessions/sess-anon", null, null, "", anonHeaders);
+            StaplerRequest2 anonReq =
+                    createMockRequest("DELETE", "/api/chatbot/sessions/sess-anon", null, null, "", anonHeaders);
             ResponseCapture anonCapture = new ResponseCapture();
 
             try (ACLContext ignored = ACL.as2(Jenkins.ANONYMOUS2)) {
@@ -403,6 +398,42 @@ class ChatbotRootActionTest {
         } finally {
             server.stop(0);
         }
+    }
+
+    @Test
+    void testDisallowedHttpMethodRejectedWith405(JenkinsRule jenkins) throws Exception {
+        ChatbotRootAction action = new ChatbotRootAction();
+        action.setPythonBackendUrl("http://127.0.0.1:1");
+
+        StaplerRequest2 putReq = createMockRequest(
+                "PUT", "/api/chatbot/sessions/sess-1", null, "application/json", "{}", Collections.emptyMap());
+        ResponseCapture putCapture = new ResponseCapture();
+        action.doDynamic(putReq, putCapture.asStaplerResponse());
+        assertEquals(405, putCapture.status);
+
+        StaplerRequest2 patchReq = createMockRequest(
+                "PATCH", "/api/chatbot/sessions/sess-1", null, "application/json", "{}", Collections.emptyMap());
+        ResponseCapture patchCapture = new ResponseCapture();
+        action.doDynamic(patchReq, patchCapture.asStaplerResponse());
+        assertEquals(405, patchCapture.status);
+    }
+
+    @Test
+    void testInvalidAndDisallowedPathsRejected(JenkinsRule jenkins) throws Exception {
+        ChatbotRootAction action = new ChatbotRootAction();
+        action.setPythonBackendUrl("http://127.0.0.1:1");
+
+        StaplerRequest2 traversalReq =
+                createMockRequest("GET", "/api/chatbot/sessions/../admin", null, null, "", Collections.emptyMap());
+        ResponseCapture traversalCapture = new ResponseCapture();
+        action.doDynamic(traversalReq, traversalCapture.asStaplerResponse());
+        assertEquals(400, traversalCapture.status);
+
+        StaplerRequest2 unknownPrefixReq =
+                createMockRequest("GET", "/api/other/endpoint", null, null, "", Collections.emptyMap());
+        ResponseCapture unknownCapture = new ResponseCapture();
+        action.doDynamic(unknownPrefixReq, unknownCapture.asStaplerResponse());
+        assertEquals(404, unknownCapture.status);
     }
 
     private static final class BackendCapture {
@@ -469,8 +500,7 @@ class ChatbotRootActionTest {
                         case "getReader":
                             return new BufferedReader(new StringReader(body));
                         case "getInputStream":
-                            ByteArrayInputStream bais =
-                                    new ByteArrayInputStream(body.getBytes(StandardCharsets.UTF_8));
+                            ByteArrayInputStream bais = new ByteArrayInputStream(body.getBytes(StandardCharsets.UTF_8));
                             return new ServletInputStream() {
                                 @Override
                                 public boolean isFinished() {
