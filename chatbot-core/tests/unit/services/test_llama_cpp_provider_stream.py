@@ -53,13 +53,15 @@ class Pause:
 
 
 @dataclass
-class FakeLlama:
+class FakeLlama:  # pylint: disable=too-many-instance-attributes
     """Mimics llama-cpp-python: stream=True returns a lazy generator."""
 
     lock: TrackedLock
     tokens: int = 3
     fail_at: Optional[int] = None
     pause: Optional[Pause] = None
+    create_pause: Optional[Pause] = None
+    created_on: Optional[int] = None
     steps: list = field(default_factory=list)
     produced: int = 0
     closed: bool = False
@@ -67,6 +69,12 @@ class FakeLlama:
     def __call__(self, prompt, stream=False, **_kwargs):
         if not stream:
             return {"choices": [{"text": f" {prompt} "}]}
+
+        self.created_on = threading.get_ident()
+        if self.create_pause:
+            self.create_pause.entered.set()
+            if not self.create_pause.go.wait(TIMEOUT):
+                raise TimeoutError("create was never released")
 
         def gen():
             try:
@@ -131,6 +139,36 @@ def test_stream_runs_off_the_event_loop_and_under_the_lock(provider):
     assert all(held for _, _, held in provider.llm.steps)
     assert provider.llm.closed
     assert _is_idle(provider)
+
+
+def test_stream_is_created_off_the_event_loop(provider):
+    """Creating the stream runs in another thread too, not just its steps."""
+    provider.llm = FakeLlama(provider.lock)
+
+    asyncio.run(_collect(provider))
+
+    assert provider.llm.created_on is not None
+    assert provider.llm.created_on != threading.get_ident()
+
+
+def test_cancel_while_creating_the_stream_closes_it_later(provider):
+    """A stream created after cancellation is closed and the lock freed."""
+    create_pause = Pause()
+    provider.llm = FakeLlama(provider.lock, create_pause=create_pause)
+
+    async def main():
+        task = asyncio.create_task(_collect(provider))
+        await _wait_for(create_pause.entered.is_set)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        held_after_cancel = provider.lock.locked()
+        create_pause.go.set()
+        await _wait_for(lambda: _is_idle(provider))
+        return held_after_cancel
+
+    assert asyncio.run(main()) is True
+    assert provider.llm.produced == 0
 
 
 def test_event_loop_runs_while_a_token_is_generated(provider):

@@ -138,15 +138,22 @@ class LlamaCppProvider(LLMProvider if LLAMA_CPP_AVAILABLE else object):
             acquiring.result()
             holding = True
 
-            # llama.cpp only evaluates the prompt and generates tokens while
-            # the stream is iterated, so each step runs in the executor and
+            # Creating the stream and every step after it run in the executor,
+            # so nothing depends on llama.cpp keeping stream=True lazy, and
             # the lock stays held until the stream is closed.
-            stream = self.llm(
-                prompt=prompt,
-                max_tokens=max_tokens,
-                echo=False,
-                stream=True,
+            step = self._submit(
+                loop,
+                partial(
+                    self.llm,
+                    prompt=prompt,
+                    max_tokens=max_tokens,
+                    echo=False,
+                    stream=True,
+                ),
             )
+            await asyncio.wait((step,))
+            creating, step = step, None
+            stream = creating.result()
 
             while True:
                 step = self._submit(loop, next, stream, _STREAM_END)
@@ -174,7 +181,11 @@ class LlamaCppProvider(LLMProvider if LLAMA_CPP_AVAILABLE else object):
             yield "Sorry, an unexpected error occurred."
 
         finally:
-            if step is not None:
+            if step is not None and stream is None:
+                # Cancelled while the stream was being created: close it,
+                # if it got created, once the call returns.
+                _after_done(step, self._end_stream_after_create)
+            elif step is not None:
                 # Cancelled during a step: the thread may still be using the
                 # model, so the stream is closed once it returns.
                 _after_done(step, partial(self._end_stream_after_step, stream))
@@ -210,6 +221,12 @@ class LlamaCppProvider(LLMProvider if LLAMA_CPP_AVAILABLE else object):
                 )
         finally:
             self._end_stream(stream)
+
+    def _end_stream_after_create(self, creating: asyncio.Future) -> None:
+        stream = None
+        if not creating.cancelled() and creating.exception() is None:
+            stream = creating.result()
+        self._end_stream_after_step(stream, creating)
 
     def _release_after_acquire(self, acquiring: asyncio.Future) -> None:
         try:
