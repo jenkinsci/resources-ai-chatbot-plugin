@@ -51,6 +51,7 @@ from api.models.schemas import (
     ProviderMetadata,
     ProvidersResponse,
 )
+from api.config.loader import get_max_message_length
 from api.config.providers import load_provider_catalog
 from api.services.chat_service import (
     get_chatbot_reply,
@@ -565,7 +566,27 @@ async def chatbot_reply_with_files(
     Receives a user message with optional file attachments and returns
     the assistant's reply. Strictly validates session ownership using the
     Gatekeeper-injected X-Jenkins-User-Id header and ignores any client-supplied
-    user_id form field.
+    user_id form field. Files are processed and their content is included in the
+    context for the LLM.
+
+    Supported file types:
+    - Text files: .txt, .log, .md, .json, .xml, .yaml, .yml, code files
+    - Image files: .png, .jpg, .jpeg, .gif, .webp, .bmp
+
+    Args:
+        session_id (str): The ID of the session from the URL path.
+        background_tasks (BackgroundTasks): FastAPI background task runner.
+        form_data (_UploadFormData): Parsed multipart message, files, and provider.
+        caller_user_id (Optional[str]): Verified Jenkins user ID from header.
+
+    Returns:
+        ChatResponse: The chatbot's generated reply.
+
+    Raises:
+        HTTPException: 403 if session belongs to another user, 404 if session
+                      not found, 400 if file processing fails, 422 if message
+                      is empty and no files provided, or if the message exceeds
+                      the maximum allowed length.
     """
     _require_session_access(session_id, caller_user_id)
 
@@ -582,6 +603,13 @@ async def chatbot_reply_with_files(
         raise HTTPException(
             status_code=422,
             detail="Either message or files must be provided.",
+        )
+
+    max_length = get_max_message_length()
+    if len(form_data.message) > max_length:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Message cannot exceed {max_length} characters.",
         )
 
     processed_files = await _process_uploaded_files(form_data.files)

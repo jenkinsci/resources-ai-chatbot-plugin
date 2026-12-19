@@ -1,6 +1,7 @@
 """Unit tests for GraphRAG retrieval and context formatting."""
 
 import networkx as nx
+import pytest
 
 from rag.graph.graph_retriever import retrieve_graph_relations
 from rag.graph.hybrid_context import (
@@ -118,6 +119,28 @@ def test_parse_graph_query_keeps_multi_entity_roles_unassigned():
 
     assert plan.direction == "pairwise"
     assert plan.source_entity.entity_id == "blueocean"
+    assert plan.target_entity.entity_id == "git"
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "Which plugins don't depend on Git?",
+        "Which plugin doesn't require Git?",
+        "Which plugins don\u2019t depend on Git?",
+        "Which plugins cannot depend on Git?",
+    ],
+)
+def test_parse_graph_query_abstains_on_negated_query(query):
+    """Verify contractions and "cannot" are treated as negation."""
+    assert parse_graph_query(query, PLUGIN_LOOKUP) is None
+
+
+def test_parse_graph_query_keeps_positive_dependency_query():
+    """Verify a non-negated incoming dependency query still parses."""
+    plan = parse_graph_query("Which plugins depend on Git?", PLUGIN_LOOKUP)
+
+    assert plan.direction == "incoming"
     assert plan.target_entity.entity_id == "git"
 
 

@@ -6,6 +6,7 @@ import re
 DEFAULT_CONTEXT_BEFORE = 10
 DEFAULT_CONTEXT_AFTER = 5
 DEFAULT_TAIL_LINES = 10
+MIN_PASTED_LOG_LINES = 3
 
 ERROR_PATTERN = re.compile(
     r"""
@@ -74,6 +75,30 @@ def extract_relevant_log_lines(
         selected_indexes.update(footer_indexes)
 
     return _render_selected_lines(lines, sorted(selected_indexes))
+
+
+def is_pasted_build_log(text: str, min_lines: int = MIN_PASTED_LOG_LINES) -> bool:
+    """
+    Tell whether a message is a pasted Jenkins console log.
+
+    Args:
+        text (str): The user's message.
+        min_lines (int): Fewest lines a pasted log is expected to have, so a
+            one-line question that mentions "BUILD FAILURE" is not a log.
+
+    Returns:
+        bool: True if the text has enough lines and a failure marker.
+    """
+    if not text:
+        return False
+
+    lines = text.splitlines()
+    if len(lines) < min_lines:
+        return False
+
+    return bool(_find_error_indexes(lines)) or any(
+        FAILURE_FOOTER_PATTERN.search(line) for line in lines
+    )
 
 
 def extract_error_context(

@@ -22,7 +22,7 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' ||
       contains(github.event.pull_request.labels.*.name, 'eval')
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     outputs:
       artifact_name: ${{ steps.cache.outputs.artifact_name }}
       cache_found: ${{ steps.cache.outputs.cache_found }}
