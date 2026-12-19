@@ -19,6 +19,41 @@ interface LogPreviewResponse {
 }
 
 /**
+ * Result of the backend's best-effort structural checks.
+ */
+export interface PipelineValidationResponse {
+  is_valid: boolean;
+  pipeline_type: string;
+  errors: string[];
+  warnings: string[];
+  suggestions: string[];
+  stages: string[];
+}
+
+/**
+ * Check Jenkinsfile structure. Return null if the service is unavailable.
+ *
+ * @param pipelineContent - Full Jenkinsfile or pipeline code snippet
+ * @returns Structured validation outcome
+ */
+export const validatePipeline = async (
+  pipelineContent: string,
+  signal?: AbortSignal,
+): Promise<PipelineValidationResponse | null> => {
+  return await callChatbotApi<PipelineValidationResponse | null>(
+    "pipeline/validate",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ pipeline_content: pipelineContent }),
+      ...(signal && { signal }),
+    },
+    null,
+    CHATBOT_API_TIMEOUTS_MS.CREATE_SESSION,
+  );
+};
+
+/**
  * Extracts and sanitizes Jenkins console output for display before analysis.
  *
  * @param logText - Raw Jenkins console output
@@ -39,22 +74,32 @@ export const fetchLogPreview = async (logText: string): Promise<string> => {
   return data.preview;
 };
 
-/**
- * Checks whether the chatbot backend is reachable.
- *
- * @returns A Promise resolving to true when the backend health endpoint responds successfully
- */
-export const checkBackendHealth = async (): Promise<boolean> => {
+export interface BackendHealth {
+  connected: boolean;
+  localModelAvailable?: boolean;
+}
+
+/** Checks the API connection and the local model's readiness. */
+export const checkBackendHealth = async (): Promise<BackendHealth> => {
   try {
     const response = await fetch(`${API_BASE_URL}/health`, {
       method: "GET",
       signal: AbortSignal.timeout(CHATBOT_API_TIMEOUTS_MS.CREATE_SESSION),
     });
 
-    return response.ok;
+    if (!response.ok) {
+      return { connected: false };
+    }
+    const health = await response.json().catch(() => null);
+    return {
+      connected: true,
+      ...(typeof health?.llm_available === "boolean" && {
+        localModelAvailable: health.llm_available,
+      }),
+    };
   } catch (error: unknown) {
     console.error("Failed to check chatbot backend health:", error);
-    return false;
+    return { connected: false };
   }
 };
 
