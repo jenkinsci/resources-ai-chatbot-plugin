@@ -45,15 +45,18 @@ class TestValidateToolCalls(unittest.TestCase):
     # ------------------------------------------------------------------
     def test_valid_tool_call_returns_true(self):
         """A well-formed tool call with all required params should pass."""
-        calls = [{"tool": "search_jenkins_docs", "params": {"query": "pipeline"}}]
+        calls = [{"tool": "search_jenkins_docs",
+                  "params": {"query": "pipeline", "keywords": "pipeline"}}]
         self.assertTrue(validate_tool_calls(calls, self.logger))
         self.logger.warning.assert_not_called()
 
     def test_multiple_valid_calls(self):
         """Multiple correct calls should all pass."""
         calls = [
-            {"tool": "search_jenkins_docs", "params": {"query": "pipeline"}},
-            {"tool": "search_community_threads", "params": {"query": "error"}},
+            {"tool": "search_jenkins_docs",
+             "params": {"query": "pipeline", "keywords": "pipeline"}},
+            {"tool": "search_community_threads",
+             "params": {"query": "error", "keywords": "error"}},
         ]
         self.assertTrue(validate_tool_calls(calls, self.logger))
 
