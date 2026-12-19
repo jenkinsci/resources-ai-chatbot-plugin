@@ -29,6 +29,7 @@ for mod in (
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from api.models.schemas import MAX_PIPELINE_CONTENT_LENGTH
 from api.routes.chatbot import router
 
 
@@ -101,6 +102,35 @@ def test_validate_empty_pipeline_endpoint(simple_client):
     assert response.status_code == 422  # Pydantic validation error for empty content
 
 
+def test_validate_pipeline_at_size_limit(simple_client):
+    """Accept a valid Jenkinsfile at the maximum supported length."""
+    pipeline = "node { stage('Build') { echo 'ok' } }".ljust(MAX_PIPELINE_CONTENT_LENGTH)
+
+    response = simple_client.post(
+        "/api/chatbot/pipeline/validate",
+        json={"pipeline_content": pipeline},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["is_valid"] is True
+
+
+def test_reject_oversized_pipeline_before_parsing(simple_client, mocker):
+    """Reject a Jenkinsfile one character over the limit before tokenizing it."""
+    validate = mocker.patch("api.routes.chatbot.validate_pipeline_syntax")
+    response = simple_client.post(
+        "/api/chatbot/pipeline/validate",
+        json={"pipeline_content": "x" * (MAX_PIPELINE_CONTENT_LENGTH + 1)},
+    )
+
+    assert response.status_code == 422
+    error = response.json()["detail"][0]
+    assert error["loc"] == ["body", "pipeline_content"]
+    assert error["type"] == "string_too_long"
+    assert error["ctx"]["max_length"] == MAX_PIPELINE_CONTENT_LENGTH
+    validate.assert_not_called()
+
+
 def test_scripted_endpoint_shape_and_schema(simple_client):
     """Keep the wire contract while describing its structural scope."""
     response = simple_client.post(
@@ -119,3 +149,5 @@ def test_scripted_endpoint_shape_and_schema(simple_client):
     schemas = simple_client.get("/openapi.json").json()["components"]["schemas"]
     description = schemas["PipelineValidateResponse"]["properties"]["is_valid"]["description"]
     assert "structural checks" in description
+    request_schema = schemas["PipelineValidateRequest"]["properties"]["pipeline_content"]
+    assert request_schema["maxLength"] == MAX_PIPELINE_CONTENT_LENGTH
