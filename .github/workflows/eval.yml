@@ -359,7 +359,7 @@ jobs:
         run: |
           mkdir -p artifacts/pr-comment
           echo '${{ github.event.pull_request.number }}' > artifacts/pr-comment/pr_number
-          echo '${{ github.sha }}' > artifacts/pr-comment/commit_sha
+          echo '${{ github.event.pull_request.head.sha }}' > artifacts/pr-comment/commit_sha
           cp artifacts/combined/evaluation-report.md artifacts/pr-comment/evaluation-report.md
 
       - name: Upload PR comment artifact

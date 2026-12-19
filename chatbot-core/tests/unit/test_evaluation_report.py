@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 import pytest
+import yaml
 
 from tests.eval.runners.comment_evaluation_report import MAX_COMMENT_BYTES, build_comment
 
@@ -90,3 +91,17 @@ def test_large_comment_links_to_full_report(tmp_path):
     assert "Full report omitted" in comment
     assert WORKFLOW_URL in comment
     assert len(comment.encode("utf-8")) <= MAX_COMMENT_BYTES
+
+
+def test_comment_artifact_uses_pull_request_head_sha():
+    """Report the contributor's head commit even when CI checks out a merge commit."""
+    workflow = Path(__file__).parents[3] / ".github/workflows/eval.yml"
+    jobs = yaml.safe_load(workflow.read_text(encoding="utf-8"))["jobs"]
+    steps = jobs["merge-responses"]["steps"]
+    prepare = next(step for step in steps if step["name"] == "Prepare PR comment artifact")
+    commit_line = next(
+        line for line in prepare["run"].splitlines()
+        if "artifacts/pr-comment/commit_sha" in line
+    )
+    assert "${{ github.event.pull_request.head.sha }}" in commit_line
+    assert "${{ github.sha }}" not in commit_line

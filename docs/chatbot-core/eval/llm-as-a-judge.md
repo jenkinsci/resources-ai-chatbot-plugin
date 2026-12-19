@@ -253,6 +253,7 @@ Other parameters, such as thresholds, context windows, retry settings, timeouts,
 - Any metric average below `metric_threshold` fails the aggregate job.
 - When a gate fails or the judge leaves gaps, the report lists missing scores and up to five of the lowest-scoring questions and answers per metric. Use the case ID to find the full response and retrieved passages in the combined artifact.
 - If aggregation cannot produce a report, the summary and comment direct contributors to the workflow and shard logs.
+- The commit shown in the PR comment is the pull request head SHA at the time of the run. GitHub Actions still checks out the merge result for evaluation.
 - The PR comment includes the full report and a link to the workflow run. If the comment exceeds 60,000 bytes, it includes the first 20 lines and a link to the run with the full report artifact.
 
 ### CI Edge Cases
