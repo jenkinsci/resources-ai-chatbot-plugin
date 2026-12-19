@@ -36,7 +36,8 @@ CONFLICT_RELATIONS = (
     ("conflicts with", "conflict"),
     ("incompatible with", "conflict"),
 )
-NEGATION_WORDS = frozenset({"not", "never"})
+# Also matches contractions such as "don't" (straight or curly apostrophe).
+NEGATION_PATTERN = re.compile(r"\b(?:not|never|cannot)\b|n['\u2019]t\b", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -376,7 +377,7 @@ def parse_graph_query(
         Position-based graph plan, or ``None`` for negated or unsupported
         wording.
     """
-    if any(token.text in NEGATION_WORDS for token in _tokens(query)):
+    if NEGATION_PATTERN.search(query):
         return None
     entities = resolve_query_entities(query, plugin_lookup)
     plan = build_graph_query_plan(query, entities)
