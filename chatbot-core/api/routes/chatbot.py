@@ -47,6 +47,7 @@ from api.models.schemas import (
     ProviderMetadata,
     ProvidersResponse,
 )
+from api.config.loader import get_max_message_length
 from api.config.providers import load_provider_catalog
 from api.services.chat_service import (
     get_chatbot_reply,
@@ -424,7 +425,8 @@ async def chatbot_reply_with_files(
 
     Raises:
         HTTPException: 404 if session not found, 400 if file processing fails,
-                      422 if message is empty and no files provided.
+                      422 if message is empty and no files provided, or if the
+                      message exceeds the maximum allowed length.
     """
     if not session_exists(session_id):
         raise HTTPException(status_code=404, detail="Session not found.")
@@ -442,6 +444,13 @@ async def chatbot_reply_with_files(
         raise HTTPException(
             status_code=422,
             detail="Either message or files must be provided.",
+        )
+
+    max_length = get_max_message_length()
+    if len(message) > max_length:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Message cannot exceed {max_length} characters.",
         )
 
     processed_files = await _process_uploaded_files(files)
