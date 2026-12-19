@@ -7,10 +7,10 @@ def test_start_chat(client, mock_init_session):
     """Testing that creating a session returns session ID and location."""
     mock_init_session.return_value = "test-session-id"
 
-    response = client.post("/sessions")
+    response = client.post("/sessions", headers={"X-Jenkins-User-Id": "test-user"})
 
     assert response.status_code == 201
-    assert response.json() == {"session_id": "test-session-id"}
+    assert response.json() == {"session_id": "test-session-id", "user_id": "test-user"}
     assert response.headers["location"] == "/sessions/test-session-id/message"
 
 
@@ -193,8 +193,9 @@ def test_chatbot_reply_empty_message_returns_422(client, mock_session_exists):
     assert "Message cannot be empty." in errors[0]["msg"]
 
 
-def test_delete_chat_success(client, mock_delete_session):
+def test_delete_chat_success(client, mock_delete_session, mock_session_exists):
     """Testing that deleting an existing session returns confirmation."""
+    mock_session_exists.return_value = True
     mock_delete_session.return_value = True
 
     response = client.delete("/sessions/test-session-id")
@@ -203,9 +204,9 @@ def test_delete_chat_success(client, mock_delete_session):
     assert response.json() == {"message": "Session test-session-id deleted."}
 
 
-def test_delete_chat_not_found(client, mock_delete_session):
+def test_delete_chat_not_found(client, mock_session_exists):
     """Testing that deleting a session that does not exist returns 404."""
-    mock_delete_session.return_value = False
+    mock_session_exists.return_value = False
 
     response = client.delete("/sessions/nonexistent-id")
 
@@ -217,8 +218,14 @@ def test_delete_chat_not_found(client, mock_delete_session):
 # WebSocket Tests
 # =========================
 
+def _mock_valid_ws_ticket(mocker):
+    """Stub stream ticket consumption and ownership validation for WS unit tests."""
+    mocker.patch("api.routes.chatbot.consume_stream_ticket", return_value="test-user")
+    mocker.patch("api.routes.chatbot.validate_session_access", return_value=True)
+
+
 def test_websocket_malformed_json_returns_error_and_stays_alive(
-    client, mock_session_exists, mock_get_chatbot_reply_stream
+    client, mock_session_exists, mock_get_chatbot_reply_stream, mocker
 ):
     """Malformed JSON must return an error message without closing the connection.
 
@@ -227,6 +234,7 @@ def test_websocket_malformed_json_returns_error_and_stays_alive(
     After fix: the handler catches json.JSONDecodeError, sends an error
     JSON, and continues listening.
     """
+    _mock_valid_ws_ticket(mocker)
     mock_session_exists.return_value = True
 
     async def fake_stream(_session_id, _message):
@@ -234,7 +242,7 @@ def test_websocket_malformed_json_returns_error_and_stays_alive(
 
     mock_get_chatbot_reply_stream.side_effect = fake_stream
 
-    with client.websocket_connect("/sessions/test-session-id/stream") as ws:
+    with client.websocket_connect("/sessions/test-session-id/stream?ticket=valid-ticket") as ws:
         # Send malformed JSON
         ws.send_text("not valid json")
         error_response = ws.receive_json()
@@ -249,9 +257,10 @@ def test_websocket_malformed_json_returns_error_and_stays_alive(
 
 
 def test_websocket_valid_json_streams_response(
-    client, mock_session_exists, mock_get_chatbot_reply_stream
+    client, mock_session_exists, mock_get_chatbot_reply_stream, mocker
 ):
     """A valid JSON message must produce streaming tokens followed by end marker."""
+    _mock_valid_ws_ticket(mocker)
     mock_session_exists.return_value = True
 
     async def fake_stream(_session_id, _message):
@@ -260,7 +269,7 @@ def test_websocket_valid_json_streams_response(
 
     mock_get_chatbot_reply_stream.side_effect = fake_stream
 
-    with client.websocket_connect("/sessions/test-session-id/stream") as ws:
+    with client.websocket_connect("/sessions/test-session-id/stream?ticket=valid-ticket") as ws:
         ws.send_json({"message": "What is Jenkins?"})
 
         token1 = ws.receive_json()
@@ -272,15 +281,16 @@ def test_websocket_valid_json_streams_response(
 
 
 def test_websocket_provider_error_hides_exception_details(
-    client, mock_session_exists, mock_get_chatbot_reply_stream
+    client, mock_session_exists, mock_get_chatbot_reply_stream, mocker
 ):
     """Provider failures return a safe error without exception details."""
+    _mock_valid_ws_ticket(mocker)
     mock_session_exists.return_value = True
     mock_get_chatbot_reply_stream.side_effect = ValueError(
         "provider secret or internal detail"
     )
 
-    with client.websocket_connect("/sessions/test-session-id/stream") as ws:
+    with client.websocket_connect("/sessions/test-session-id/stream?ticket=valid-ticket") as ws:
         ws.send_json({"message": "Request"})
         error = ws.receive_json()
         assert error == {"error": "Unable to generate a response."}
@@ -291,6 +301,7 @@ def test_websocket_activates_selected_provider(
     client, mock_session_exists, mock_get_chatbot_reply_stream, mocker
 ):
     """WebSocket requests activate the provider selected in the payload."""
+    _mock_valid_ws_ticket(mocker)
     mock_session_exists.return_value = True
 
     async def fake_stream(_session_id, _message):
@@ -299,7 +310,7 @@ def test_websocket_activates_selected_provider(
     mock_get_chatbot_reply_stream.side_effect = fake_stream
     activate = mocker.patch("api.routes.chatbot.provider_manager.activate")
 
-    with client.websocket_connect("/sessions/test-session-id/stream") as ws:
+    with client.websocket_connect("/sessions/test-session-id/stream?ticket=valid-ticket") as ws:
         ws.send_json({"message": "Hello", "provider": "groq"})
         assert ws.receive_json() == {"token": "response"}
         assert ws.receive_json() == {"end": True}
@@ -309,9 +320,10 @@ def test_websocket_activates_selected_provider(
 
 
 def test_websocket_empty_message_is_skipped(
-    client, mock_session_exists, mock_get_chatbot_reply_stream
+    client, mock_session_exists, mock_get_chatbot_reply_stream, mocker
 ):
     """An empty message field must be silently skipped without error."""
+    _mock_valid_ws_ticket(mocker)
     mock_session_exists.return_value = True
 
     async def fake_stream(_session_id, _message):
@@ -319,7 +331,7 @@ def test_websocket_empty_message_is_skipped(
 
     mock_get_chatbot_reply_stream.side_effect = fake_stream
 
-    with client.websocket_connect("/sessions/test-session-id/stream") as ws:
+    with client.websocket_connect("/sessions/test-session-id/stream?ticket=valid-ticket") as ws:
         # Send valid JSON with empty message - should be skipped
         ws.send_json({"message": ""})
 
@@ -332,9 +344,10 @@ def test_websocket_empty_message_is_skipped(
 
 
 def test_websocket_non_object_json_returns_error_and_stays_alive(
-    client, mock_session_exists, mock_get_chatbot_reply_stream
+    client, mock_session_exists, mock_get_chatbot_reply_stream, mocker
 ):
     """Non-object JSON payloads should return a validation error and keep socket open."""
+    _mock_valid_ws_ticket(mocker)
     mock_session_exists.return_value = True
 
     async def fake_stream(_session_id, _message):
@@ -342,7 +355,7 @@ def test_websocket_non_object_json_returns_error_and_stays_alive(
 
     mock_get_chatbot_reply_stream.side_effect = fake_stream
 
-    with client.websocket_connect("/sessions/test-session-id/stream") as ws:
+    with client.websocket_connect("/sessions/test-session-id/stream?ticket=valid-ticket") as ws:
         ws.send_text("[\"not\", \"an\", \"object\"]")
         error_response = ws.receive_json()
         assert error_response == {"error": "Invalid message payload. Expected JSON object."}
@@ -355,18 +368,19 @@ def test_websocket_non_object_json_returns_error_and_stays_alive(
 
 
 def test_websocket_invalid_session_returns_error_and_closes(
-    client, mock_session_exists
+    client, mock_session_exists, mocker
 ):
     """Connecting with a non-existent session ID must return error and close."""
+    _mock_valid_ws_ticket(mocker)
     mock_session_exists.return_value = False
 
-    with client.websocket_connect("/sessions/bad-session/stream") as ws:
+    with client.websocket_connect("/sessions/bad-session/stream?ticket=valid-ticket") as ws:
         error = ws.receive_json()
         assert error == {"error": "Session not found"}
 
 
 def test_websocket_persist_session_called_after_streaming(
-    client, mock_session_exists, mock_get_chatbot_reply_stream, mock_persist_session
+    client, mock_session_exists, mock_get_chatbot_reply_stream, mock_persist_session, mocker
 ):
     """persist_session must be called after a WebSocket streaming exchange completes.
 
@@ -374,6 +388,7 @@ def test_websocket_persist_session_called_after_streaming(
     persisted to disk — messages were lost on server restart.
     After fix: asyncio.create_task runs persist_session in the background.
     """
+    _mock_valid_ws_ticket(mocker)
     mock_session_exists.return_value = True
 
     async def fake_stream(_session_id, _message):
@@ -381,7 +396,7 @@ def test_websocket_persist_session_called_after_streaming(
 
     mock_get_chatbot_reply_stream.side_effect = fake_stream
 
-    with client.websocket_connect("/sessions/test-session-id/stream") as ws:
+    with client.websocket_connect("/sessions/test-session-id/stream?ticket=valid-ticket") as ws:
         ws.send_json({"message": "Hello"})
         ws.receive_json()  # token
         ws.receive_json()  # end marker

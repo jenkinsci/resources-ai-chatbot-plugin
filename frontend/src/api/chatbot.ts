@@ -1,7 +1,13 @@
 import { type Message, type FileAttachment } from "../model/Message";
 import { getChatbotText } from "../data/chatbotTexts";
 import { v4 as uuidv4 } from "uuid";
-import { CHATBOT_API_TIMEOUTS_MS, API_BASE_URL } from "../config";
+import {
+  CHATBOT_API_TIMEOUTS_MS,
+  API_BASE_URL,
+  WS_BASE_URL,
+  JENKINS_CRUMB_FIELD,
+  JENKINS_CRUMB_VALUE,
+} from "../config";
 import { callChatbotApi } from "../utils/callChatbotApi";
 
 /**
@@ -164,11 +170,19 @@ export const fetchChatbotReplyWithFiles = async (
       formData.append("files", file);
     });
 
+    // Prepare headers with CSRF token
+    const headers: Record<string, string> = {};
+    if (JENKINS_CRUMB_FIELD && JENKINS_CRUMB_VALUE) {
+      headers[JENKINS_CRUMB_FIELD] = JENKINS_CRUMB_VALUE;
+    }
+
     const response = await fetch(
       `${API_BASE_URL}/api/chatbot/sessions/${sessionId}/message/upload`,
       {
         method: "POST",
+        headers,
         body: formData,
+        credentials: "same-origin", // Send cookies for authentication
         signal: combinedSignal,
       },
     );
@@ -249,6 +263,132 @@ export const deleteChatSession = async (sessionId: string): Promise<void> => {
     undefined,
     CHATBOT_API_TIMEOUTS_MS.DELETE_SESSION,
   );
+};
+
+/**
+ * Short-lived single-use WebSocket stream ticket response.
+ */
+export interface StreamTicketResponse {
+  ticket: string;
+  expires_in: number;
+}
+
+/**
+ * Requests a short-lived, single-use WebSocket stream ticket through the
+ * Java Gatekeeper proxy (which injects the verified Jenkins user_id or
+ * strips it for anonymous callers).
+ *
+ * @param sessionId - The session id of the chat
+ * @returns A Promise resolving to the one-time ticket string, or null on failure
+ */
+export const requestStreamTicket = async (
+  sessionId: string,
+  signal?: AbortSignal,
+): Promise<string | null> => {
+  const data = await callChatbotApi<StreamTicketResponse | null>(
+    `sessions/${encodeURIComponent(sessionId)}/stream-ticket`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+      signal,
+    },
+    null,
+    CHATBOT_API_TIMEOUTS_MS.CREATE_SESSION,
+  );
+
+  return data?.ticket || null;
+};
+
+/**
+ * Streams a chatbot reply token-by-token over WebSocket using a single-use
+ * stream ticket obtained via the Java Gatekeeper proxy (Issue #167 / Epic #78).
+ * Never passes user_id on the WebSocket URL.
+ *
+ * @param sessionId - The session id of the chat
+ * @param userMessage - The message input from the user
+ * @param onToken - Callback invoked for each streamed token
+ * @param signal - Optional AbortSignal for cancellation
+ * @returns A Promise resolving to the completed bot Message
+ */
+export const streamChatbotReply = async (
+  sessionId: string,
+  userMessage: string,
+  onToken: (token: string) => void,
+  signal?: AbortSignal,
+): Promise<Message> => {
+  if (signal?.aborted) {
+    return createBotMessage(getChatbotText("errorMessage"));
+  }
+
+  const ticket = await requestStreamTicket(sessionId, signal);
+  if (!ticket) {
+    console.error("Failed to obtain WebSocket stream ticket");
+    return createBotMessage(getChatbotText("errorMessage"));
+  }
+
+  const wsUrl = `${WS_BASE_URL}/api/chatbot/sessions/${encodeURIComponent(
+    sessionId,
+  )}/stream?ticket=${encodeURIComponent(ticket)}`;
+
+  return new Promise<Message>((resolve) => {
+    let accumulated = "";
+    let settled = false;
+
+    const ws = new WebSocket(wsUrl);
+
+    const finish = (text: string) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      signal?.removeEventListener("abort", handleAbort);
+      if (
+        ws.readyState === WebSocket.OPEN ||
+        ws.readyState === WebSocket.CONNECTING
+      ) {
+        ws.close();
+      }
+      resolve(createBotMessage(text));
+    };
+
+    const handleAbort = () => {
+      console.error("WebSocket stream cancelled by user");
+      finish(accumulated || getChatbotText("errorMessage"));
+    };
+
+    signal?.addEventListener("abort", handleAbort, { once: true });
+
+    ws.onopen = () => {
+      ws.send(JSON.stringify({ message: userMessage }));
+    };
+
+    ws.onmessage = (event: MessageEvent) => {
+      try {
+        const payload = JSON.parse(String(event.data));
+        if (typeof payload.token === "string") {
+          accumulated += payload.token;
+          onToken(payload.token);
+        } else if (payload.end) {
+          finish(accumulated || getChatbotText("errorMessage"));
+        } else if (payload.error) {
+          console.error("WebSocket stream error:", payload.error);
+          finish(accumulated || getChatbotText("errorMessage"));
+        }
+      } catch (err) {
+        console.error("Failed to parse WebSocket message:", err);
+      }
+    };
+
+    ws.onerror = (err) => {
+      console.error("WebSocket connection error:", err);
+      finish(accumulated || getChatbotText("errorMessage"));
+    };
+
+    ws.onclose = () => {
+      finish(accumulated || getChatbotText("errorMessage"));
+    };
+  });
 };
 
 /**

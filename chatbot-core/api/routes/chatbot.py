@@ -13,6 +13,7 @@ import json
 import logging
 import asyncio
 import os
+from dataclasses import dataclass
 
 # =========================
 # Third-party imports
@@ -20,6 +21,8 @@ import os
 from typing import List, Optional
 from fastapi import (
     APIRouter,
+    Depends,
+    Header,
     HTTPException,
     Response,
     WebSocket,
@@ -42,6 +45,7 @@ from api.models.schemas import (
     DeleteResponse,
     MessageHistoryResponse,
     SessionResponse,
+    StreamTicketResponse,
     FileAttachment,
     SupportedExtensionsResponse,
     ProviderMetadata,
@@ -56,11 +60,16 @@ from api.services.chat_service import (
     prepare_log_context,
 )
 from api.services.memory import (
+    STREAM_TICKET_TTL_SECONDS,
+    consume_stream_ticket,
+    create_stream_ticket,
     delete_session,
     get_session,
+    get_session_user_id,
     session_exists,
     persist_session,
     init_session,
+    validate_session_access,
 )
 from api.services.file_service import (
     process_uploaded_file,
@@ -71,6 +80,7 @@ from api.services.file_service import (
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.DEBUG)
 DEFAULT_LOG_ANALYSIS_MESSAGE = "Analyze the provided failed Jenkins build logs."
+JENKINS_USER_ID_HEADER = "X-Jenkins-User-Id"
 
 # --- Optional dependency checks (feature flags) ---
 LLM_AVAILABLE = False  # pylint: disable=invalid-name
@@ -88,6 +98,36 @@ except ImportError:
     logger.warning("Retrieval not available - limited functionality")
 
 router = APIRouter()
+
+
+def _get_caller_user_id(
+    x_jenkins_user_id: Optional[str] = Header(
+        default=None, alias=JENKINS_USER_ID_HEADER
+    ),
+) -> Optional[str]:
+    """Return the Gatekeeper-injected Jenkins user ID header, or None for anonymous."""
+    if x_jenkins_user_id is None:
+        return None
+    stripped = x_jenkins_user_id.strip()
+    return stripped or None
+
+
+def _require_session_access(
+    session_id: str,
+    caller_user_id: Optional[str],
+) -> None:
+    """Validate that a session exists and belongs to the verified caller."""
+    if not session_exists(session_id):
+        raise HTTPException(
+            status_code=404,
+            detail="Session not found.",
+        )
+
+    if not validate_session_access(session_id, caller_user_id):
+        raise HTTPException(
+            status_code=403,
+            detail="Unauthorized: Session belongs to another user.",
+        )
 
 
 async def _process_uploaded_files(
@@ -167,23 +207,104 @@ def get_providers() -> ProvidersResponse:
 # =========================
 # WebSocket Endpoints
 # =========================
-@router.websocket("/sessions/{session_id}/stream")
-async def chatbot_stream(websocket: WebSocket, session_id: str):
+@router.post(
+    "/sessions/{session_id}/stream-ticket",
+    response_model=StreamTicketResponse,
+)
+def issue_stream_ticket(
+    session_id: str,
+    caller_user_id: Optional[str] = Depends(_get_caller_user_id),
+):
     """
-    WebSocket endpoint for real-time token streaming.
+    Issue a short-lived, single-use WebSocket stream ticket for a session.
 
-    Accepts WebSocket connections and streams chatbot responses
-    token-by-token for a more interactive user experience.
+    Design (Issue #167 / Epic #78):
+    Because Jenkins' Java Gatekeeper proxy uses HttpURLConnection (which cannot
+    tunnel WebSocket upgrades), clients first request a single-use ticket over
+    HTTP through the Gatekeeper. The Gatekeeper injects the server-verified
+    X-Jenkins-User-Id header (or strips it for anonymous users). This endpoint
+    enforces strict session ownership before minting a 30-second single-use
+    ticket bound to (session_id, verified_owner).
     """
-    logger.info("WebSocket connection attempt for session: %s", session_id)
-    await websocket.accept()
-    logger.info("WebSocket accepted for session: %s", session_id)
+    _require_session_access(session_id, caller_user_id)
+
+    owner_id = get_session_user_id(session_id) or f"anonymous:{session_id}"
+    ticket = create_stream_ticket(session_id, owner_id)
+    return StreamTicketResponse(
+        ticket=ticket,
+        expires_in=STREAM_TICKET_TTL_SECONDS,
+    )
+
+
+async def _authenticate_websocket(
+    websocket: WebSocket,
+    session_id: str,
+    ticket: Optional[str],
+) -> bool:
+    """Validate and consume a WebSocket stream ticket and verify session ownership.
+
+    Returns:
+        bool: True if the connection is authorized to stream, False if rejected/closed.
+    """
+    if not ticket:
+        await websocket.send_text(
+            json.dumps({"error": "Unauthorized: Missing stream ticket"})
+        )
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return False
+
+    ticket_owner = consume_stream_ticket(ticket, session_id)
+    if not ticket_owner:
+        await websocket.send_text(
+            json.dumps({"error": "Unauthorized: Invalid or expired stream ticket"})
+        )
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return False
 
     if not session_exists(session_id):
         await websocket.send_text(
             json.dumps({"error": "Session not found"})
         )
-        await websocket.close()
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return False
+
+    # Verify session ownership matches the ticket's verified owner
+    if not validate_session_access(
+        session_id,
+        None if ticket_owner.startswith("anonymous:") else ticket_owner,
+    ):
+        await websocket.send_text(
+            json.dumps({"error": "Unauthorized: Session belongs to another user"})
+        )
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return False
+
+    return True
+
+
+@router.websocket("/sessions/{session_id}/stream")
+async def chatbot_stream(
+        websocket: WebSocket,
+        session_id: str,
+        ticket: Optional[str] = None):
+    """
+    WebSocket endpoint for real-time token streaming.
+
+    Accepts WebSocket connections authenticated via a short-lived, single-use
+    stream ticket minted by POST /sessions/{session_id}/stream-ticket through
+    the Java Gatekeeper proxy. Never accepts or trusts a client-supplied user_id
+    query parameter (Epic #78 / Issue #167).
+
+    Args:
+        websocket (WebSocket): The WebSocket connection.
+        session_id (str): The session identifier.
+        ticket (Optional[str]): Single-use stream ticket issued by /stream-ticket.
+    """
+    logger.info("WebSocket connection attempt for session: %s", session_id)
+    await websocket.accept()
+    logger.info("WebSocket accepted for session: %s", session_id)
+
+    if not await _authenticate_websocket(websocket, session_id, ticket):
         return
 
     try:
@@ -285,30 +406,47 @@ async def chatbot_stream(websocket: WebSocket, session_id: str):
     response_model=SessionResponse,
     status_code=status.HTTP_201_CREATED,
 )
-def start_chat(response: Response):
+def start_chat(
+    response: Response,
+    caller_user_id: Optional[str] = Depends(_get_caller_user_id),
+):
     """
-    Create a new chat session.
+    Create a new chat session for the verified caller (or anonymous if no
+    X-Jenkins-User-Id header is present).
 
     Returns a unique session ID that can be used for subsequent
     chatbot interactions.
     """
-    session_id = init_session()
+    session_id = init_session(caller_user_id)
     response.headers["Location"] = (
         f"/sessions/{session_id}/message"
     )
-    return SessionResponse(session_id=session_id)
+    resolved_user_id = (
+        caller_user_id
+        or get_session_user_id(session_id)
+        or f"anonymous:{session_id}"
+    )
+    return SessionResponse(session_id=session_id, user_id=resolved_user_id)
+
 
 @router.delete(
     "/sessions/{session_id}",
     response_model=DeleteResponse,
 )
-def delete_chat(session_id: str):
+def delete_chat(
+    session_id: str,
+    caller_user_id: Optional[str] = Depends(_get_caller_user_id),
+):
     """
     Delete an existing chat session.
 
     Removes all conversation history and resources associated
-    with the specified session.
+    with the specified session. Strictly validates that the session belongs
+    to the caller identified by X-Jenkins-User-Id (or is an anonymous session
+    when the header is absent).
     """
+    _require_session_access(session_id, caller_user_id)
+
     if not delete_session(session_id):
         raise HTTPException(
             status_code=404,
@@ -324,25 +462,28 @@ def delete_chat(session_id: str):
     "/sessions/{session_id}/message",
     response_model=MessageHistoryResponse,
 )
-def get_chat_history(session_id: str):
+def get_chat_history(
+    session_id: str,
+    caller_user_id: Optional[str] = Depends(_get_caller_user_id),
+):
     """
     Retrieve the conversation history for a session.
 
     Returns the ordered list of messages exchanged in the
-    given session. Restores persisted sessions from disk
-    if they are not currently in memory.
-
-    Args:
-        session_id (str): The session identifier.
-
-    Returns:
-        MessageHistoryResponse: The session ID and message list.
+    given session after verifying strict session ownership.
+    Restores persisted sessions from disk if they are not currently in memory.
     """
     session = get_session(session_id)
     if not session:
         raise HTTPException(
             status_code=404,
             detail="Session not found.",
+        )
+
+    if not validate_session_access(session_id, caller_user_id):
+        raise HTTPException(
+            status_code=403,
+            detail="Unauthorized: Session belongs to another user.",
         )
 
     messages = [
@@ -357,26 +498,20 @@ def get_chat_history(session_id: str):
 
 # Chat Endpoint
 @router.post("/sessions/{session_id}/message", response_model=ChatResponse)
-def chatbot_reply(session_id: str, request: ChatRequest, _background_tasks: BackgroundTasks):
-
+def chatbot_reply(
+    session_id: str,
+    request: ChatRequest,
+    _background_tasks: BackgroundTasks,
+    caller_user_id: Optional[str] = Depends(_get_caller_user_id),
+):
     """
     POST endpoint to handle chatbot replies.
 
     Receives a user message and returns the assistant's reply.
-    Validates that the session exists before processing.
-
-    Args:
-        session_id (str): The session identifier.
-        request (ChatRequest): The request containing the user message.
-
-    Returns:
-        ChatResponse: The assistant's reply.
+    Strictly validates that the session exists and belongs to the verified caller.
     """
-    if not session_exists(session_id):
-        raise HTTPException(
-            status_code=404,
-            detail="Session not found.",
-        )
+    _require_session_access(session_id, caller_user_id)
+
     message = request.message.strip() or DEFAULT_LOG_ANALYSIS_MESSAGE
     try:
         provider = provider_manager.resolve(request.provider)
@@ -388,9 +523,31 @@ def chatbot_reply(session_id: str, request: ChatRequest, _background_tasks: Back
     _background_tasks.add_task(
         persist_session,
         session_id,
-        )
+    )
 
     return reply
+
+
+@dataclass
+class _UploadFormData:
+    """Multipart form fields for chatbot file upload requests."""
+
+    message: str
+    files: Optional[List[UploadFile]]
+    provider: str
+
+
+def _parse_upload_form(
+    message: str = Form(...),
+    files: Optional[List[UploadFile]] = File(None),
+    provider: str = Form("local"),
+) -> _UploadFormData:
+    """FastAPI dependency parsing multipart form fields for file uploads."""
+    return _UploadFormData(
+        message=message,
+        files=files,
+        provider=provider,
+    )
 
 
 @router.post(
@@ -400,16 +557,17 @@ def chatbot_reply(session_id: str, request: ChatRequest, _background_tasks: Back
 async def chatbot_reply_with_files(
     session_id: str,
     background_tasks: BackgroundTasks,
-    message: str = Form(...),
-    files: Optional[List[UploadFile]] = File(None),
-    provider: str = Form("local"),
+    form_data: _UploadFormData = Depends(_parse_upload_form),
+    caller_user_id: Optional[str] = Depends(_get_caller_user_id),
 ):
     """
     POST endpoint to handle chatbot replies with file uploads.
 
     Receives a user message with optional file attachments and returns
-    the assistant's reply. Files are processed and their content is
-    included in the context for the LLM.
+    the assistant's reply. Strictly validates session ownership using the
+    Gatekeeper-injected X-Jenkins-User-Id header and ignores any client-supplied
+    user_id form field. Files are processed and their content is included in the
+    context for the LLM.
 
     Supported file types:
     - Text files: .txt, .log, .md, .json, .xml, .yaml, .yml, code files
@@ -417,28 +575,29 @@ async def chatbot_reply_with_files(
 
     Args:
         session_id (str): The ID of the session from the URL path.
-        message (str): The user's message (form field).
-        files (List[UploadFile]): Optional list of uploaded files.
+        background_tasks (BackgroundTasks): FastAPI background task runner.
+        form_data (_UploadFormData): Parsed multipart message, files, and provider.
+        caller_user_id (Optional[str]): Verified Jenkins user ID from header.
 
     Returns:
         ChatResponse: The chatbot's generated reply.
 
     Raises:
-        HTTPException: 404 if session not found, 400 if file processing fails,
-                      422 if message is empty and no files provided, or if the
-                      message exceeds the maximum allowed length.
+        HTTPException: 403 if session belongs to another user, 404 if session
+                      not found, 400 if file processing fails, 422 if message
+                      is empty and no files provided, or if the message exceeds
+                      the maximum allowed length.
     """
-    if not session_exists(session_id):
-        raise HTTPException(status_code=404, detail="Session not found.")
+    _require_session_access(session_id, caller_user_id)
 
     try:
-        selected_provider = provider_manager.resolve(provider)
+        selected_provider = provider_manager.resolve(form_data.provider)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     # Validate that at least message or files are provided
-    has_message = message and message.strip()
-    has_files = files and len(files) > 0
+    has_message = form_data.message and form_data.message.strip()
+    has_files = form_data.files and len(form_data.files) > 0
 
     if not has_message and not has_files:
         raise HTTPException(
@@ -447,17 +606,17 @@ async def chatbot_reply_with_files(
         )
 
     max_length = get_max_message_length()
-    if len(message) > max_length:
+    if len(form_data.message) > max_length:
         raise HTTPException(
             status_code=422,
             detail=f"Message cannot exceed {max_length} characters.",
         )
 
-    processed_files = await _process_uploaded_files(files)
+    processed_files = await _process_uploaded_files(form_data.files)
 
     # Use default message if only files provided
     final_message = (
-        message.strip()
+        form_data.message.strip()
         if has_message
         else "Please analyze the attached file(s)."
     )

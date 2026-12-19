@@ -1,8 +1,19 @@
 <?jelly escape-by-default='true'?>
-<j:jelly xmlns:j="jelly:core">
+<j:jelly xmlns:j="jelly:core" xmlns:st="jelly:stapler">
   <div id="chatbot-root"
        data-static-base="${rootURL}/plugin/resources-ai-chatbot/static"
-       data-api-base-url="${it.backendUrl}"></div>
+       data-api-base-url="${rootURL}/chatbot"
+       data-ws-base-url="${it.wsBaseUrl}"></div>
   <link rel="stylesheet" href="${rootURL}/plugin/resources-ai-chatbot/static/assets/index.css"/>
+  <!-- Inject Jenkins configuration for the chatbot -->
+  <script type="text/javascript">
+    window.jenkinsConfig = {
+      rootURL: '${rootURL}',
+      apiBaseURL: '${rootURL}/chatbot',
+      wsBaseURL: '${it.wsBaseUrl}',
+      crumb: '${it.getCrumbRequestField()}',
+      crumbValue: '${it.getCrumb()}'
+    };
+  </script>
   <script type="module" src="${rootURL}/plugin/resources-ai-chatbot/static/assets/index.js"></script>
 </j:jelly>

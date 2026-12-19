@@ -44,7 +44,8 @@ def mock_init_session(mocker):
 
 @pytest.fixture
 def mock_session_exists(mocker):
-    """Mock the session_exists function."""
+    """Mock the session_exists function (and allow session access in unit route tests)."""
+    mocker.patch("api.routes.chatbot.validate_session_access", return_value=True)
     return mocker.patch("api.routes.chatbot.session_exists")
 
 @pytest.fixture

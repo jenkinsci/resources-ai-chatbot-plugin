@@ -4,12 +4,14 @@ import {
   fetchChatbotReply,
   deleteChatSession,
   fetchChatbotReplyWithFiles,
+  requestStreamTicket,
+  streamChatbotReply,
   fetchProviders,
 } from "../api/chatbot";
 
 import { callChatbotApi } from "../utils/callChatbotApi";
 import { getChatbotText } from "../data/chatbotTexts";
-import { API_BASE_URL, CHATBOT_API_TIMEOUTS_MS } from "../config";
+import { API_BASE_URL, WS_BASE_URL, CHATBOT_API_TIMEOUTS_MS } from "../config";
 
 jest.mock("uuid", () => ({
   v4: () => "mock-uuid",
@@ -401,6 +403,107 @@ describe("chatbotApi", () => {
       expect(fetchCall[1]?.body).toBeInstanceOf(FormData);
       expect((fetchCall[1]?.body as FormData).get("log_context")).toBeNull();
       expect((fetchCall[1]?.body as FormData).get("files")).toBe(files[0]);
+    });
+  });
+
+  describe("WebSocket streaming with stream ticket", () => {
+    const originalWebSocket = global.WebSocket;
+
+    afterEach(() => {
+      global.WebSocket = originalWebSocket;
+      jest.clearAllMocks();
+    });
+
+    it("requestStreamTicket posts to sessions/{id}/stream-ticket via Gatekeeper", async () => {
+      (callChatbotApi as jest.Mock).mockResolvedValueOnce({
+        ticket: "ticket-123",
+        expires_in: 30,
+      });
+
+      const ticket = await requestStreamTicket("session-xyz");
+
+      expect(ticket).toBe("ticket-123");
+      expect(callChatbotApi).toHaveBeenCalledWith(
+        "sessions/session-xyz/stream-ticket",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({}),
+          signal: undefined,
+        },
+        null,
+        CHATBOT_API_TIMEOUTS_MS.CREATE_SESSION,
+      );
+    });
+
+    it("streamChatbotReply connects with ?ticket=... (no user_id) and streams tokens", async () => {
+      (callChatbotApi as jest.Mock).mockResolvedValueOnce({
+        ticket: "one-time-ticket",
+        expires_in: 30,
+      });
+
+      let capturedUrl = "";
+      let sentPayload = "";
+
+      class MockWebSocket {
+        static OPEN = 1;
+        static CONNECTING = 0;
+        static CLOSED = 3;
+        readyState = MockWebSocket.OPEN;
+        onopen: (() => void) | null = null;
+        onmessage: ((event: MessageEvent) => void) | null = null;
+        onerror: ((event: Event) => void) | null = null;
+        onclose: (() => void) | null = null;
+
+        constructor(url: string) {
+          capturedUrl = url;
+          queueMicrotask(() => {
+            this.onopen?.();
+            this.onmessage?.({
+              data: JSON.stringify({ token: "Hello " }),
+            } as MessageEvent);
+            this.onmessage?.({
+              data: JSON.stringify({ token: "Jenkins" }),
+            } as MessageEvent);
+            this.onmessage?.({
+              data: JSON.stringify({ end: true }),
+            } as MessageEvent);
+          });
+        }
+
+        send(data: string) {
+          sentPayload = data;
+        }
+
+        close() {
+          this.readyState = MockWebSocket.CLOSED;
+        }
+      }
+
+      global.WebSocket = MockWebSocket as unknown as typeof WebSocket;
+
+      const tokens: string[] = [];
+      const result = await streamChatbotReply("session-xyz", "Hi", (t) =>
+        tokens.push(t),
+      );
+
+      expect(capturedUrl).toBe(
+        `${WS_BASE_URL}/api/chatbot/sessions/session-xyz/stream?ticket=one-time-ticket`,
+      );
+      expect(capturedUrl).not.toContain("user_id");
+      expect(JSON.parse(sentPayload)).toEqual({ message: "Hi" });
+      expect(tokens).toEqual(["Hello ", "Jenkins"]);
+      expect(result.text).toBe("Hello Jenkins");
+    });
+
+    it("streamChatbotReply returns fallback message if ticket request fails", async () => {
+      (callChatbotApi as jest.Mock).mockResolvedValueOnce(null);
+      const consoleErrorSpy = jest.spyOn(console, "error").mockImplementation();
+
+      const result = await streamChatbotReply("session-xyz", "Hi", jest.fn());
+
+      expect(result.text).toBe("Fallback error message");
+      consoleErrorSpy.mockRestore();
     });
   });
 });
