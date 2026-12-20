@@ -178,6 +178,8 @@ def build_comment(
             f"Commit: `{commit_sha}`",
         ]
     )
+    if workflow_run_url:
+        comment_body += f" · [Workflow run and artifacts]({workflow_run_url})"
     if len(comment_body.encode("utf-8")) <= MAX_COMMENT_BYTES:
         return comment_body
     return build_large_report_comment(report_text, commit_sha, workflow_run_url)
