@@ -78,10 +78,10 @@ def search_bm25_index(query, index, metadata, logger, top_k):
     )
 
     for chunk in relevant_chunks:
-        scores.append(chunk["score"])
         match = metadata_by_id.get(chunk["id"])
         if match:
             search_results.append(match)
+            scores.append(chunk["score"])
         else:
             logger.warning("No metadata found for chunk ID: %s", chunk["id"])
 

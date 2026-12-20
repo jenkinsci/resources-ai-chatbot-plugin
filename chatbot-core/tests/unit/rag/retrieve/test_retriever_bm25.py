@@ -71,7 +71,7 @@ def test_perform_keyword_search_filters_below_threshold_and_keeps_rank(mocker):
 
 
 def test_search_bm25_index_warns_when_metadata_is_missing(mocker):
-    """A hit whose id is absent from metadata is skipped and logged."""
+    """A hit whose id is absent from metadata is skipped with its score and logged."""
     logger = mocker.Mock()
     index = mocker.Mock()
     kept = {"id": "kept", "chunk_text": "text for kept"}
@@ -80,13 +80,35 @@ def test_search_bm25_index_warns_when_metadata_is_missing(mocker):
         {"id": "kept", "score": 0.5},
     ]
 
-    data, _scores = search_bm25_index("query", index, [kept], logger, top_k=2)
+    data, scores = search_bm25_index("query", index, [kept], logger, top_k=2)
 
     assert data == [kept]
+    assert scores == [0.5]
     logger.warning.assert_called_once_with(
         "No metadata found for chunk ID: %s",
         "gone",
     )
+
+
+def test_perform_keyword_search_does_not_pass_a_missing_chunks_score_on(mocker):
+    """A chunk below the threshold stays out even when a missing chunk scored above it."""
+    index = mocker.Mock()
+    index.search.return_value = [
+        {"id": "gone", "score": 2.0},
+        {"id": "strong", "score": 1.5},
+        {"id": "weak", "score": 0.4},
+    ]
+
+    results = perform_keyword_search(
+        "pipeline",
+        mocker.Mock(),
+        index,
+        _metadata("strong", "weak"),
+        keyword_threshold=0.5,
+        top_k=3,
+    )
+
+    assert [(item["chunk"]["id"], item["score"]) for item in results] == [("strong", 1.5)]
 
 
 @pytest.mark.parametrize(
