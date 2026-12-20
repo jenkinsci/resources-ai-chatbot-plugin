@@ -90,7 +90,7 @@ def test_search_bm25_index_warns_when_metadata_is_missing(mocker):
     )
 
 
-def test_perform_keyword_search_does_not_pass_a_missing_chunks_score_on(mocker):
+def test_perform_keyword_search_keeps_scores_aligned_when_metadata_missing(mocker):
     """A chunk below the threshold stays out even when a missing chunk scored above it."""
     index = mocker.Mock()
     index.search.return_value = [
