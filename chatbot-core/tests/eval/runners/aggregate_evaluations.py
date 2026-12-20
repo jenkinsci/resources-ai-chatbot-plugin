@@ -1,6 +1,7 @@
 """Aggregate generated responses and DeepEval scores from all shards."""
 
 import argparse
+import html
 import json
 from pathlib import Path
 import statistics
@@ -12,6 +13,16 @@ try:
 except ModuleNotFoundError:
     from eval_constants import METRIC_NAMES
     from merge_shards import merge_shards
+
+
+MAX_CASES_PER_METRIC = 5
+MAX_REPORT_TEXT_LENGTH = 180
+MARKDOWN_SPECIAL_CHARS = r"\|@`[]*_"
+METRIC_HINTS = {
+    "Faithfulness": "Compare the answer's factual claims with the retrieved evidence.",
+    "Answer Relevancy": "Check whether the answer addresses the question directly.",
+    "Contextual Recall": "Check the retrieved passages against the reference answer.",
+}
 
 
 def load_json(path: Path) -> Any:
@@ -98,10 +109,12 @@ def collect_shard_summaries(
     """
     summary_files = sorted(shards_dir.glob("*/evaluation-summary.json"))
     if len(summary_files) != expected_shards:
-        found_files = ", ".join(str(path) for path in summary_files) or "none"
+        present = {path.parent.name for path in summary_files}
+        expected = {f"response-shard-{n}" for n in range(1, expected_shards + 1)}
+        missing = ", ".join(sorted(expected - present)) or "none"
         raise ValueError(
             f"Expected {expected_shards} evaluation summaries, found "
-            f"{len(summary_files)}. Found summary files: {found_files}"
+            f"{len(summary_files)}. Missing shard summaries: {missing}"
         )
 
     shard_summaries = [load_json(path) for path in summary_files]
@@ -174,13 +187,93 @@ def aggregate_scores(
     )
 
 
-def write_report(summary: dict[str, Any], path: Path) -> None:
+def report_text(value: str) -> str:
+    """
+    Format generated text for a single Markdown table cell.
+
+    Args:
+        value (str): Text to display in the report.
+
+    Returns:
+        str: A single line with HTML and Markdown characters escaped.
+    """
+    text = " ".join(value.split())
+    if len(text) > MAX_REPORT_TEXT_LENGTH:
+        text = text[:MAX_REPORT_TEXT_LENGTH].rstrip() + "…"
+    text = html.escape(text, quote=False)
+    for char in MARKDOWN_SPECIAL_CHARS:
+        text = text.replace(char, f"&#{ord(char)};")
+    return text
+
+
+def case_diagnostics(
+    summary: dict[str, Any],
+    responses: list[dict[str, Any]],
+) -> list[str]:
+    """
+    List missing scores and the lowest-scoring cases for each metric.
+
+    Args:
+        summary (dict[str, Any]): Aggregate scores and evaluation threshold.
+        responses (list[dict[str, Any]]): Merged responses keyed by eval ID.
+
+    Returns:
+        list[str]: Markdown lines for cases to review, or an empty list
+        when all scores are present and meet the threshold.
+    """
+    cases = {case["id"]: case["metrics"] for case in summary["cases"]}
+    lines: list[str] = []
+    for metric_name in METRIC_NAMES:
+        failures: list[tuple[float, str, dict[str, Any]]] = []
+        missing: list[str] = []
+        for response in responses:
+            case_id = response["id"]
+            metric = cases.get(case_id, {}).get(metric_name, {})
+            score = metric.get("score")
+            if not isinstance(score, (int, float)):
+                missing.append(report_text(case_id))
+            elif score < summary["threshold_score"]:
+                failures.append((score, case_id, response))
+
+        if not failures and not missing:
+            continue
+        lines.extend(["", f"### {metric_name}", "", METRIC_HINTS[metric_name], ""])
+        if missing:
+            lines.extend([f"Missing scores: {', '.join(missing)}", ""])
+        if not failures:
+            continue
+
+        failures.sort(key=lambda item: (item[0], item[1]))
+        lowest = failures[:MAX_CASES_PER_METRIC]
+        lines.extend(
+            [
+                f"{len(failures)} below threshold. Showing the lowest {len(lowest)}.",
+                "",
+                "| Case | Score | Question | Generated answer |",
+                "| --- | ---: | --- | --- |",
+            ]
+        )
+        for score, case_id, response in lowest:
+            question = report_text(response["input"])
+            answer = report_text(response["actual_output"])
+            lines.append(
+                f"| {report_text(case_id)} | {score:.3f} | {question} | {answer} |"
+            )
+    return lines
+
+
+def write_report(
+    summary: dict[str, Any],
+    path: Path,
+    responses: list[dict[str, Any]],
+) -> None:
     """
     Write the Markdown report consumed by GitHub Actions summaries.
 
     Args:
         summary (dict[str, Any]): Aggregate evaluation summary payload.
         path (Path): Output Markdown report path.
+        responses (list[dict[str, Any]]): Merged questions and answers in dataset order.
     """
     lines = [
         "# Chatbot evaluation report",
@@ -219,6 +312,19 @@ def write_report(summary: dict[str, Any], path: Path) -> None:
     if summary["errors"]:
         lines.extend(["", "## Errors", ""])
         lines.extend(f"- {error}" for error in summary["errors"])
+    if summary["errors"] or summary.get("warnings"):
+        diagnostics = case_diagnostics(summary, responses)
+        if diagnostics:
+            lines.extend(
+                [
+                    "",
+                    "## Cases to review",
+                    "",
+                    "Match case IDs in the combined artifact’s `responses.json` and "
+                    "`evaluation-summary.json` for the full retrieved context and scores.",
+                ]
+            )
+            lines.extend(diagnostics)
     if summary.get("warnings"):
         lines.extend(["", "## Warnings", ""])
         lines.extend(f"- {warning}" for warning in summary["warnings"])
@@ -264,7 +370,11 @@ def main() -> int:
 
     summary["errors"] = merge_errors + evaluation_errors
     save_json(args.output_dir / "evaluation-summary.json", summary)
-    write_report(summary, args.output_dir / "evaluation-report.md")
+    write_report(
+        summary,
+        args.output_dir / "evaluation-report.md",
+        load_json(args.output_dir / "responses.json"),
+    )
     if summary["errors"]:
         print("Aggregation completed with errors.")
         for error in summary["errors"]:

@@ -343,25 +343,24 @@ jobs:
       - name: Publish evaluation report
         if: always()
         run: |
-          if [[ -f artifacts/combined/evaluation-report.md ]]; then
-            cat artifacts/combined/evaluation-report.md >> "$GITHUB_STEP_SUMMARY"
+          mkdir -p artifacts/combined
+          if [[ ! -s artifacts/combined/evaluation-report.md ]]; then
+            {
+              echo "# Chatbot evaluation incomplete"
+              echo
+              echo "Evaluation did not produce a combined report."
+              echo "Inspect the failed jobs and their response-shard artifacts for generation, validation and judge logs."
+            } > artifacts/combined/evaluation-report.md
           fi
+          cat artifacts/combined/evaluation-report.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Prepare PR comment artifact
         if: always() && github.event_name == 'pull_request'
         run: |
           mkdir -p artifacts/pr-comment
           echo '${{ github.event.pull_request.number }}' > artifacts/pr-comment/pr_number
-          echo '${{ github.sha }}' > artifacts/pr-comment/commit_sha
-          if [[ -f artifacts/combined/evaluation-report.md ]]; then
-            cp artifacts/combined/evaluation-report.md artifacts/pr-comment/evaluation-report.md
-          else
-            {
-              echo "# Chatbot evaluation report"
-              echo
-              echo "Evaluation did not produce a combined report. Check the workflow logs."
-            } > artifacts/pr-comment/evaluation-report.md
-          fi
+          echo '${{ github.event.pull_request.head.sha }}' > artifacts/pr-comment/commit_sha
+          cp artifacts/combined/evaluation-report.md artifacts/pr-comment/evaluation-report.md
 
       - name: Upload PR comment artifact
         if: always() && github.event_name == 'pull_request'

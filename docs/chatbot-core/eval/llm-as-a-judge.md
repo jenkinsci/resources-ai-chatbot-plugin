@@ -251,7 +251,10 @@ Other parameters, such as thresholds, context windows, retry settings, timeouts,
 
 - Missing metric coverage is checked against `minimum_metric_coverage`.
 - Any metric average below `metric_threshold` fails the aggregate job.
-- Aggregate reports are still written when scores are below the threshold.
+- When a gate fails or the judge leaves gaps, the report lists missing scores and up to five of the lowest-scoring questions and answers per metric. Use the case ID to find the full response and retrieved passages in the combined artifact.
+- If aggregation cannot produce a report, the summary and comment direct contributors to the workflow and shard logs.
+- The commit shown in the PR comment is the pull request head SHA at the time of the run. GitHub Actions still checks out the merge result for evaluation.
+- The PR comment includes the full report and a link to the workflow run. If the comment exceeds 60,000 bytes, it includes the first 20 lines and a link to the run with the full report artifact.
 
 ### CI Edge Cases
 
@@ -307,7 +310,7 @@ Open the relevant `response-shard-*` artifact and check `ollama-server.log`, `re
 
 ### Scores Are Unexpectedly Low
 
-Download the `generated-responses-*` artifact and compare the question, `expected_output`, `retrieval_context`, and `actual_output`. For shard-level details, inspect `evaluation-summary.json`, `evaluation-report.md`, and `deepeval.log`.
+Download the `generated-responses-*` artifact and compare the question, `retrieval_context`, and `actual_output` with the matching `expected_output` in `golden_dataset.json`. For shard-level details, inspect `evaluation-summary.json`, `evaluation-report.md`, and `deepeval.log`.
 
 ### Workflow Times Out
 
