@@ -28,14 +28,14 @@ Embeds all preprocessed chunks, builds a FAISS index (`IndexIVFFlat`), and store
 python rag/vectorstore/store_embeddings.py
 ```
 
-This will:
+This will, for each source (`plugins`, `docs`, and `discourse`, or only the one passed with `--source`):
 
-- Load all processed chunk files
+- Load the processed chunk file for that source
 - Compute embeddings using the `all-MiniLM-L6-v2` SentenceTransformer model
 - Build a FAISS IVF index (with `nlist=256`, `nprobe=20`)
 - Save:
-  - `faiss_index.idx` to `data/embeddings/`
-  - `faiss_metadata.pkl` to `data/embeddings/`
+  - `{source}_index.idx` to `data/embeddings/`
+  - `{source}_metadata.pkl` to `data/embeddings/`
 
 ## Script: `vectorstore_utils.py`
 

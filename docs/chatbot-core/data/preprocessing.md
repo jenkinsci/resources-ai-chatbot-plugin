@@ -61,7 +61,7 @@ python data/preprocessing/filter_processed_docs.py
 
 > **Note**: The HTML structure is preserved at this stage. It may be useful for extracting metadata (e.g. headings, lists) or applying chunking strategies. Full conversion to plain text is deferred to a later phase in the pipeline.
 
-### Extra. `utils/` (Utility Package)
+### Extra. `preprocessing_utils/` (Utility Package)
 
 This package contains shared utility functions used across the preprocessing scripts. It includes helpers for:
 
@@ -69,7 +69,7 @@ This package contains shared utility functions used across the preprocessing scr
 - Normalizing URLs
 - Filtering based on content structure and quality
 
-These utilities are used by both `preprocess_docs.py` and `filter_processed_docs.py` to keep the logic modular and reusable. The functions are exposed through `utils/__init__.py` for easier imports across scripts.
+These utilities are used by both `preprocess_docs.py` and `filter_processed_docs.py` to keep the logic modular and reusable. The functions are exposed through `preprocessing_utils/__init__.py` for easier imports across scripts.
 
 ## Jenkins Plugin Docs
 

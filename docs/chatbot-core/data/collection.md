@@ -142,7 +142,7 @@ python data/collection/fetch_list_plugins.py
 
 ### 2. Fetch plugin documentation
 
-**Script**: `jenkins_plugin_fetch.py`
+**Script**: `jenkins_plugins_fetch.py`
 
 Uses the list of plugin names to fetch documentation content from each plugin's page on [plugins.jenkins.io](https://plugins.jenkins.io). It extracts the main `<div class="content">` section from each page, which contains the content we are interested in.
 
@@ -151,5 +151,5 @@ Uses the list of plugin names to fetch documentation content from each plugin's 
 
 **To run:**
 ```bash
-python data/collection/jenkins_plugin_fetch.py
+python data/collection/jenkins_plugins_fetch.py
 ```
