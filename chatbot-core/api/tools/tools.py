@@ -51,10 +51,11 @@ def search_plugin_docs(query: str, keywords: str, logger, plugin_name: Optional[
     )
 
     if plugin_name and is_valid_plugin(plugin_name):
-        data_retrieved_semantic, data_retrieved_keyword = filter_retrieved_data(
-            data_retrieved_semantic,
-            data_retrieved_keyword,
-            plugin_name
+        data_retrieved_semantic, scores_semantic = filter_retrieved_data(
+            data_retrieved_semantic, scores_semantic, plugin_name
+        )
+        data_retrieved_keyword, scores_keyword = filter_retrieved_data(
+            data_retrieved_keyword, scores_keyword, plugin_name
         )
 
     plugin_context = extract_top_chunks(

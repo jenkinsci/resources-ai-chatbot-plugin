@@ -65,7 +65,7 @@ make api
 
 ### Prerequisites
 
-- Python 3.11 or later
+- Python 3.12 or later
 - Git (to clone the repository)
 - Maven (for the Java components)
 - Sufficient disk space (at least 5GB for models and dependencies)
@@ -145,7 +145,7 @@ This guide provides step-by-step instructions for installing and running the Jen
 ### Prerequisites
 
 - Windows 10 or 11
-- Python 3.11 or later
+- Python 3.12 or later
 - Git (to clone the repository)
 - Maven (for the Java components)
 - Sufficient disk space (at least 5GB for models and dependencies)

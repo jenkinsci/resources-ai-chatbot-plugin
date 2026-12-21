@@ -23,6 +23,9 @@ llm:
   lock_timeout_seconds: 300
   first_token_timeout_seconds: 900
 
+chat:
+  max_message_length: 5000
+
 retrieval:
   embedding_model_name: "sentence-transformers/all-MiniLM-L6-v2"
   top_k: 3
