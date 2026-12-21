@@ -2,7 +2,7 @@
 
 The vector store module is responsible for building, saving, and loading a **FAISS index** along with associated metadata for later retrieval. All logic related to persistent vector storage lives in: `chatbot-core/rag/vectorstore/`
 
-This phase follows the **embedding** step and precedes the **retrieval** phase. It stores the document embeddings in a FAISS **IVF (Inverted File) index** to allow fast approximate nearest-neighbor search. Indeed it trade-off some accuracy for a faster retrieval.
+This phase follows the **embedding** step and precedes the **retrieval** phase. It stores the document embeddings in a FAISS **IVF (Inverted File) index** to allow fast approximate nearest-neighbor search. Indeed, it trades off some accuracy for faster retrieval.
 
 ## Index Type
 
@@ -22,7 +22,7 @@ Embeds all preprocessed chunks, builds a FAISS index (`IndexIVFFlat`), and store
 ### To Run
 
 > **Note**: Make sure you have installed all the dependencies listed in `requirements.txt`.
-> To try out it is encouraged to comment out the most heavy chunk files(Jenkins Docs and Jenkins Plugin Docs) in `embed_chunks`, since embedding all the chunks is quite computationally heavy.
+> To try out, it is encouraged to comment out the most heavy chunk files(Jenkins Docs and Jenkins Plugin Docs) in `embed_chunks`, since embedding all the chunks is quite computationally heavy.
 
 ```bash
 python rag/vectorstore/store_embeddings.py

@@ -9,7 +9,7 @@ Below is a brief explanation of the key subdirectories:
 - `chatbot-core/`: Core logic of the chatbot.
   - `data/`: Data-related files and scripts.
     - `collection/`: Scripts to collect data from Jenkins Docs, Jenkins Plugins, Discourse, StackOverflow.
-    - `preprocessing/`: Scripts to clean, filter, the collected data before chunking.
+    - `preprocessing/`: Scripts to clean and filter the collected data before chunking.
     - `raw/`: Output directory for collected data.
     - `processed/`: Output directory for cleaned and filtered data.
   - `utils/`: Contains utils for the chatbot-core directory(e.g. logger).
@@ -21,7 +21,7 @@ Below is a brief explanation of the key subdirectories:
   - `api/`: FastAPI application that exposes the chatbot via a REST API.
     - `main.py`: Entry point to run the FastAPI app.
     - `routes/`: Defines the HTTP endpoints.
-    - `services/`: Contains the business logic, representing the service layer .
+    - `services/`: Contains the business logic, representing the service layer.
     - `models/`: Contains schemas and LLM interface.
     - `prompts/`: Utilities for prompt formatting and construction.
     - `config/`: Loads and provides application configuration (YAML-based).

@@ -105,7 +105,7 @@ WHERE
 ORDER BY q.Score DESC
 ```
 
-The result can be downloaded as a CSV file and has to be placed in the following path: ```chatbot-core/data/raw/QueryResults.csv```
+The result can be downloaded as a CSV file and has to be placed in the following path: `chatbot-core/data/raw/QueryResults.csv`
 
 ### 2. Convert CSV to JSON
 
@@ -120,6 +120,7 @@ This script reads the exported CSV and converts it into a JSON format. The resul
 ```bash
 python data/collection/collection_utils/convert_stack_threads.py
 ```
+
 ## Jenkins Plugins
 
 This pipeline fetches the documentation content of the Jenkins plugins hosted on [https://plugins.jenkins.io/](https://plugins.jenkins.io/).

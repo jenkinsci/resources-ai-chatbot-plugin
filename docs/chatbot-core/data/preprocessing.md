@@ -1,6 +1,6 @@
 # Data Preprocessing
 
-After collecting raw documentation from the different sources, a preprocessing step is required to extract the main content, clean from undesired HTML tags, and remove low-value or noisy entries. This step ensures the chatbot receives clean, relevant text data.
+After collecting raw documentation from the different sources, a preprocessing step is required to extract the main content, clean out undesired HTML tags, and remove low-value or noisy entries. This step ensures the chatbot receives clean, relevant text data.
 
 ---
 

@@ -82,6 +82,7 @@ All three metrics use this threshold:
 The final quality gate is enforced in [`chatbot-core/tests/eval/runners/aggregate_evaluations.py`](../../../chatbot-core/tests/eval/runners/aggregate_evaluations.py). The workflow fails if any metric average is below `0.85`, or if metric coverage is below `0.9`.
 
 ---
+
 ## 3. Dataset
 
 ### Golden Dataset
