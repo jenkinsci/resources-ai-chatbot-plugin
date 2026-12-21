@@ -173,24 +173,28 @@ def write_json_list(path: Path, data: list[dict[str, Any]]) -> None:
 
 def load_seed_records(golden_dataset: Path) -> list[dict[str, str]]:
     """
-    Load eval question IDs and inputs from the golden dataset.
+    Load eval question IDs, inputs and optional plugin names from the golden dataset.
 
     Args:
         golden_dataset (Path): Path to the golden dataset JSON file.
 
     Returns:
-        list[dict[str, str]]: Records containing the eval ID and input question.
+        list[dict[str, str]]: Retrieval inputs for each evaluation case.
     """
-    return [
-        {
-            "id": item["additional_metadata"]["id"],
-            "input": item["input"],
-        }
-        for item in load_json_list(golden_dataset)
-    ]
+    records = []
+    for item in load_json_list(golden_dataset):
+        metadata = item["additional_metadata"]
+        seed = {"id": metadata["id"], "input": item["input"]}
+        plugin_name = metadata.get("plugin_name")
+        if plugin_name is not None:
+            if not isinstance(plugin_name, str) or not plugin_name.strip():
+                raise ValueError(f"{seed['id']}: plugin_name must be a non-empty string")
+            seed["plugin_name"] = plugin_name.strip()
+        records.append(seed)
+    return records
 
 
-def retrieve_context_from_tools(question: str) -> list[str]:
+def retrieve_context_from_tools(question: str, plugin_name: str | None = None) -> list[str]:
     """
     Retrieve context through the production search tool executor.
 
@@ -201,6 +205,7 @@ def retrieve_context_from_tools(question: str) -> list[str]:
 
     Args:
         question (str): User question to retrieve context for.
+        plugin_name (str | None): Optional plugin filter for search_plugin_docs.
 
     Returns:
         list[str]: Retrieved context as a single-item list, or an empty list
@@ -228,7 +233,7 @@ def retrieve_context_from_tools(question: str) -> list[str]:
             "params": {
                 "query": question,
                 "keywords": question,
-                "plugin_name": None,
+                "plugin_name": plugin_name,
             },
         },
         {
@@ -461,7 +466,7 @@ def build_response_entry(
         allowed.
     """
     question = seed["input"]
-    retrieval_context = retrieve_context_from_tools(question)
+    retrieval_context = retrieve_context_from_tools(question, plugin_name=seed.get("plugin_name"))
     if not retrieval_context and not allow_empty_retrieval:
         raise RuntimeError(
             f"No RAG context retrieved for {seed['id']}. "

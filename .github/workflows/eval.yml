@@ -109,11 +109,21 @@ jobs:
             --config chatbot-core/tests/eval/config.json \
             --retrieval-only
 
+      - name: Collect plugin-specific retrieval examples separately from scored questions
+        run: |
+          chatbot-core/venv/bin/python \
+            chatbot-core/tests/eval/runners/generate_responses.py \
+            --retrieval-only \
+            --golden-dataset chatbot-core/tests/eval/datasets/plugin_retrieval.json \
+            --responses artifacts/retrieval/plugin-retrieval.json
+
       - name: Upload retrieval-complete responses
         uses: actions/upload-artifact@v7
         with:
           name: retrieval-responses-${{ github.run_id }}
-          path: artifacts/retrieval/responses.json
+          path: |
+            artifacts/retrieval/responses.json
+            artifacts/retrieval/plugin-retrieval.json
           if-no-files-found: error
           retention-days: 7
 
