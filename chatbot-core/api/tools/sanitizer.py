@@ -39,6 +39,26 @@ DOCKER_PASSWORD_PATTERN = re.compile(
     re.IGNORECASE | re.VERBOSE,
 )
 
+# Options like --token=x and -Dpassword=x; only the "=" form, to keep chat text intact.
+CLI_OPTION_SECRET_PATTERN = re.compile(
+    r"""
+    (?P<prefix>
+        (?<![\w-])(?:--|-D)
+        (?P<name>[A-Za-z][A-Za-z0-9_.-]*)
+        (?<![-_.](?:file|path))
+        =
+    )
+    (?P<value>
+        "(?:\\.|[^"\\\r\n])*"
+        |
+        '(?:\\.|[^'\\\r\n])*'
+        |
+        [^\s;&|]+
+    )
+    """,
+    re.IGNORECASE | re.VERBOSE,
+)
+
 # Assignments in shell, Jenkins echo, JSON-like, and config-like output.
 SECRET_ASSIGNMENT_PATTERN = re.compile(
     r"""
@@ -179,6 +199,23 @@ def _redact_docker_password(match: re.Match[str]) -> str:
     return f"{prefix}[REDACTED]"
 
 
+def _redact_cli_option(match: re.Match[str]) -> str:
+    """
+    Redact the value of a secret-related command-line option.
+
+    Args:
+        match (re.Match[str]): Regex match for a ``--name=value`` option.
+
+    Returns:
+        str: Option with its value redacted, or the original text when the
+            option name is not secret-related.
+    """
+    if not _is_secret_assignment_name(match.group("name")):
+        return match.group(0)
+
+    return _redact_docker_password(match)
+
+
 def sanitize_logs(log_text: str) -> str:
     """
     Redact common secrets from Jenkins console log text.
@@ -199,6 +236,10 @@ def sanitize_logs(log_text: str) -> str:
     )
     sanitized_text = DOCKER_PASSWORD_PATTERN.sub(
         _redact_docker_password,
+        sanitized_text,
+    )
+    sanitized_text = CLI_OPTION_SECRET_PATTERN.sub(
+        _redact_cli_option,
         sanitized_text,
     )
 

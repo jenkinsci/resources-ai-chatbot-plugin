@@ -36,6 +36,51 @@ def test_redacts_secret_assignments(raw, expected):
     assert sanitize_logs(raw) == expected
 
 
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (
+            "+ kubectl get pods --token=abc123secret",
+            "+ kubectl get pods --token=[REDACTED]",
+        ),
+        (
+            "+ mysql --user=root --password=hunter2 mydb",
+            "+ mysql --user=root --password=[REDACTED] mydb",
+        ),
+        (
+            "+ mvn deploy -Dpassword=hunter2",
+            "+ mvn deploy -Dpassword=[REDACTED]",
+        ),
+        (
+            "+ sonar-scanner -Dsonar.token=abc123 -Dsonar.host.url=http://sq",
+            "+ sonar-scanner -Dsonar.token=[REDACTED] -Dsonar.host.url=http://sq",
+        ),
+        (
+            '+ tool --client-secret="abc 123" --verbose',
+            '+ tool --client-secret="[REDACTED]" --verbose',
+        ),
+    ],
+)
+def test_redacts_secret_cli_options(raw, expected):
+    """Redact only the value of a secret --option=value or -Doption=value."""
+    assert sanitize_logs(raw) == expected
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "docker login -u user --password-stdin registry.example.com",
+        "+ tool --token-file=/tmp/token.txt run",
+        "+ tool --token --verbose",
+        "+ mvn --batch-mode -Dmaven.test.skip=true verify",
+        "Pass the --token option or set TOKEN in the job settings.",
+    ],
+)
+def test_keeps_cli_options_without_secret_values(raw):
+    """Leave name-only flags, non-secret options and plain text unchanged."""
+    assert sanitize_logs(raw) == raw
+
+
 def test_redacts_authentication_headers():
     """Redact values from common authentication headers."""
     assert sanitize_logs("Authorization: Bearer secret-token") == (
