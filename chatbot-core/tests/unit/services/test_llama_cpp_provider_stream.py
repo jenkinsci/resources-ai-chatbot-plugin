@@ -3,6 +3,7 @@
 import asyncio
 import gc
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from itertools import groupby
@@ -15,33 +16,18 @@ from api.models import llama_cpp_provider as lcp
 TIMEOUT = 5
 
 
-class TrackedLock:
-    """threading.Lock that signals when someone starts waiting for it."""
+# pylint: disable=protected-access
+class TrackedLock(lcp._FairLock):
+    """The provider's lock, signalling when someone starts waiting for it."""
 
     def __init__(self):
-        self._lock = threading.Lock()
+        super().__init__()
         self.acquire_called = threading.Event()
 
-    def acquire(self):
+    def acquire(self, stuck_after=None, first_token_after=None):
         """Wait for the lock, flagging that a waiter showed up."""
         self.acquire_called.set()
-        if not self._lock.acquire(timeout=TIMEOUT):  # pylint: disable=consider-using-with
-            raise TimeoutError("lock was never released")
-        return True
-
-    def release(self):
-        """Release the lock."""
-        self._lock.release()
-
-    def locked(self):
-        """Whether the lock is held."""
-        return self._lock.locked()
-
-    def __enter__(self):
-        return self.acquire()
-
-    def __exit__(self, *_exc):
-        self.release()
+        return super().acquire(stuck_after, first_token_after)
 
 
 @dataclass
@@ -61,14 +47,18 @@ class FakeLlama:  # pylint: disable=too-many-instance-attributes
     fail_at: Optional[int] = None
     pause: Optional[Pause] = None
     create_pause: Optional[Pause] = None
+    allowed: Optional[threading.Semaphore] = None
+    step_delay: float = 0.0
+    close_fails: bool = False
+    calls: list = field(default_factory=list)
     created_on: Optional[int] = None
     steps: list = field(default_factory=list)
     produced: int = 0
     closed: bool = False
 
     def __call__(self, prompt, stream=False, **_kwargs):
-        if not stream:
-            return {"choices": [{"text": f" {prompt} "}]}
+        self.calls.append(prompt)
+        assert stream, "the provider always streams"
 
         self.created_on = threading.get_ident()
         if self.create_pause:
@@ -79,6 +69,9 @@ class FakeLlama:  # pylint: disable=too-many-instance-attributes
         def gen():
             try:
                 for i in range(self.tokens):
+                    if self.allowed and not self.allowed.acquire(timeout=TIMEOUT):
+                        raise TimeoutError("step was never allowed")
+                    time.sleep(self.step_delay)
                     if self.pause:
                         self.pause.entered.set()
                         if not self.pause.go.wait(TIMEOUT):
@@ -93,7 +86,27 @@ class FakeLlama:  # pylint: disable=too-many-instance-attributes
             finally:
                 self.closed = True
 
+        if self.close_fails:
+            return FailingClose(gen())
         return gen()
+
+
+class FailingClose:
+    """A stream whose close() raises after closing the generator."""
+
+    def __init__(self, gen):
+        self._gen = gen
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        return next(self._gen)
+
+    def close(self):
+        """Close the generator, then fail."""
+        self._gen.close()
+        raise RuntimeError("close failed")
 
 
 @pytest.fixture(name="provider")
@@ -102,8 +115,8 @@ def provider_fixture(monkeypatch):
     monkeypatch.setattr(lcp, "LLAMA_CPP_AVAILABLE", True)
     instance = object.__new__(lcp.LlamaCppProvider)
     instance.lock = TrackedLock()
-    # pylint: disable=protected-access
-    instance._stream_gate = asyncio.Lock()
+    instance.lock_timeout = TIMEOUT
+    instance.first_token_timeout = TIMEOUT
     instance._stream_executor = ThreadPoolExecutor(max_workers=1)
     yield instance
     instance._stream_executor.shutdown(wait=True)
@@ -124,8 +137,7 @@ async def _wait_for(condition):
 
 
 def _is_idle(provider):
-    # pylint: disable=protected-access
-    return not provider.lock.locked() and not provider._stream_gate.locked()
+    return not provider.lock.locked()
 
 
 def test_stream_runs_off_the_event_loop_and_under_the_lock(provider):
@@ -230,7 +242,7 @@ def test_stream_keeps_going_while_generate_waits_in_the_default_executor(provide
         tokens = await asyncio.wait_for(stream, TIMEOUT)
         return tokens, await asyncio.wait_for(sync, TIMEOUT)
 
-    assert asyncio.run(main()) == (["t0 ", "t1 ", "t2 "], "q")
+    assert asyncio.run(main()) == (["t0 ", "t1 ", "t2 "], "t0 t1 t2")
     assert _is_idle(provider)
 
 
@@ -264,19 +276,93 @@ def test_error_mid_stream_returns_fallback_and_frees_lock(provider):
 
 
 def test_client_leaving_early_stops_generation_and_frees_lock(provider):
-    """Closing the stream stops generation and frees the lock."""
-    provider.llm = FakeLlama(provider.lock, tokens=5)
+    """Closing the stream stops generation after the current token."""
+    allowed = threading.Semaphore(1)
+    provider.llm = FakeLlama(provider.lock, tokens=5, allowed=allowed)
 
     async def main():
         stream = provider.generate_stream("p", 10)
         first = await anext(stream)
         await stream.aclose()
+        allowed.release()
+        await _wait_for(lambda: _is_idle(provider))
         return first
 
     assert asyncio.run(main()) == "t0 "
-    assert provider.llm.produced == 1
+    assert provider.llm.produced == 2
     assert provider.llm.closed
-    assert _is_idle(provider)
+
+
+def test_slow_reader_does_not_hold_the_lock(provider):
+    """The lock is free once generation ends, even if nobody has read the tokens."""
+    provider.llm = FakeLlama(provider.lock)
+
+    async def main():
+        stream = provider.generate_stream("p", 10)
+        first = await anext(stream)
+        await _wait_for(lambda: provider.llm.closed and _is_idle(provider))
+        assert await asyncio.wait_for(
+            asyncio.to_thread(provider.generate, "q", 5), TIMEOUT
+        ) == "t0 t1 t2"
+        return [first] + [token async for token in stream]
+
+    assert asyncio.run(main()) == ["t0 ", "t1 ", "t2 "]
+
+
+def test_stream_gives_up_when_the_lock_stays_busy(provider):
+    """A stream that cannot get the lock in time fails without taking it."""
+    provider.llm = FakeLlama(provider.lock)
+    provider.lock_timeout = 0.2
+    provider.first_token_timeout = 0.2
+
+    async def main():
+        provider.lock.acquire()
+        try:
+            with pytest.raises(RuntimeError, match="busy"):
+                await _collect(provider)
+            assert provider.lock.locked()
+        finally:
+            provider.lock.release()
+        return await asyncio.wait_for(_collect(provider), TIMEOUT)
+
+    assert asyncio.run(main()) == ["t0 ", "t1 ", "t2 "]
+    assert provider.llm.produced == 3
+
+
+def test_generate_gives_up_when_the_lock_stays_busy(provider):
+    """generate() raises instead of blocking forever on a held lock."""
+    provider.llm = FakeLlama(provider.lock)
+    provider.lock_timeout = 0.2
+    provider.first_token_timeout = 0.2
+    provider.lock.acquire()
+    try:
+        with pytest.raises(RuntimeError, match="busy"):
+            provider.generate("q", 5)
+    finally:
+        provider.lock.release()
+    assert provider.generate("q", 5) == "t0 t1 t2"
+
+
+def test_stream_queued_behind_a_stuck_stream_times_out(provider):
+    """A stream waiting for the worker gives up, and never runs later."""
+    pause = Pause()
+    provider.llm = FakeLlama(provider.lock, pause=pause)
+
+    async def main():
+        stuck = asyncio.create_task(_collect(provider, "a"))
+        await _wait_for(pause.entered.is_set)
+        provider.lock_timeout = 0.2
+        provider.first_token_timeout = 0.2
+        with pytest.raises(RuntimeError, match="busy"):
+            await _collect(provider, "b")
+        pause.go.set()
+        tokens = await asyncio.wait_for(stuck, TIMEOUT)
+        await _wait_for(lambda: _is_idle(provider))
+        return tokens
+
+    assert asyncio.run(main()) == ["t0 ", "t1 ", "t2 "]
+    provider._stream_executor.submit(lambda: None).result(TIMEOUT)
+    assert {prompt for prompt, _, _ in provider.llm.steps} == {"a"}
 
 
 def test_cancel_while_waiting_for_lock_releases_it_later(provider):
@@ -361,7 +447,6 @@ class _NoThreadExecutor(ThreadPoolExecutor):
 def test_worker_start_failure_does_not_leave_a_queued_acquire(provider):
     """A failed thread start falls back, and the next stream still works."""
     provider.llm = FakeLlama(provider.lock)
-    # pylint: disable=protected-access
     provider._stream_executor = _NoThreadExecutor(max_workers=1)
 
     async def main():
@@ -376,34 +461,160 @@ def test_worker_start_failure_does_not_leave_a_queued_acquire(provider):
     assert _is_idle(provider)
 
 
-@pytest.mark.parametrize("fail_at", [None, 0])
-def test_cancel_right_after_a_step_finishes_still_cleans_up(provider, fail_at):
-    """Cancelling between a finished step and the stream resuming frees both locks."""
-    provider.llm = FakeLlama(provider.lock, fail_at=fail_at)
-    unhandled = []
+def test_queue_of_healthy_requests_longer_than_the_timeout_does_not_fail(provider):
+    """Waiting behind requests that make progress never times out."""
+    provider.llm = FakeLlama(provider.lock, step_delay=0.05)
+    provider.lock_timeout = 0.3
 
     async def main():
-        loop = asyncio.get_running_loop()
-        loop.set_exception_handler(lambda _loop, context: unhandled.append(context))
-        # pylint: disable=protected-access
-        submit = provider._submit
-        task = None
+        return await asyncio.wait_for(
+            asyncio.gather(*(_collect(provider, p) for p in "abcd")), TIMEOUT
+        )
 
-        def submit_then_cancel(loop, func, *args):
-            future = submit(loop, func, *args)
-            if func is next:
-                future.add_done_callback(lambda _: task.cancel())
-            return future
+    assert asyncio.run(main()) == [["t0 ", "t1 ", "t2 "]] * 4
 
-        provider._submit = submit_then_cancel
-        task = asyncio.create_task(_collect(provider))
-        with pytest.raises(asyncio.CancelledError):
-            await task
-        await _wait_for(lambda: _is_idle(provider))
-        gc.collect()
-        await asyncio.sleep(0)
+
+def test_generate_is_not_passed_over_by_queued_streams(provider):
+    """A waiting generate() call gets the model before streams queued after it."""
+    pause = Pause()
+    provider.llm = FakeLlama(provider.lock, pause=pause)
+
+    async def main():
+        first = asyncio.create_task(_collect(provider, "a"))
+        await _wait_for(pause.entered.is_set)
+        queued = [asyncio.create_task(_collect(provider, p)) for p in "bc"]
+        provider.lock.acquire_called.clear()
+        sync = asyncio.ensure_future(asyncio.to_thread(provider.generate, "q", 5))
+        await _wait_for(provider.lock.acquire_called.is_set)
+        pause.go.set()
+        await asyncio.wait_for(asyncio.gather(first, *queued, sync), TIMEOUT)
 
     asyncio.run(main())
 
-    assert not unhandled
-    assert provider.llm.closed
+    assert provider.llm.calls == ["a", "q", "b", "c"]
+
+
+def test_fair_lock_hands_over_in_arrival_order():
+    """Each release goes to the longest waiter."""
+    lock = lcp._FairLock()
+    lock.acquire()
+    order = []
+
+    def waiter(name):
+        lock.acquire()
+        order.append(name)
+        lock.release()
+
+    threads = []
+    for name in "xyz":
+        before = len(lock._waiters)
+        thread = threading.Thread(target=waiter, args=(name,))
+        thread.start()
+        threads.append(thread)
+        while len(lock._waiters) == before:
+            time.sleep(0.001)
+    lock.release()
+    for thread in threads:
+        thread.join(TIMEOUT)
+
+    assert order == ["x", "y", "z"]
+    assert not lock.locked()
+
+
+def test_fair_lock_waiter_gives_up_on_a_stuck_holder_and_leaves_the_queue():
+    """A waiter that gives up is not handed the lock later."""
+    lock = lcp._FairLock()
+    lock.acquire()
+
+    assert lock.acquire(stuck_after=0.1) is False
+    assert not lock._waiters
+    lock.release()
+    assert not lock.locked()
+
+
+def test_long_stream_that_keeps_producing_is_not_treated_as_stuck(provider):
+    """Waiters only give up on a holder that stops making progress."""
+    provider.llm = FakeLlama(provider.lock, tokens=6, step_delay=0.1)
+    provider.lock_timeout = 0.3
+
+    async def main():
+        long = asyncio.create_task(_collect(provider, "a"))
+        await _wait_for(lambda: provider.llm.produced > 0)
+        queued = asyncio.create_task(_collect(provider, "b"))
+        sync = asyncio.ensure_future(asyncio.to_thread(provider.generate, "q", 5))
+        return await asyncio.wait_for(asyncio.gather(long, queued, sync), TIMEOUT)
+
+    tokens = [f"t{i} " for i in range(6)]
+    assert asyncio.run(main()) == [tokens, tokens, "".join(tokens).strip()]
+
+
+def test_stream_ends_when_closing_it_fails(provider):
+    """A failing close() is logged, and the stream and lock still finish."""
+    provider.llm = FakeLlama(provider.lock, close_fails=True)
+
+    tokens = asyncio.run(asyncio.wait_for(_collect(provider), TIMEOUT))
+
+    assert tokens == ["t0 ", "t1 ", "t2 "]
+    assert _is_idle(provider)
+
+
+def test_stream_ends_when_the_worker_job_exits_without_a_result(provider):
+    """The stream does not wait forever on a job that never reports back."""
+    provider.llm = FakeLlama(provider.lock)
+    provider._produce = lambda _job: None
+
+    tokens = asyncio.run(asyncio.wait_for(_collect(provider), TIMEOUT))
+
+    assert tokens == ["Sorry, an unexpected error occurred."]
+    assert _is_idle(provider)
+
+
+def test_long_generate_call_that_keeps_producing_is_not_treated_as_stuck(provider):
+    """generate() reports progress per token, so streams waiting on it wait."""
+    provider.llm = FakeLlama(provider.lock, tokens=6, step_delay=0.1)
+    provider.lock_timeout = 0.3
+
+    async def main():
+        sync = asyncio.ensure_future(asyncio.to_thread(provider.generate, "q", 5))
+        await _wait_for(lambda: provider.llm.produced > 0)
+        stream = asyncio.create_task(_collect(provider, "a"))
+        return await asyncio.wait_for(asyncio.gather(sync, stream), TIMEOUT)
+
+    tokens = [f"t{i} " for i in range(6)]
+    assert asyncio.run(main()) == ["".join(tokens).strip(), tokens]
+
+
+def test_slow_prompt_evaluation_is_not_treated_as_stuck(provider):
+    """Before its first token the holder gets the longer first-token window."""
+    pause = Pause()
+    provider.llm = FakeLlama(provider.lock, pause=pause)
+    provider.lock_timeout = 0.2
+
+    async def main():
+        first = asyncio.create_task(_collect(provider, "a"))
+        await _wait_for(pause.entered.is_set)
+        queued = asyncio.create_task(_collect(provider, "b"))
+        provider.lock.acquire_called.clear()
+        sync = asyncio.ensure_future(asyncio.to_thread(provider.generate, "q", 5))
+        await _wait_for(provider.lock.acquire_called.is_set)
+        await asyncio.sleep(0.6)
+        pause.go.set()
+        return await asyncio.wait_for(asyncio.gather(first, queued, sync), TIMEOUT)
+
+    tokens = ["t0 ", "t1 ", "t2 "]
+    assert asyncio.run(main()) == [tokens, tokens, "t0 t1 t2"]
+
+
+def test_fair_lock_uses_the_first_token_window_until_the_first_touch():
+    """The short limit only applies once the holder has produced a token."""
+    lock = lcp._FairLock()
+    lock.acquire()
+    time.sleep(0.15)
+
+    assert not lock.is_stuck(0.1, first_token_after=1.0)
+    lock.touch()
+    assert not lock.is_stuck(0.1, first_token_after=1.0)
+    time.sleep(0.15)
+    assert lock.is_stuck(0.1, first_token_after=1.0)
+    lock.release()
+    assert not lock.is_stuck(0.1, first_token_after=1.0)

@@ -11,11 +11,14 @@ on quantized models (GGUF format).
 # Standard library imports
 # =========================
 import asyncio
+import collections
 import logging
-from concurrent.futures import ThreadPoolExecutor
+import threading
+import time
+from concurrent.futures import Future, ThreadPoolExecutor
+from dataclasses import dataclass, field
 from functools import partial
-from threading import Lock
-from typing import AsyncGenerator, Optional
+from typing import AsyncGenerator, Callable, Optional
 
 # =========================
 # Third-party / local imports
@@ -35,6 +38,117 @@ except ImportError:
     )
 
 _STREAM_END = object()
+_STARTED = object()
+_BUSY = object()
+_WORKER_DONE = object()
+_BUSY_MESSAGE = (
+    "The local model is busy: the request holding it looks stuck "
+    "(see lock_timeout_seconds and first_token_timeout_seconds)."
+)
+_WORKER_STOPPED_MESSAGE = "The LLM stream worker stopped before the stream ended."
+_DEFAULT_LOCK_TIMEOUT_SECONDS = 300
+_DEFAULT_FIRST_TOKEN_TIMEOUT_SECONDS = 900
+_POLL_SECONDS = 1.0
+
+
+
+class _FairLock:
+    """
+    Lock handed to waiters in arrival order, so generate() calls and streams
+    take turns. A waiter can give up once the holder looks stuck: no first
+    token within first_token_after seconds (prompt evaluation reports no
+    progress), or no further token (see touch) within stuck_after seconds.
+    Waiting behind holders that keep making progress never fails.
+    """
+
+    def __init__(self):
+        self._mutex = threading.Lock()
+        self._held = False
+        self._progress_at = 0.0
+        self._touched = False
+        self._waiters: collections.deque = collections.deque()
+
+    def acquire(
+        self,
+        stuck_after: Optional[float] = None,
+        first_token_after: Optional[float] = None,
+    ) -> bool:
+        """
+        Wait for the lock. With stuck_after, return False once the current
+        holder looks stuck (see is_stuck).
+        """
+        with self._mutex:
+            if not self._held:
+                self._take()
+                return True
+            turn = threading.Event()
+            self._waiters.append(turn)
+
+        poll = None if stuck_after is None else min(_POLL_SECONDS, stuck_after)
+        while not turn.wait(poll):
+            with self._mutex:
+                if turn.is_set():
+                    break
+                if self._stuck(stuck_after, first_token_after):
+                    self._waiters.remove(turn)
+                    return False
+        return True
+
+    def _take(self) -> None:
+        self._held = True
+        self._progress_at = time.monotonic()
+        self._touched = False
+
+    def _stuck(self, stuck_after: float, first_token_after: Optional[float]) -> bool:
+        if not self._held:
+            return False
+        limit = stuck_after
+        if not self._touched and first_token_after is not None:
+            limit = first_token_after
+        return time.monotonic() - self._progress_at > limit
+
+    def release(self) -> None:
+        """Hand the lock to the longest waiter, or free it."""
+        with self._mutex:
+            if not self._held:
+                raise RuntimeError("release unlocked lock")
+            if self._waiters:
+                self._take()
+                self._waiters.popleft().set()
+            else:
+                self._held = False
+
+    def locked(self) -> bool:
+        """Whether the lock is held."""
+        with self._mutex:
+            return self._held
+
+    def touch(self) -> None:
+        """Record that the holder produced a token."""
+        with self._mutex:
+            self._progress_at = time.monotonic()
+            self._touched = True
+
+    def is_stuck(
+        self, stuck_after: float, first_token_after: Optional[float] = None
+    ) -> bool:
+        """
+        Whether the holder has gone longer than first_token_after without a
+        first token, or longer than stuck_after since its last one.
+        """
+        with self._mutex:
+            return self._stuck(stuck_after, first_token_after)
+
+
+@dataclass
+class _StreamJob:
+    """One stream request, shared between the loop and the stream worker."""
+
+    prompt: str
+    max_tokens: int
+    send: Callable[[object], None]
+    stop: threading.Event = field(default_factory=threading.Event)
+
 
 llm_config = CONFIG["llm"]
 logger = LoggerFactory.instance().get_logger("llm")
@@ -63,11 +177,15 @@ class LlamaCppProvider(LLMProvider if LLAMA_CPP_AVAILABLE else object):
             n_gpu_layers=llm_config["gpu_layers"],
             verbose=llm_config["verbose"],
         )
-        self.lock = Lock()
-        # Streams queue on the gate without holding a thread, and their model
-        # steps run on a worker of their own, so waiting requests can never
-        # use up the threads the stream holding the lock needs.
-        self._stream_gate = asyncio.Lock()
+        self.lock = _FairLock()
+        self.lock_timeout = llm_config.get(
+            "lock_timeout_seconds", _DEFAULT_LOCK_TIMEOUT_SECONDS
+        )
+        self.first_token_timeout = llm_config.get(
+            "first_token_timeout_seconds", _DEFAULT_FIRST_TOKEN_TIMEOUT_SECONDS
+        )
+        # Streams run one at a time on a worker of their own, so waiting
+        # streams queue without holding a thread.
         self._stream_executor = _new_stream_executor()
 
     def generate(self, prompt: str, max_tokens: int) -> str:
@@ -77,14 +195,22 @@ class LlamaCppProvider(LLMProvider if LLAMA_CPP_AVAILABLE else object):
                 "LlamaCppProvider is unavailable."
             )
 
+        if not self._acquire_model():
+            logger.error(_BUSY_MESSAGE)
+            raise RuntimeError(_BUSY_MESSAGE)
         try:
-            with self.lock:
-                output = self.llm(
-                    prompt=prompt,
-                    max_tokens=max_tokens,
-                    echo=False,
-                )
-            return output["choices"][0]["text"].strip()
+            # Streamed so every token counts as progress for the lock, and a
+            # long but healthy call is never mistaken for a stuck one.
+            parts = []
+            for chunk in self.llm(
+                prompt=prompt,
+                max_tokens=max_tokens,
+                echo=False,
+                stream=True,
+            ):
+                self.lock.touch()
+                parts.append(_chunk_text(chunk) or "")
+            return "".join(parts).strip()
 
         except ValueError as exc:
             logger.error("Invalid model configuration: %s", exc)
@@ -99,6 +225,9 @@ class LlamaCppProvider(LLMProvider if LLAMA_CPP_AVAILABLE else object):
                 exc,
             )
             return "Sorry, something went wrong during generation."
+
+        finally:
+            self.lock.release()
 
     async def generate_stream(
         self, prompt: str, max_tokens: int
@@ -118,52 +247,39 @@ class LlamaCppProvider(LLMProvider if LLAMA_CPP_AVAILABLE else object):
             return
 
         loop = asyncio.get_running_loop()
-        stream = None
-        step = None
-        gated = False
-        holding = False
-        try:
-            await self._stream_gate.acquire()
-            gated = True
-            # The lock is shared with generate(), so this can wait on a
-            # blocking call that runs in another thread.
-            acquiring = self._submit(loop, self.lock.acquire)
+        chunks: asyncio.Queue = asyncio.Queue()
+
+        def send(item) -> None:
             try:
-                await asyncio.wait((acquiring,))
-            except asyncio.CancelledError:
-                # The pending acquire now owns the gate and releases both.
-                gated = False
-                _after_done(acquiring, self._release_after_acquire)
-                raise
-            acquiring.result()
-            holding = True
+                loop.call_soon_threadsafe(chunks.put_nowait, item)
+            except RuntimeError:
+                # The loop is closed, so nobody is reading any more.
+                job.stop.set()
 
-            # Creating the stream and every step after it run in the executor,
-            # so nothing depends on llama.cpp keeping stream=True lazy, and
-            # the lock stays held until the stream is closed.
-            step = self._submit(
-                loop,
-                partial(
-                    self.llm,
-                    prompt=prompt,
-                    max_tokens=max_tokens,
-                    echo=False,
-                    stream=True,
-                ),
+        # The model runs in a worker that holds the lock only while it
+        # generates and hands each chunk to the loop. The lock never waits
+        # on the client reading the stream.
+        job = _StreamJob(prompt, max_tokens, send)
+        producing = None
+        busy = False
+        try:
+            producing = self._submit(partial(self._produce, job))
+            # Queued after anything the worker sent, so the stream always
+            # ends, even if the job dies or is cancelled without a last word.
+            asyncio.wrap_future(producing).add_done_callback(
+                partial(_after_worker, chunks)
             )
-            await asyncio.wait((step,))
-            creating, step = step, None
-            stream = creating.result()
-
-            while True:
-                step = self._submit(loop, next, stream, _STREAM_END)
-                await asyncio.wait((step,))
-                done_step, step = step, None
-                chunk = done_step.result()
-                if chunk is _STREAM_END:
+            busy = not await self._wait_until_started(chunks)
+            while not busy:
+                item = await chunks.get()
+                if item is _STREAM_END:
                     break
+                if item is _WORKER_DONE:
+                    raise RuntimeError(_WORKER_STOPPED_MESSAGE)
+                if isinstance(item, Exception):
+                    raise item
 
-                text = _chunk_text(chunk)
+                text = _chunk_text(item)
                 if text is not None:
                     yield text
 
@@ -181,70 +297,95 @@ class LlamaCppProvider(LLMProvider if LLAMA_CPP_AVAILABLE else object):
             yield "Sorry, an unexpected error occurred."
 
         finally:
-            if step is not None and stream is None:
-                # Cancelled while the stream was being created: close it,
-                # if it got created, once the call returns.
-                _after_done(step, self._end_stream_after_create)
-            elif step is not None:
-                # Cancelled during a step: the thread may still be using the
-                # model, so the stream is closed once it returns.
-                _after_done(step, partial(self._end_stream_after_step, stream))
-            elif holding:
-                self._end_stream(stream)
-            elif gated:
-                self._stream_gate.release()
+            # The worker stops after the chunk it is on, then closes the
+            # stream and releases the lock. A job still queued never starts.
+            job.stop.set()
+            if producing is not None:
+                producing.cancel()
 
-    def _submit(self, loop, func, *args) -> asyncio.Future:
+        if busy:
+            logger.error(_BUSY_MESSAGE)
+            raise RuntimeError(_BUSY_MESSAGE)
+
+    async def _wait_until_started(self, chunks: asyncio.Queue) -> bool:
+        # The job may sit behind an earlier stream on the worker. Give up only
+        # if whoever holds the model looks stuck.
+        poll = min(_POLL_SECONDS, self.lock_timeout)
+        while True:
+            try:
+                item = await asyncio.wait_for(chunks.get(), poll)
+            except TimeoutError:
+                if self.lock.is_stuck(self.lock_timeout, self.first_token_timeout):
+                    return False
+                continue
+            if item is _WORKER_DONE:
+                raise RuntimeError(_WORKER_STOPPED_MESSAGE)
+            return item is _STARTED
+
+    def _produce(self, job: _StreamJob) -> None:
+        if job.stop.is_set():
+            return
+        if not self._acquire_model():
+            job.send(_BUSY)
+            return
+
+        stream = None
+        outcome = _STREAM_END
         try:
-            return loop.run_in_executor(self._stream_executor, func, *args)
+            if job.stop.is_set():
+                return
+            job.send(_STARTED)
+            stream = self.llm(
+                prompt=job.prompt,
+                max_tokens=job.max_tokens,
+                echo=False,
+                stream=True,
+            )
+            if job.stop.is_set():
+                return
+            for chunk in stream:
+                self.lock.touch()
+                if job.stop.is_set():
+                    return
+                job.send(chunk)
+        except Exception as exc:  # pylint: disable=broad-exception-caught
+            outcome = exc
+        finally:
+            try:
+                if stream is not None:
+                    stream.close()
+            except Exception:  # pylint: disable=broad-exception-caught
+                logger.warning("Closing the LLM stream failed.", exc_info=True)
+            finally:
+                self.lock.release()
+        # Sent once the model is free, so the stream ends after the lock does.
+        job.send(outcome)
+
+    def _acquire_model(self) -> bool:
+        return self.lock.acquire(
+            stuck_after=self.lock_timeout,
+            first_token_after=self.first_token_timeout,
+        )
+
+    def _submit(self, job: Callable[[], None]) -> Future:
+        try:
+            return self._stream_executor.submit(job)
         except Exception:
-            # The task can be queued even when no worker could start, so
+            # The job can be queued even when no worker could start, so
             # drop the executor rather than let a later worker run it.
             self._stream_executor.shutdown(wait=False, cancel_futures=True)
             self._stream_executor = _new_stream_executor()
             raise
-
-    def _end_stream(self, stream) -> None:
-        try:
-            if stream is not None:
-                stream.close()
-        finally:
-            self.lock.release()
-            self._stream_gate.release()
-
-    def _end_stream_after_step(self, stream, step: asyncio.Future) -> None:
-        try:
-            if not step.cancelled() and step.exception() is not None:
-                logger.warning(
-                    "LLM streaming step failed after the request was cancelled: %s",
-                    step.exception(),
-                )
-        finally:
-            self._end_stream(stream)
-
-    def _end_stream_after_create(self, creating: asyncio.Future) -> None:
-        stream = None
-        if not creating.cancelled() and creating.exception() is None:
-            stream = creating.result()
-        self._end_stream_after_step(stream, creating)
-
-    def _release_after_acquire(self, acquiring: asyncio.Future) -> None:
-        try:
-            if not acquiring.cancelled() and acquiring.exception() is None:
-                self.lock.release()
-        finally:
-            self._stream_gate.release()
 
 
 def _new_stream_executor() -> ThreadPoolExecutor:
     return ThreadPoolExecutor(max_workers=1, thread_name_prefix="llama-stream")
 
 
-def _after_done(future: asyncio.Future, callback) -> None:
-    if future.done():
-        callback(future)
-    else:
-        future.add_done_callback(callback)
+def _after_worker(chunks: asyncio.Queue, finished: asyncio.Future) -> None:
+    if not finished.cancelled():
+        finished.exception()
+    chunks.put_nowait(_WORKER_DONE)
 
 
 def _chunk_text(chunk: dict) -> Optional[str]:

@@ -17,6 +17,11 @@ llm:
   threads: 8
   gpu_layers: 0
   verbose: false
+  # Requests waiting for the local model give up once the request holding
+  # it looks stuck: no new token for lock_timeout_seconds, or no first token
+  # (prompt evaluation included) for first_token_timeout_seconds.
+  lock_timeout_seconds: 300
+  first_token_timeout_seconds: 900
 
 retrieval:
   embedding_model_name: "sentence-transformers/all-MiniLM-L6-v2"
