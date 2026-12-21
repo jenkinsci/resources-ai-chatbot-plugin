@@ -67,6 +67,7 @@ from api.services.file_service import (
     get_supported_extensions,
     FileProcessingError,
 )
+from api.services.chat_validator import ChatMessageError, parse_websocket_message
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.DEBUG)
@@ -191,46 +192,24 @@ async def chatbot_stream(websocket: WebSocket, session_id: str):
             data = await websocket.receive_text()
 
             try:
-                message_data = json.loads(data)
-            except json.JSONDecodeError:
+                chat_request = parse_websocket_message(data)
+            except ChatMessageError as exc:
                 logger.warning(
-                    "Malformed JSON from session %s", session_id
-                )
-                await websocket.send_text(
-                    json.dumps({"error": "Invalid JSON format."})
-                )
-                continue
-
-            if not isinstance(message_data, dict):
-                logger.warning(
-                    "Invalid JSON payload type from session %s: %s",
+                    "Invalid WebSocket message from session %s: %s",
                     session_id,
-                    type(message_data).__name__,
+                    exc,
                 )
-                await websocket.send_text(
-                    json.dumps(
-                        {"error": "Invalid message payload. Expected JSON object."}
-                    )
-                )
+                await websocket.send_text(json.dumps({"error": str(exc)}))
                 continue
 
-            user_message = message_data.get("message", "")
-            provider_id = message_data.get("provider", "local")
-
-            if not user_message:
-                continue
-
-            if not isinstance(provider_id, str):
-                await websocket.send_text(
-                    json.dumps({"error": "Provider ID must be a string."})
-                )
+            if chat_request is None:
                 continue
 
             try:
-                with provider_manager.activate(provider_id):
+                with provider_manager.activate(chat_request.provider):
                     async for token in get_chatbot_reply_stream(
                         session_id,
-                        user_message,
+                        chat_request.message,
                     ):
                         await websocket.send_text(
                             json.dumps({"token": token})
