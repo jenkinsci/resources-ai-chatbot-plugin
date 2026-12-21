@@ -618,3 +618,25 @@ def test_fair_lock_uses_the_first_token_window_until_the_first_touch():
     assert lock.is_stuck(0.1, first_token_after=1.0)
     lock.release()
     assert not lock.is_stuck(0.1, first_token_after=1.0)
+
+
+@pytest.mark.parametrize("value", [30, 2.5])
+def test_timeout_setting_keeps_valid_values(monkeypatch, value):
+    """Positive numbers from config are used as is."""
+    monkeypatch.setattr(lcp, "llm_config", {"lock_timeout_seconds": value})
+    assert lcp._timeout_setting("lock_timeout_seconds", 300) == value
+
+
+def test_timeout_setting_uses_default_when_missing(monkeypatch):
+    """A missing key gives the default."""
+    monkeypatch.setattr(lcp, "llm_config", {})
+    assert lcp._timeout_setting("lock_timeout_seconds", 300) == 300
+
+
+@pytest.mark.parametrize(
+    "value", [0, -5, "300", None, True, float("nan"), float("inf")]
+)
+def test_timeout_setting_falls_back_on_invalid_values(monkeypatch, value):
+    """Zero, negative, non-numeric and non-finite values give the default."""
+    monkeypatch.setattr(lcp, "llm_config", {"first_token_timeout_seconds": value})
+    assert lcp._timeout_setting("first_token_timeout_seconds", 900) == 900

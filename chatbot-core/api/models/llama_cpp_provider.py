@@ -13,6 +13,7 @@ on quantized models (GGUF format).
 import asyncio
 import collections
 import logging
+import math
 import threading
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -154,6 +155,27 @@ llm_config = CONFIG["llm"]
 logger = LoggerFactory.instance().get_logger("llm")
 
 
+def _timeout_setting(name: str, default: float) -> float:
+    """
+    Read a timeout from the llm config. Anything that is not a positive,
+    finite number falls back to the default, since zero or negative would
+    fail every waiting request at once and a string would break the polling.
+    """
+    value = llm_config.get(name, default)
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not math.isfinite(value)
+        or value <= 0
+    ):
+        logger.warning(
+            "Invalid llm.%s %r, using the default of %s seconds.",
+            name, value, default,
+        )
+        return default
+    return value
+
+
 class LlamaCppProvider(LLMProvider if LLAMA_CPP_AVAILABLE else object):
     """
     LLMProvider implementation for local llama.cpp models,
@@ -178,10 +200,10 @@ class LlamaCppProvider(LLMProvider if LLAMA_CPP_AVAILABLE else object):
             verbose=llm_config["verbose"],
         )
         self.lock = _FairLock()
-        self.lock_timeout = llm_config.get(
+        self.lock_timeout = _timeout_setting(
             "lock_timeout_seconds", _DEFAULT_LOCK_TIMEOUT_SECONDS
         )
-        self.first_token_timeout = llm_config.get(
+        self.first_token_timeout = _timeout_setting(
             "first_token_timeout_seconds", _DEFAULT_FIRST_TOKEN_TIMEOUT_SECONDS
         )
         # Streams run one at a time on a worker of their own, so waiting
