@@ -151,6 +151,13 @@ make api
 
 The default backend URL is `http://localhost:8000`.
 
+> **Note:** These steps start the backend without a local LLM. `llama-cpp-python`
+> is commented out in the requirements files and the model is not downloaded, so
+> local chat completions won't work. To enable them, run `pip install llama-cpp-python`
+> inside `chatbot-core/venv` and download the model as described in the
+> [setup guide](README.md#installation-guide-for-linux). Alternatively, use a hosted
+> provider as described in the [third-party provider guide](../chatbot-core/litellm.md).
+
 ## Step 8 — Run the Jenkins Plugin
 
 Open a second Ubuntu terminal and start Jenkins with the plugin loaded:

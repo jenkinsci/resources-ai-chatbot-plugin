@@ -26,3 +26,12 @@ Given a query string, this script:
 Provides helper functions for:
 - Loading the FAISS index and associated metadata from disk
 - Performing vector search using a query embedding
+
+### Script: `retriever_bm25.py`
+
+#### Purpose
+
+Provides the keyword-based (BM25) side of hybrid search. Given a query and a source name, it:
+- Loads the BM25 index for that source and the associated metadata
+- Searches the index for the top `k` chunks
+- Keeps only the results whose score reaches the configured keyword threshold

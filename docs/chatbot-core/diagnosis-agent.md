@@ -105,7 +105,7 @@ The normal message endpoint accepts an optional `log_context` field:
 
 ### Relevant Log Lines
 
-[`extract_relevant_log_lines()`](../../chatbot-core/api/tools/log_parser.py) searches for Jenkins error anchors, including `ERROR`, `FATAL`, `BUILD FAILURE`, and `Finished: FAILURE`.
+[`extract_relevant_log_lines()`](../../chatbot-core/api/tools/log_parser.py) searches for Jenkins error anchors, including `[ERROR]`, `[FATAL]`, `FATAL:`, `BUILD FAILURE`, and `FAILURE: Build failed`.
 
 For each error it keeps nearby lines before and after the match. If no error anchor is found, it returns the final lines of the console output. Jenkins wrapper failures such as `script returned exit code` are used as a fallback, and the final failure footer is retained when it follows the selected error section.
 
