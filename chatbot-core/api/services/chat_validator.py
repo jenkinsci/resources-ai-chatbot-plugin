@@ -23,7 +23,7 @@ def parse_websocket_message(raw: str) -> Optional[ChatRequest]:
         raise ChatMessageError("Invalid message payload. Expected JSON object.")
 
     message = data.get("message", "")
-    if not message:
+    if message is None or message == "":
         return None
 
     provider = data.get("provider", "local")
