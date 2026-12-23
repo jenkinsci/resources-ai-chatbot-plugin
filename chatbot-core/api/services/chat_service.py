@@ -43,9 +43,12 @@ logger = LoggerFactory.instance().get_logger("api")
 llm_config = CONFIG["llm"]
 retrieval_config = CONFIG["retrieval"]
 provider_manager = build_provider_manager(llm_provider)
-# A search query generated from a pasted log names an error, so it is short.
+# A search query generated from a build log names an error, so it is short.
 # The log that feeds the prompt is untrusted, so a longer reply is not used.
 MAX_LOG_SEARCH_QUERY_CHARS = 500
+# The "Analyze Build Failure" action attaches its log excerpt under this name
+# (see frontend/src/components/Chatbot.tsx).
+BUILD_LOG_FILENAME = "jenkins-build.log"
 CODE_BLOCK_PLACEHOLDER_PATTERN = r"\[\[(?:CODE_BLOCK|CODE_SNIPPET)_(\d+)\]\]"
 SOURCE_TOP_K_CONFIG_KEYS = {
     "plugins": "top_k_plugins",
@@ -113,7 +116,7 @@ def get_chatbot_reply(
         raise RuntimeError(
             f"Session '{session_id}' not found in the memory store.")
 
-    context = _retrieve_context_for(user_input)
+    context = _retrieve_context_for(user_input, files)
     logger.debug("Context retrieved: %s", _sanitize_log_payload(context))
 
     # Process file context if files are provided
@@ -686,40 +689,57 @@ def _generate_search_query_from_logs(log_text: str) -> str:
     return search_query.strip()
 
 
-def _retrieve_context_for(user_input: str) -> str:
-    """Retrieve context for a message, searching a pasted log by a short query."""
-    return retrieve_context(_build_retrieval_query(user_input))
+def _retrieve_context_for(
+        user_input: str, files: Optional[List[FileAttachment]] = None) -> str:
+    """Retrieve context for a message, searching a build log by a short query."""
+    return retrieve_context(_build_retrieval_query(user_input, files))
 
 
-def _build_retrieval_query(user_input: str) -> str:
+def _find_build_log(user_input: str, files: Optional[List[FileAttachment]]) -> str:
+    """
+    Get the build log of a message, or an empty string if it has none.
+
+    The log is pasted into the message, or attached as a file by the
+    "Analyze Build Failure" action.
+    """
+    if is_pasted_build_log(user_input):
+        return user_input
+
+    return next(
+        (file.content for file in files or [] if file.filename == BUILD_LOG_FILENAME), "")
+
+
+def _build_retrieval_query(
+        user_input: str, files: Optional[List[FileAttachment]] = None) -> str:
     """
     Pick the text used for vector search.
 
-    A pasted build log is reduced to its sanitized error lines and turned
+    A build log is reduced to its sanitized error lines and turned
     into a short search query, because thousands of log lines retrieve
     unrelated documents. Any other message, or a log for which no query
     could be generated or the query is too long, is searched as typed.
-    The prompt still gets the user's full message.
+    The prompt still gets the user's full message and the attached files.
     """
-    if not is_pasted_build_log(user_input):
+    build_log = _find_build_log(user_input, files)
+    if not build_log:
         return user_input
 
-    log_context = prepare_log_context(user_input)
+    log_context = prepare_log_context(build_log)
     if not log_context:
         return user_input
 
     search_query = _generate_search_query_from_logs(log_context)
     if not search_query:
-        logger.warning("Could not build a search query from the pasted log; "
-                       "searching the full message instead")
+        logger.warning("Could not build a search query from the build log; "
+                       "searching the message instead")
         return user_input
 
     if len(search_query) > MAX_LOG_SEARCH_QUERY_CHARS:
-        logger.warning("The search query built from the pasted log has %d chars "
-                       "(limit %d); searching the full message instead",
+        logger.warning("The search query built from the build log has %d chars "
+                       "(limit %d); searching the message instead",
                        len(search_query), MAX_LOG_SEARCH_QUERY_CHARS)
         return user_input
 
-    logger.info("Using a %d-char search query for a %d-char pasted log",
-                len(search_query), len(user_input))
+    logger.info("Using a %d-char search query for a %d-char build log",
+                len(search_query), len(build_log))
     return search_query
