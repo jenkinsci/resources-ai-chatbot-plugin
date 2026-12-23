@@ -143,6 +143,12 @@ def test_parse_graph_query_abstains_on_negated_query(query):
         "Do I need the Git plugin to send notifications?",
         "What do you require to configure Blue Ocean?",
         "We need to update the Git plugin",
+        "I really need help with the Git plugin",
+        "Do I really need the Git plugin to send notifications?",
+        "What do you actually require to configure Blue Ocean?",
+        "I will need the Git plugin",
+        "You might need the Git plugin",
+        "I'll need the Git plugin",
     ],
 )
 def test_parse_graph_query_abstains_when_person_is_the_subject(query):
@@ -167,6 +173,27 @@ def test_parse_graph_query_keeps_need_with_plugin_subject():
     plan = parse_graph_query("Does Blue Ocean need Git?", PLUGIN_LOOKUP)
 
     assert plan.direction == "pairwise"
+    assert plan.target_entity.entity_id == "git"
+
+
+def test_parse_graph_query_finds_later_relation_after_adverb_and_person():
+    """Verify "I really need" does not hide a later real relation."""
+    plan = parse_graph_query(
+        "I really need to know if Blue Ocean depends on Git",
+        PLUGIN_LOOKUP,
+    )
+
+    assert plan.direction == "pairwise"
+    assert plan.source_entity.entity_id == "blueocean"
+    assert plan.target_entity.entity_id == "git"
+
+
+def test_parse_graph_query_keeps_need_after_adverb_with_plugin_subject():
+    """Verify an adverb before "need" still parses with a plugin subject."""
+    plan = parse_graph_query("Does Blue Ocean really need Git?", PLUGIN_LOOKUP)
+
+    assert plan.direction == "pairwise"
+    assert plan.source_entity.entity_id == "blueocean"
     assert plan.target_entity.entity_id == "git"
 
 

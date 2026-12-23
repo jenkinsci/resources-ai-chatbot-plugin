@@ -40,6 +40,15 @@ CONFLICT_RELATIONS = (
 NEGATION_PATTERN = re.compile(r"\b(?:not|never|cannot)\b|n['\u2019]t\b", re.IGNORECASE)
 # "I need", "you require" and "we need" are not plugin relations.
 PERSON_SUBJECTS = frozenset({"i", "we", "you"})
+# Words allowed between a person subject and the relation, as in "I really need".
+PERSON_SUBJECT_FILLERS = frozenset(
+    {
+        "really", "actually", "just", "also", "still", "definitely", "probably",
+        "even", "ever", "only", "truly", "do", "does", "did", "will", "would",
+        "might", "may", "can", "could", "should", "must", "shall", "ll",
+    }
+)
+MAX_PERSON_SUBJECT_FILLERS = 3
 
 
 @dataclass(frozen=True)
@@ -181,6 +190,27 @@ def _tokens(query: str) -> tuple[QueryToken, ...]:
     )
 
 
+def _follows_person_subject(tokens: tuple[QueryToken, ...], index: int) -> bool:
+    """
+    Check whether a person subject comes right before a token.
+
+    Args:
+        tokens: Query tokens.
+        index: Position of the candidate relation token.
+
+    Returns:
+        ``True`` when "i", "we" or "you" precedes the token, allowing up to
+        three filler words such as "really" or "will" in between.
+    """
+    window = tokens[max(0, index - MAX_PERSON_SUBJECT_FILLERS - 1) : index]
+    for previous in reversed(window):
+        if previous.text in PERSON_SUBJECTS:
+            return True
+        if previous.text not in PERSON_SUBJECT_FILLERS:
+            return False
+    return False
+
+
 def _find_relation(query: str) -> RelationMention | None:
     """
     Find a supported relation phrase without assigning direction.
@@ -193,7 +223,7 @@ def _find_relation(query: str) -> RelationMention | None:
     """
     tokens = _tokens(query)
     for index, token in enumerate(tokens):
-        if index and tokens[index - 1].text in PERSON_SUBJECTS:
+        if _follows_person_subject(tokens, index):
             continue
         for phrase, family in (*DEPENDENCY_RELATIONS, *CONFLICT_RELATIONS):
             words = phrase.split()
