@@ -136,6 +136,40 @@ def test_parse_graph_query_abstains_on_negated_query(query):
     assert parse_graph_query(query, PLUGIN_LOOKUP) is None
 
 
+@pytest.mark.parametrize(
+    "query",
+    [
+        "I need help with the Git plugin",
+        "Do I need the Git plugin to send notifications?",
+        "What do you require to configure Blue Ocean?",
+        "We need to update the Git plugin",
+    ],
+)
+def test_parse_graph_query_abstains_when_person_is_the_subject(query):
+    """Verify "I need" style wording is not read as a plugin dependency."""
+    assert parse_graph_query(query, PLUGIN_LOOKUP) is None
+
+
+def test_parse_graph_query_finds_later_relation_after_person_subject():
+    """Verify a real relation later in the query is still parsed."""
+    plan = parse_graph_query(
+        "I need to know if Blue Ocean depends on Git",
+        PLUGIN_LOOKUP,
+    )
+
+    assert plan.direction == "pairwise"
+    assert plan.source_entity.entity_id == "blueocean"
+    assert plan.target_entity.entity_id == "git"
+
+
+def test_parse_graph_query_keeps_need_with_plugin_subject():
+    """Verify "need" still parses when a plugin is the subject."""
+    plan = parse_graph_query("Does Blue Ocean need Git?", PLUGIN_LOOKUP)
+
+    assert plan.direction == "pairwise"
+    assert plan.target_entity.entity_id == "git"
+
+
 def test_parse_graph_query_keeps_positive_dependency_query():
     """Verify a non-negated incoming dependency query still parses."""
     plan = parse_graph_query("Which plugins depend on Git?", PLUGIN_LOOKUP)
