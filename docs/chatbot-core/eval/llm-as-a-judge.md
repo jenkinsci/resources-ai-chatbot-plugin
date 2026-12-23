@@ -266,7 +266,8 @@ Other parameters, such as thresholds, context windows, retry settings, timeouts,
 
 - Ollama startup is checked before model pulls and generation.
 - Ollama server logs are saved under each shard artifact.
-- Missing metric values can be retried with configurable retry attempts and concurrency.
+- Cases with missing or errored metrics are retried with configurable attempts and concurrency.
+- For each question and metric, the runner keeps the first numeric score returned without an error. A score below the quality threshold still counts as a completed evaluation.
 
 ### Retrieval Edge Cases
 
