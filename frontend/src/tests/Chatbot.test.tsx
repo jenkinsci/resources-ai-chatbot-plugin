@@ -92,6 +92,8 @@ jest.mock("../components/Input", () => ({
     input,
     setInput,
     onSend,
+    onCancel,
+    onFilesAttached,
     showBuildFailureAction,
     onAnalyzeBuild,
   }: InputProps) => (
@@ -106,6 +108,12 @@ jest.mock("../components/Input", () => ({
       />
       <button onClick={() => setInput("Hello bot")}>Set Input</button>
       <button onClick={onSend}>Send Message</button>
+      <button onClick={onCancel}>Cancel Message</button>
+      <button
+        onClick={() => onFilesAttached?.([new File(["log"], "build.log")])}
+      >
+        Attach File
+      </button>
     </div>
   ),
 }));
@@ -261,6 +269,67 @@ describe("Chatbot component", () => {
       );
     });
   });
+
+  it.each([
+    ["a text message", false],
+    ["a message with a file", true],
+  ])(
+    "does not add a bot reply when %s is cancelled",
+    async (_name, hasFile) => {
+      sessionStorage.setItem(
+        "chatbot-sessions",
+        JSON.stringify([
+          {
+            id: "session-1",
+            messages: [],
+            createdAt: "2024-01-01",
+            isLoading: false,
+            loadingStatus: null,
+          },
+        ]),
+      );
+      sessionStorage.setItem("chatbot-last-session-id", "session-1");
+
+      const sendRequest = (
+        hasFile
+          ? chatbotApi.fetchChatbotReplyWithFiles
+          : chatbotApi.fetchChatbotReply
+      ) as jest.Mock;
+      // Like the real helpers, resolve with the error message on abort.
+      sendRequest.mockImplementationOnce((...args) => {
+        const signal: AbortSignal = args[hasFile ? 3 : 2];
+        return new Promise((resolve) => {
+          signal.addEventListener("abort", () =>
+            resolve({
+              id: "bot-msg-1",
+              sender: "jenkins-bot",
+              text: getChatbotText("errorMessage"),
+            }),
+          );
+        });
+      });
+
+      render(<Chatbot />);
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: getChatbotText("toggleButtonLabel"),
+        }),
+      );
+      if (hasFile) {
+        fireEvent.click(screen.getByText("Attach File"));
+      }
+      fireEvent.click(screen.getByText("Set Input"));
+      fireEvent.click(screen.getByText("Send Message"));
+      expect(screen.getByTestId("messages")).toHaveTextContent("Loading...");
+      expect(sendRequest).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        fireEvent.click(screen.getByText("Cancel Message"));
+      });
+
+      expect(screen.getByTestId("messages").textContent).toBe("Hello bot");
+    },
+  );
 
   it("does not send deleted build logs from pending context", async () => {
     jest.useFakeTimers();

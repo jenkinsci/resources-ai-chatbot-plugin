@@ -357,6 +357,10 @@ export const Chatbot = () => {
                 controller.signal,
                 selectedProviderId,
               );
+      // The API helpers resolve with an error message when a request is aborted.
+      if (controller.signal.aborted) {
+        return;
+      }
       appendMessageToCurrentSession(botReply);
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") {
