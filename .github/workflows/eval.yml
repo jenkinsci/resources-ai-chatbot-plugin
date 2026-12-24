@@ -350,6 +350,12 @@ jobs:
             --minimum-metric-coverage '${{ needs.prepare-response-matrix.outputs.minimum_metric_coverage }}' \
             --threshold-score '${{ needs.prepare-response-matrix.outputs.metric_threshold }}'
 
+      - name: Generate offline evaluation dashboard
+        if: always()
+        run: |
+          python3 chatbot-core/tests/eval/runners/generate_dashboard.py \
+            --combined-dir artifacts/combined
+
       - name: Publish evaluation report
         if: always()
         run: |
