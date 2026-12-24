@@ -204,8 +204,9 @@ class PluginImpactReport:  # pylint: disable=too-many-instance-attributes
             through an absent plugin cannot be followed.
         unknowns (tuple[InventoryUnknown, ...]): Every fact the whole inventory
             leaves open, sorted by plugin ID, dependency ID and reason.
-        summary (str): Number of dependents, what can make it wrong, and what the
-            report does not cover. Always set from the other fields.
+        summary (str): Number of dependents per impact, what can make it wrong,
+            number of unknowns, and what the report does not cover. Always set
+            from the other fields.
     """
 
     plugin_id: str
@@ -221,11 +222,18 @@ class PluginImpactReport:  # pylint: disable=too-many-instance-attributes
         """
         Set the summary, so that no report exists without its scope.
         """
-        sentences = [f"Dependents found: {self.total_dependents}."]
+        counts = Counter(dependent.impact for dependent in self.dependents)
+        by_impact = ", ".join(
+            f"{counts[impact]} {impact.value}" for impact in ImpactType if counts[impact]
+        )
+        total = f"{self.total_dependents} ({by_impact})" if by_impact else "0"
+        sentences = [f"Dependents found: {total}."]
         if not self.installed:
             sentences.append("The selected plugin is not in the inventory.")
         if self.may_miss_dependents:
             sentences.append("The inventory has gaps, so this number can be too low.")
+        if self.unknowns:
+            sentences.append(f"Unknowns in the inventory: {len(self.unknowns)}.")
         sentences.append(_SCOPE_STATEMENT)
         object.__setattr__(self, "summary", " ".join(sentences))
 

@@ -142,6 +142,29 @@ def test_report_keeps_one_shortest_path_and_every_direct_edge():
     ]
 
 
+def test_report_path_takes_lowest_next_plugin_id():
+    """
+    Verify the next plugin ID decides between equal routes, not a later one.
+    """
+    inventory = (
+        build_plugin("plugin-x", "plugin-a", "plugin-b"),
+        build_plugin("plugin-a", "plugin-d"),
+        build_plugin("plugin-b", "plugin-c"),
+        build_plugin("plugin-c", "credentials"),
+        build_plugin("plugin-d", "credentials"),
+        build_plugin("credentials"),
+    )
+
+    report = build_impact_report(inventory, "credentials")
+
+    assert report.dependents[-1].path == (
+        "plugin-x",
+        "plugin-a",
+        "plugin-d",
+        "credentials",
+    )
+
+
 def test_report_ends_on_cycle_through_selected_plugin():
     """
     Verify a cycle ends and never counts the selected plugin as a dependent.
@@ -628,20 +651,36 @@ def test_report_shows_when_total_can_be_too_low(entry, may_miss):
 @pytest.mark.parametrize(
     ("inventory", "findings"),
     [
-        ((build_plugin("credentials"),), "Dependents found: 0."),
+        ((build_versioned("credentials", "2.6"),), "Dependents found: 0."),
         (
-            (build_plugin("credentials"), build_plugin("plugin-a", "credentials")),
-            "Dependents found: 1.",
+            (
+                build_versioned("credentials", "2.6"),
+                build_versioned("plugin-a", "1.0", ("credentials", "2.7")),
+            ),
+            "Dependents found: 1 (1 required). "
+            "Unknowns in the inventory: 1.",
+        ),
+        (
+            (
+                build_plugin("credentials"),
+                build_entry("plugin-a", False, ("credentials", False)),
+                build_entry("plugin-b", True, ("credentials", True)),
+                build_entry("plugin-c", True, ("credentials", True)),
+            ),
+            "Dependents found: 3 (2 optional, 1 disabled). "
+            "Unknowns in the inventory: 7.",
         ),
         (
             (build_plugin("credentials"), InventoryPlugin(plugin_id="plugin-a")),
             "Dependents found: 0. "
-            "The inventory has gaps, so this number can be too low.",
+            "The inventory has gaps, so this number can be too low. "
+            "Unknowns in the inventory: 4.",
         ),
         (
             (),
             "Dependents found: 0. "
-            "The selected plugin is not in the inventory.",
+            "The selected plugin is not in the inventory. "
+            "Unknowns in the inventory: 1.",
         ),
     ],
 )
@@ -700,6 +739,20 @@ def test_report_does_not_mutate_inventory():
     build_impact_report(inventory, "credentials")
 
     assert inventory == original
+
+
+def test_inventory_entry_does_not_follow_changes_to_caller_list():
+    """
+    Verify an entry built from a list keeps the dependencies it was given.
+    """
+    dependencies = [InventoryDependency(plugin_id="credentials", optional=False)]
+    entry = InventoryPlugin(plugin_id="plugin-a", dependencies=dependencies)
+
+    dependencies.clear()
+
+    assert entry.dependencies == (
+        InventoryDependency(plugin_id="credentials", optional=False),
+    )
 
 
 @pytest.mark.parametrize("plugin_id", ["", "  "])
