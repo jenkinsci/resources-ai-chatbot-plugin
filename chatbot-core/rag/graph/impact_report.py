@@ -50,16 +50,61 @@ class UnknownReason(str, Enum):
 
 def _require_plugin_id(plugin_id: str) -> None:
     """
-    Require a plugin ID to contain a non-whitespace value.
+    Require a plugin ID to be a string with a non-whitespace value.
 
     Args:
         plugin_id (str): Plugin ID to validate.
 
     Raises:
-        ValueError: If the plugin ID is empty or only whitespace.
+        ValueError: If the plugin ID is not a string, is empty or is only
+            whitespace.
     """
-    if not plugin_id or not plugin_id.strip():
+    if not isinstance(plugin_id, str):
+        raise ValueError("plugin_id must be a string")
+    if not plugin_id.strip():
         raise ValueError("plugin_id must not be empty")
+
+
+def _require_type_or_none(value: object, expected_type: type, field_name: str) -> None:
+    """
+    Require a field that can be missing to have the expected type.
+
+    Args:
+        value (object): Field value to validate.
+        expected_type (type): Type of a supplied value.
+        field_name (str): Field name used in the error message.
+
+    Raises:
+        ValueError: If the value is neither None nor of the expected type.
+    """
+    if value is not None and not isinstance(value, expected_type):
+        raise ValueError(f"{field_name} must be a {expected_type.__name__} or None")
+
+
+def _to_entry_tuple(entries: Iterable, entry_type: type, field_name: str) -> tuple:
+    """
+    Copy entries to a tuple and require each one to have the expected type.
+
+    Args:
+        entries (Iterable): Entries to copy.
+        entry_type (type): Type of every entry.
+        field_name (str): Field name used in the error message.
+
+    Returns:
+        tuple: The entries in the same order.
+
+    Raises:
+        ValueError: If the value is text or not iterable, or if an entry has
+            another type.
+    """
+    if isinstance(entries, (str, bytes)) or not isinstance(entries, Iterable):
+        raise ValueError(
+            f"{field_name} must be an iterable of {entry_type.__name__}"
+        )
+    entries = tuple(entries)
+    if not all(isinstance(entry, entry_type) for entry in entries):
+        raise ValueError(f"{field_name} must contain only {entry_type.__name__}")
+    return entries
 
 
 @dataclass(frozen=True)
@@ -84,9 +129,11 @@ class InventoryDependency:
         Validate dependency fields after dataclass construction.
 
         Raises:
-            ValueError: If the plugin ID is empty.
+            ValueError: If the plugin ID is empty or a field has a wrong type.
         """
         _require_plugin_id(self.plugin_id)
+        _require_type_or_none(self.optional, bool, "optional")
+        _require_type_or_none(self.minimum_version, str, "minimum_version")
 
 
 @dataclass(frozen=True)
@@ -115,11 +162,16 @@ class InventoryPlugin:
         Validate plugin fields after dataclass construction.
 
         Raises:
-            ValueError: If the plugin ID is empty.
+            ValueError: If the plugin ID is empty or a field has a wrong type.
         """
         _require_plugin_id(self.plugin_id)
-        if self.dependencies is not None and not isinstance(self.dependencies, tuple):
-            object.__setattr__(self, "dependencies", tuple(self.dependencies))
+        _require_type_or_none(self.enabled, bool, "enabled")
+        _require_type_or_none(self.version, str, "version")
+        if self.dependencies is not None:
+            dependencies = _to_entry_tuple(
+                self.dependencies, InventoryDependency, "dependencies"
+            )
+            object.__setattr__(self, "dependencies", dependencies)
 
 
 @dataclass(frozen=True)
@@ -645,10 +697,11 @@ def build_impact_report(
         PluginImpactReport: Affected plugins and the dependencies between them.
 
     Raises:
-        ValueError: If the selected plugin ID is empty.
+        ValueError: If the selected plugin ID is empty or not a string, or if
+            the inventory does not contain only InventoryPlugin entries.
     """
     _require_plugin_id(plugin_id)
-    inventory = tuple(inventory)
+    inventory = _to_entry_tuple(inventory, InventoryPlugin, "inventory")
     enabled_by_id = _index_enabled_states(inventory)
     edges = _collect_edges(inventory)
     dependents = _find_dependents(edges, enabled_by_id, plugin_id)
