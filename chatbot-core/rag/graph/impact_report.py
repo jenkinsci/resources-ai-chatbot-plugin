@@ -1,8 +1,16 @@
 """Read-only impact report for disabling a plugin, built from one inventory."""
 
-from collections.abc import Iterable
+import re
+from collections import Counter
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from enum import Enum
+from itertools import zip_longest
+
+# Release numbers, build numbers and suffix, such as "4.5.14", "-269" and ".vfa_2321039a_83".
+_VERSION_PATTERN = re.compile(
+    r"([0-9]+(?:\.[0-9]+)*)(?:-([0-9]+(?:\.[0-9]+)*))?([.-]?[A-Za-z].*)?"
+)
 
 
 class ImpactType(str, Enum):
@@ -16,6 +24,23 @@ class ImpactType(str, Enum):
     OPTIONAL = "optional"
     UNKNOWN = "unknown"
     DISABLED = "disabled"
+
+
+class UnknownReason(str, Enum):
+    """
+    Why the inventory does not settle a fact.
+    """
+
+    NOT_IN_INVENTORY = "not_in_inventory"
+    DUPLICATE_ENTRY = "duplicate_entry"
+    SELF_DEPENDENCY = "self_dependency"
+    MISSING_VERSION = "missing_version"
+    MISSING_ENABLED = "missing_enabled"
+    MISSING_DEPENDENCIES = "missing_dependencies"
+    MISSING_MINIMUM_VERSION = "missing_minimum_version"
+    MISSING_OPTIONAL = "missing_optional"
+    VERSION_BELOW_MINIMUM = "version_below_minimum"
+    VERSION_NOT_COMPARABLE = "version_not_comparable"
 
 
 def _require_plugin_id(plugin_id: str) -> None:
@@ -41,10 +66,13 @@ class InventoryDependency:
         plugin_id (str): Plugin ID of the dependency.
         optional (bool | None): Whether the dependency is optional, or None when
             the inventory does not supply it.
+        minimum_version (str | None): Lowest version the plugin accepts. None or
+            a blank value means the inventory does not supply it.
     """
 
     plugin_id: str
     optional: bool | None = None
+    minimum_version: str | None = None
 
     def __post_init__(self) -> None:
         """
@@ -68,11 +96,14 @@ class InventoryPlugin:
         dependencies (tuple[InventoryDependency, ...] | None): Declared
             dependencies. An empty tuple means the plugin declares none, and
             None means the inventory does not supply them.
+        version (str | None): Installed version. None or a blank value means the
+            inventory does not supply it.
     """
 
     plugin_id: str
     enabled: bool | None = None
     dependencies: tuple[InventoryDependency, ...] | None = None
+    version: str | None = None
 
     def __post_init__(self) -> None:
         """
@@ -126,6 +157,29 @@ class DependencyEdge:
 
 
 @dataclass(frozen=True)
+class InventoryUnknown:
+    """
+    Fact the inventory leaves open, reported instead of guessed.
+
+    Args:
+        plugin_id (str): Plugin ID the unknown is about.
+        reason (UnknownReason): Why the fact is not settled.
+        dependency_id (str | None): Plugin ID of the declared dependency, when
+            the unknown is about one.
+        installed_version (str | None): Installed version of the dependency, set
+            only for version checks.
+        minimum_version (str | None): Declared minimum version, set only for
+            version checks.
+    """
+
+    plugin_id: str
+    reason: UnknownReason
+    dependency_id: str | None = None
+    installed_version: str | None = None
+    minimum_version: str | None = None
+
+
+@dataclass(frozen=True)
 class PluginImpactReport:
     """
     Dependents of a selected plugin found in one inventory.
@@ -143,6 +197,8 @@ class PluginImpactReport:
         absent_dependencies (tuple[DependencyEdge, ...]): Every dependency in the
             inventory whose target is not in it, sorted the same way. Routes
             through an absent plugin cannot be followed.
+        unknowns (tuple[InventoryUnknown, ...]): Every fact the whole inventory
+            leaves open, sorted by plugin ID, dependency ID and reason.
     """
 
     plugin_id: str
@@ -151,6 +207,7 @@ class PluginImpactReport:
     dependents: tuple[PluginDependent, ...]
     edges: tuple[DependencyEdge, ...]
     absent_dependencies: tuple[DependencyEdge, ...]
+    unknowns: tuple[InventoryUnknown, ...]
 
     @property
     def total_dependents(self) -> int:
@@ -161,6 +218,31 @@ class PluginImpactReport:
             int: Number of direct and transitive dependents.
         """
         return len(self.dependents)
+
+    @property
+    def may_miss_dependents(self) -> bool:
+        """
+        Tell whether a gap in the inventory can hide a dependent.
+
+        A plugin that is not a known dependent can still be one when its
+        dependencies are not supplied, or when it declares an absent dependency.
+        An absent optional dependency is normal, so it does not count.
+
+        Returns:
+            bool: True when the total can be too low.
+        """
+        known_ids = {self.plugin_id, *(plugin.plugin_id for plugin in self.dependents)}
+        open_ids = {
+            unknown.plugin_id
+            for unknown in self.unknowns
+            if unknown.reason is UnknownReason.MISSING_DEPENDENCIES
+        }
+        open_ids.update(
+            edge.source_id
+            for edge in self.absent_dependencies
+            if edge.optional is not True
+        )
+        return not open_ids <= known_ids
 
 
 def _index_enabled_states(
@@ -301,6 +383,164 @@ def _find_dependents(
     return dependents
 
 
+def _is_blank(value: str | None) -> bool:
+    """
+    Check whether a text field is not supplied.
+
+    Args:
+        value (str | None): Field value.
+
+    Returns:
+        bool: True for None, an empty string or only whitespace.
+    """
+    return not value or not value.strip()
+
+
+def _is_older(installed: str, minimum: str) -> bool | None:
+    """
+    Compare two plugin versions by their release numbers, then build numbers.
+
+    Jenkins orders versions with hudson.util.VersionNumber. This check covers only
+    the part that numbers decide, and leaves suffixes such as "-rc" undecided.
+
+    Args:
+        installed (str): Installed version.
+        minimum (str): Declared minimum version.
+
+    Returns:
+        bool | None: Whether the installed version is older, or None when the
+            numbers do not decide the order.
+    """
+    if installed == minimum:
+        return False
+    matches = [_VERSION_PATTERN.fullmatch(version) for version in (installed, minimum)]
+    if None in matches:
+        return None
+    for group in (1, 2):
+        if any(match[3] and not match[group] for match in matches):
+            return None
+        numbers = [
+            [int(part) for part in (match[group] or "0").split(".")]
+            for match in matches
+        ]
+        for installed_part, minimum_part in zip_longest(*numbers, fillvalue=0):
+            if installed_part != minimum_part:
+                return installed_part < minimum_part
+    has_suffix = any(match[3] for match in matches)
+    return None if has_suffix else False
+
+
+def _find_entry_unknowns(plugin: InventoryPlugin) -> Iterator[InventoryUnknown]:
+    """
+    Find missing fields and self dependencies in one inventory entry.
+
+    Args:
+        plugin (InventoryPlugin): Inventory entry to check.
+
+    Yields:
+        InventoryUnknown: One unknown per missing field or self dependency.
+    """
+    if _is_blank(plugin.version):
+        yield InventoryUnknown(plugin.plugin_id, UnknownReason.MISSING_VERSION)
+    if plugin.enabled is None:
+        yield InventoryUnknown(plugin.plugin_id, UnknownReason.MISSING_ENABLED)
+    if plugin.dependencies is None:
+        yield InventoryUnknown(plugin.plugin_id, UnknownReason.MISSING_DEPENDENCIES)
+    for dependency in plugin.dependencies or ():
+        reasons = []
+        if dependency.plugin_id == plugin.plugin_id:
+            reasons.append(UnknownReason.SELF_DEPENDENCY)
+        if _is_blank(dependency.minimum_version):
+            reasons.append(UnknownReason.MISSING_MINIMUM_VERSION)
+        if dependency.optional is None:
+            reasons.append(UnknownReason.MISSING_OPTIONAL)
+        for reason in reasons:
+            yield InventoryUnknown(plugin.plugin_id, reason, dependency.plugin_id)
+
+
+def _find_version_unknowns(
+    plugin: InventoryPlugin,
+    version_by_id: dict[str, str | None],
+) -> Iterator[InventoryUnknown]:
+    """
+    Find dependencies whose minimum version is not clearly met.
+
+    A pair with a version that is not supplied is skipped, because the missing
+    version is already an unknown.
+
+    Args:
+        plugin (InventoryPlugin): Inventory entry that declares the dependencies.
+        version_by_id (dict[str, str | None]): Installed version keyed by plugin
+            ID, without plugins that have more than one entry.
+
+    Yields:
+        InventoryUnknown: One unknown per mismatch or undecided comparison.
+    """
+    for dependency in plugin.dependencies or ():
+        installed = version_by_id.get(dependency.plugin_id)
+        minimum = dependency.minimum_version
+        if dependency.plugin_id == plugin.plugin_id:
+            continue
+        if _is_blank(installed) or _is_blank(minimum):
+            continue
+        is_older = _is_older(installed, minimum)
+        if is_older is False:
+            continue
+        yield InventoryUnknown(
+            plugin_id=plugin.plugin_id,
+            reason=(
+                UnknownReason.VERSION_BELOW_MINIMUM
+                if is_older
+                else UnknownReason.VERSION_NOT_COMPARABLE
+            ),
+            dependency_id=dependency.plugin_id,
+            installed_version=installed,
+            minimum_version=minimum,
+        )
+
+
+def _collect_unknowns(
+    inventory: Iterable[InventoryPlugin],
+    plugin_id: str,
+) -> list[InventoryUnknown]:
+    """
+    Collect every distinct unknown in the inventory.
+
+    Args:
+        inventory (Iterable[InventoryPlugin]): Plugins on one controller.
+        plugin_id (str): Plugin ID of the selected plugin.
+
+    Returns:
+        list[InventoryUnknown]: Unknowns sorted by plugin ID, dependency ID,
+            reason and minimum version.
+    """
+    entry_counts = Counter(plugin.plugin_id for plugin in inventory)
+    version_by_id = {
+        plugin.plugin_id: plugin.version
+        for plugin in inventory
+        if entry_counts[plugin.plugin_id] == 1
+    }
+    unknowns = {
+        InventoryUnknown(duplicate_id, UnknownReason.DUPLICATE_ENTRY)
+        for duplicate_id, count in entry_counts.items()
+        if count > 1
+    }
+    if plugin_id not in entry_counts:
+        unknowns.add(InventoryUnknown(plugin_id, UnknownReason.NOT_IN_INVENTORY))
+    for plugin in inventory:
+        unknowns.update(_find_entry_unknowns(plugin))
+        unknowns.update(_find_version_unknowns(plugin, version_by_id))
+    return sorted(
+        unknowns,
+        key=lambda unknown: (
+            unknown.plugin_id,
+            unknown.dependency_id or "",
+            unknown.reason.value,
+            unknown.minimum_version or "",
+        ),
+    )
+
+
 def build_impact_report(
     inventory: Iterable[InventoryPlugin],
     plugin_id: str,
@@ -338,4 +578,5 @@ def build_impact_report(
         absent_dependencies=tuple(
             edge for edge in edges if edge.target_id not in enabled_by_id
         ),
+        unknowns=tuple(_collect_unknowns(inventory, plugin_id)),
     )

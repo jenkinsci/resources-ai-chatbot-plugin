@@ -7,6 +7,8 @@ import pytest
 from rag.graph.impact_report import (
     InventoryDependency,
     InventoryPlugin,
+    InventoryUnknown,
+    UnknownReason,
     build_impact_report,
 )
 
@@ -50,6 +52,33 @@ def build_entry(plugin_id, enabled, *dependencies):
         dependencies=tuple(
             InventoryDependency(plugin_id=dependency_id, optional=optional)
             for dependency_id, optional in dependencies
+        ),
+    )
+
+
+def build_versioned(plugin_id, version, *dependencies):
+    """
+    Build an enabled inventory plugin with every field supplied.
+
+    Args:
+        plugin_id (str): Plugin ID of the inventory entry.
+        version (str): Installed version of the entry.
+        *dependencies (tuple[str, str]): Required dependency ID and minimum version.
+
+    Returns:
+        InventoryPlugin: Test inventory entry.
+    """
+    return InventoryPlugin(
+        plugin_id=plugin_id,
+        version=version,
+        enabled=True,
+        dependencies=tuple(
+            InventoryDependency(
+                plugin_id=dependency_id,
+                minimum_version=minimum_version,
+                optional=False,
+            )
+            for dependency_id, minimum_version in dependencies
         ),
     )
 
@@ -389,6 +418,220 @@ def test_report_does_not_pick_between_duplicate_entries():
     assert summarize(build_impact_report(inventory, "other")) == [
         ("plugin-a", "unknown", None),
     ]
+
+
+def test_report_has_no_unknowns_for_complete_inventory():
+    """
+    Verify a complete and consistent inventory adds no unknown.
+    """
+    inventory = (
+        build_versioned("credentials", "2.6.1"),
+        build_versioned("plugin-a", "1.0", ("credentials", "2.6")),
+    )
+
+    report = build_impact_report(inventory, "credentials")
+
+    assert not report.unknowns
+    assert report.may_miss_dependents is False
+
+
+@pytest.mark.parametrize(
+    ("installed", "minimum", "reason"),
+    [
+        ("2.6", "2.6", None),
+        ("2.6.0", "2.6", None),
+        ("2.6", "2.6.0", None),
+        ("2.6.1", "2.6", None),
+        ("2.10", "2.9", None),
+        ("2.6.1-rc", "2.6.1-rc", None),
+        ("2.7-rc", "2.6.1", None),
+        ("4740.v75a_90f6fefb_7", "4739.vfe925b_6b_e7f3", None),
+        ("4.5.14-269.vfa_2321039a_83", "4.5.14-208.v438351942757", None),
+        ("2.6-5", "2.6", None),
+        ("2.6", "2.6.1", "version_below_minimum"),
+        ("2.9", "2.10", "version_below_minimum"),
+        ("2.6-5", "2.6.1", "version_below_minimum"),
+        ("2.6", "2.6-5", "version_below_minimum"),
+        ("4.5.14-208.v438351942757", "4.5.14-269.vfa_2321039a_83", "version_below_minimum"),
+        ("4739.vfe925b_6b_e7f3", "4740.v75a_90f6fefb_7", "version_below_minimum"),
+        ("2.6.1-rc", "2.6.1", "version_not_comparable"),
+        ("2.6.1", "2.6.1-rc", "version_not_comparable"),
+        ("4740.v75a_90f6fefb_7", "4740.vfe925b_6b_e7f3", "version_not_comparable"),
+        ("1.0-5.v7a", "1.0-5.v7b", "version_not_comparable"),
+        ("1.0rc1", "1-1", "version_not_comparable"),
+        ("2.*", "2.5", "version_not_comparable"),
+        ("2..5", "2.0.3", "version_not_comparable"),
+        ("unspecified", "2.6", "version_not_comparable"),
+    ],
+)
+def test_report_checks_installed_version_against_minimum(installed, minimum, reason):
+    """
+    Verify only numbers decide the order, and the dependent always counts.
+    """
+    inventory = (
+        build_versioned("credentials", installed),
+        build_versioned("plugin-a", "1.0", ("credentials", minimum)),
+    )
+
+    report = build_impact_report(inventory, "credentials")
+
+    assert summarize(report) == [("plugin-a", "required", True)]
+    assert report.unknowns == (
+        ()
+        if reason is None
+        else (
+            InventoryUnknown(
+                plugin_id="plugin-a",
+                reason=UnknownReason(reason),
+                dependency_id="credentials",
+                installed_version=installed,
+                minimum_version=minimum,
+            ),
+        )
+    )
+
+
+@pytest.mark.parametrize("blank", [None, "", "  "])
+def test_report_lists_each_missing_field(blank):
+    """
+    Verify every field that is not supplied becomes its own unknown.
+    """
+    inventory = (
+        build_versioned("credentials", "2.6"),
+        InventoryPlugin(plugin_id="no-fields", version=blank),
+        InventoryPlugin(
+            plugin_id="plugin-a",
+            version="1.0",
+            enabled=True,
+            dependencies=(
+                InventoryDependency(plugin_id="credentials", minimum_version=blank),
+            ),
+        ),
+    )
+
+    report = build_impact_report(inventory, "credentials")
+
+    assert [
+        (unknown.plugin_id, unknown.dependency_id, unknown.reason)
+        for unknown in report.unknowns
+    ] == [
+        ("no-fields", None, "missing_dependencies"),
+        ("no-fields", None, "missing_enabled"),
+        ("no-fields", None, "missing_version"),
+        ("plugin-a", "credentials", "missing_minimum_version"),
+        ("plugin-a", "credentials", "missing_optional"),
+    ]
+
+
+def test_report_does_not_compare_versions_of_duplicate_entries():
+    """
+    Verify duplicates give one unknown and no version is picked from them.
+    """
+    inventory = (
+        build_versioned("credentials", "2.5"),
+        build_versioned("credentials", "2.7"),
+        build_versioned("credentials", "2.8"),
+        build_versioned("plugin-a", "1.0", ("credentials", "2.6")),
+    )
+
+    report = build_impact_report(inventory, "credentials")
+
+    assert report.unknowns == (
+        InventoryUnknown("credentials", UnknownReason.DUPLICATE_ENTRY),
+    )
+    assert build_impact_report(reversed(inventory), "credentials") == report
+
+
+def test_report_lists_self_dependency_as_unknown():
+    """
+    Verify a self dependency is reported once and its version is not checked.
+    """
+    inventory = (
+        build_versioned("credentials", "2.6"),
+        build_versioned("plugin-a", "1.0", ("plugin-a", "2.0"), ("credentials", "2.6")),
+    )
+
+    report = build_impact_report(inventory, "credentials")
+
+    assert report.unknowns == (
+        InventoryUnknown("plugin-a", UnknownReason.SELF_DEPENDENCY, "plugin-a"),
+    )
+
+
+def test_report_lists_selected_plugin_not_in_inventory_as_unknown():
+    """
+    Verify an absent selected plugin is an unknown, not a mismatch.
+    """
+    inventory = (build_versioned("plugin-a", "1.0", ("credentials", "2.6")),)
+
+    report = build_impact_report(inventory, "credentials")
+
+    assert report.unknowns == (
+        InventoryUnknown("credentials", UnknownReason.NOT_IN_INVENTORY),
+    )
+    assert report.may_miss_dependents is False
+
+
+def test_report_orders_unknowns_independently_of_inventory_order():
+    """
+    Verify unknowns are complete for the whole inventory and sorted.
+    """
+    plugin_ids = [f"plugin-{number:02d}" for number in range(20)]
+    inventory = [
+        build_versioned("credentials", "2.6"),
+        *(
+            build_versioned(
+                plugin_id, "1.0", ("credentials", "2.8"), ("credentials", "2.7")
+            )
+            for plugin_id in plugin_ids
+        ),
+    ]
+
+    report = build_impact_report(inventory, "unrelated")
+
+    assert report.unknowns[-1] == InventoryUnknown(
+        "unrelated", UnknownReason.NOT_IN_INVENTORY
+    )
+    assert [
+        (unknown.plugin_id, unknown.minimum_version)
+        for unknown in report.unknowns[:-1]
+    ] == [
+        (plugin_id, minimum)
+        for plugin_id in plugin_ids
+        for minimum in ("2.7", "2.8")
+    ]
+
+
+@pytest.mark.parametrize(
+    ("entry", "may_miss"),
+    [
+        (InventoryPlugin(plugin_id="plugin-a", enabled=True), True),
+        (build_entry("plugin-a", True, ("absent", False)), True),
+        (build_entry("plugin-a", True, ("absent", None)), True),
+        (build_entry("plugin-a", True, ("absent", True)), False),
+        (build_entry("plugin-a", True, ("credentials", True), ("absent", False)), False),
+        (build_entry("plugin-a", True), False),
+        (InventoryPlugin(plugin_id="credentials"), False),
+    ],
+)
+def test_report_shows_when_total_can_be_too_low(entry, may_miss):
+    """
+    Verify gaps that can hide a dependent are flagged, and other gaps are not.
+    """
+    report = build_impact_report((build_plugin("credentials"), entry), "credentials")
+
+    assert report.may_miss_dependents is may_miss
+
+
+@pytest.mark.parametrize("plugin_id", ["", "  "])
+def test_inventory_rejects_entries_without_plugin_id(plugin_id):
+    """
+    Verify an entry that cannot be identified fails instead of being dropped.
+    """
+    with pytest.raises(ValueError, match="plugin_id must not be empty"):
+        InventoryPlugin(plugin_id=plugin_id)
+    with pytest.raises(ValueError, match="plugin_id must not be empty"):
+        InventoryDependency(plugin_id=plugin_id)
 
 
 @pytest.mark.parametrize("plugin_id", ["", "  "])
