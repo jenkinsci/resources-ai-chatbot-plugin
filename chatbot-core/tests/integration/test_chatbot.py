@@ -1,16 +1,24 @@
 """Integration Tests for the chatbot."""
 
+import asyncio
+import json
+import time
 from pathlib import Path
 
+from fastapi.testclient import TestClient
 from pydantic import ValidationError
 import pytest
+from api import main
+from api.models.provider_manager import ProviderManager
 from api.models.schemas import ChatResponse
 from api.services import memory
 
 
 @pytest.fixture(autouse=True)
 def reset_memory_sessions():
-    """Executed before any test to reset the _sessions across the tests."""
+    """Isolate the in-memory sessions used by each test."""
+    memory.reset_sessions()
+    yield
     memory.reset_sessions()
 
 def test_create_session(client):
@@ -430,3 +438,72 @@ def test_session_file_is_written_to_isolated_directory(
     assert list(tmp_path.rglob(f"{session_id}.json"))
     real_sessions_dir = Path(__file__).resolve().parents[2] / "data" / "sessions"
     assert not (real_sessions_dir / f"{session_id}.json").exists()
+
+
+async def _stream_reply(**_kwargs):
+    yield "Hello"
+    yield " from the stream"
+
+
+async def _app_with_stream_timeout(scope, receive, send):
+    # A missing end frame would otherwise leave TestClient waiting on the socket.
+    timeout = 5 if scope["type"] == "websocket" else None
+    async with asyncio.timeout(timeout):
+        await main.app(scope, receive, send)
+
+
+def _wait_for_session_snapshot(path):
+    # The end frame precedes the background write, which publishes the file atomically.
+    deadline = time.monotonic() + 5
+    while not path.is_file() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert path.is_file(), "WebSocket transcript was not persisted"
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def test_streamed_session_survives_restart(
+    tmp_path, mocker, mock_llm_provider, mock_get_relevant_documents
+):
+    """A completed stream persists and the first request after startup can resume it."""
+    mock_llm_provider.generate_stream = _stream_reply
+    mock_llm_provider.generate.return_value = "Welcome back"
+    mock_get_relevant_documents.return_value = ([], [])
+    mocker.patch.object(main.chatbot, "provider_manager", ProviderManager(mock_llm_provider))
+    mocker.patch.object(main, "sync_provider_env")
+    mocker.patch.object(main, "refresh_graph_if_stale")
+    mocker.patch("api.services.chat_service.build_graph_runtime_context", None)
+
+    sessions_url = f"{main.CONFIG['api']['prefix']}/sessions"
+    streamed_turn = [
+        {"role": "human", "content": "Start a streamed turn"},
+        {"role": "ai", "content": "Hello from the stream"},
+    ]
+    with TestClient(_app_with_stream_timeout) as client:
+        created = client.post(sessions_url)
+        assert created.status_code == 201
+        session_id = created.json()["session_id"]
+        session_url = f"{sessions_url}/{session_id}"
+        with client.websocket_connect(f"{session_url}/stream") as socket:
+            socket.send_json({"message": streamed_turn[0]["content"]})
+            assert socket.receive_json() == {"token": "Hello"}
+            assert socket.receive_json() == {"token": " from the stream"}
+            assert socket.receive_json() == {"end": True}
+
+        session_file = tmp_path / "sessions" / f"{session_id}.json"
+        assert _wait_for_session_snapshot(session_file) == streamed_turn
+
+    memory.reset_sessions()
+    with TestClient(main.app) as restarted_client:
+        # A history GET could restore the session lazily. Send the follow-up first.
+        follow_up = restarted_client.post(
+            f"{session_url}/message", json={"message": "Continue after restart"}
+        )
+        assert follow_up.status_code == 200, follow_up.text
+        assert follow_up.json() == {"reply": "Welcome back"}
+
+        history = restarted_client.get(f"{session_url}/message")
+        assert history.status_code == 200
+        assert history.json()["messages"] == streamed_turn + [
+            {"role": "human", "content": "Continue after restart"},
+            {"role": "ai", "content": "Welcome back"},
+        ]
