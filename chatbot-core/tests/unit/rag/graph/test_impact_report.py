@@ -648,6 +648,115 @@ def test_report_shows_when_total_can_be_too_low(entry, may_miss):
     assert report.may_miss_dependents is may_miss
 
 
+def test_report_flags_impact_that_absent_dependency_can_strengthen():
+    """
+    Verify an optional impact is not certain when a required dependency is absent.
+    """
+    inventory = (
+        build_plugin("credentials"),
+        build_entry("plugin-a", True, ("credentials", True), ("absent", False)),
+        build_plugin("plugin-y", "plugin-a"),
+    )
+
+    report = build_impact_report(inventory, "credentials")
+
+    assert [
+        (dependent.plugin_id, dependent.impact, dependent.may_be_stronger)
+        for dependent in report.dependents
+    ] == [("plugin-a", "optional", True), ("plugin-y", "optional", True)]
+    assert "Impacts that can be stronger than shown: 2." in report.summary
+
+
+@pytest.mark.parametrize(
+    ("entries", "impact", "may_be_stronger"),
+    [
+        ((build_entry("plugin-a", True, ("credentials", True)),), "optional", False),
+        (
+            (build_entry("plugin-a", True, ("credentials", True), ("absent", None)),),
+            "optional",
+            True,
+        ),
+        (
+            (build_entry("plugin-a", True, ("credentials", True), ("absent", True)),),
+            "optional",
+            False,
+        ),
+        (
+            (build_entry("plugin-a", True, ("credentials", False), ("absent", False)),),
+            "required",
+            False,
+        ),
+        (
+            (build_entry("plugin-a", None, ("credentials", True), ("absent", False)),),
+            "unknown",
+            False,
+        ),
+        (
+            (build_entry("plugin-a", False, ("credentials", True), ("absent", False)),),
+            "disabled",
+            False,
+        ),
+        (
+            (
+                build_entry("plugin-a", True, ("plugin-b", False), ("absent", False)),
+                build_entry("plugin-b", False, ("credentials", False)),
+            ),
+            "disabled",
+            True,
+        ),
+        (
+            (
+                build_entry("plugin-a", True, ("credentials", True), ("plugin-b", False)),
+                InventoryPlugin(plugin_id="plugin-b", enabled=True),
+            ),
+            "optional",
+            True,
+        ),
+        (
+            (
+                build_entry("plugin-a", True, ("credentials", True), ("plugin-b", False)),
+                build_entry("plugin-b", None, ("credentials", False)),
+            ),
+            "optional",
+            True,
+        ),
+        (
+            (
+                build_entry("plugin-a", True, ("plugin-b", False), ("absent", True)),
+                build_entry("plugin-b", False, ("credentials", False)),
+                build_plugin("plugin-c", "absent"),
+            ),
+            "disabled",
+            False,
+        ),
+    ],
+)
+def test_report_flags_only_impacts_that_a_gap_can_strengthen(
+    entries, impact, may_be_stronger
+):
+    """
+    Verify the flag follows open routes, and skips impacts a gap cannot change.
+    """
+    report = build_impact_report((build_plugin("credentials"), *entries), "credentials")
+    dependent = report.dependents[0]
+
+    assert dependent.plugin_id == "plugin-a"
+    assert dependent.impact == impact
+    assert dependent.may_be_stronger is may_be_stronger
+
+
+def test_report_does_not_treat_absent_selected_plugin_as_open_route():
+    """
+    Verify the selected plugin is a known target, also when it is not installed.
+    """
+    inventory = (build_entry("plugin-a", True, ("credentials", True)),)
+
+    report = build_impact_report(inventory, "credentials")
+
+    assert report.dependents[0].impact == "optional"
+    assert not report.dependents[0].may_be_stronger
+
+
 @pytest.mark.parametrize(
     ("inventory", "findings"),
     [

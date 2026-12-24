@@ -3,7 +3,7 @@
 import re
 from collections import Counter
 from collections.abc import Iterable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from itertools import zip_longest
 
@@ -136,12 +136,16 @@ class PluginDependent:
             the inventory does not settle it.
         path (tuple[str, ...]): Shortest path of that impact, from the dependent
             to the selected plugin.
+        may_be_stronger (bool): Whether a gap in the inventory can hide a route
+            with a stronger impact. Never set for an UNKNOWN impact, which
+            already says that the inventory does not settle it.
     """
 
     plugin_id: str
     impact: ImpactType
     enabled: bool | None
     path: tuple[str, ...]
+    may_be_stronger: bool = False
 
 
 @dataclass(frozen=True)
@@ -204,7 +208,7 @@ class PluginImpactReport:  # pylint: disable=too-many-instance-attributes
             through an absent plugin cannot be followed.
         unknowns (tuple[InventoryUnknown, ...]): Every fact the whole inventory
             leaves open, sorted by plugin ID, dependency ID and reason.
-        summary (str): Number of dependents per impact, what can make it wrong,
+        summary (str): Number of dependents per impact, what can make them wrong,
             number of unknowns, and what the report does not cover. Always set
             from the other fields.
     """
@@ -232,6 +236,9 @@ class PluginImpactReport:  # pylint: disable=too-many-instance-attributes
             sentences.append("The selected plugin is not in the inventory.")
         if self.may_miss_dependents:
             sentences.append("The inventory has gaps, so this number can be too low.")
+        uncertain = sum(dependent.may_be_stronger for dependent in self.dependents)
+        if uncertain:
+            sentences.append(f"Impacts that can be stronger than shown: {uncertain}.")
         if self.unknowns:
             sentences.append(f"Unknowns in the inventory: {len(self.unknowns)}.")
         sentences.append(_SCOPE_STATEMENT)
@@ -409,6 +416,60 @@ def _find_dependents(
                 path=path,
             )
     return dependents
+
+
+def _find_understated_ids(
+    inventory: Iterable[InventoryPlugin],
+    edges: Iterable[DependencyEdge],
+    dependents: dict[str, PluginDependent],
+    plugin_id: str,
+) -> set[str]:
+    """
+    Find dependents whose impact can be stronger than the inventory shows.
+
+    Every gap is filled with the value that gives the strongest impact: a missing
+    state is enabled, a missing optional flag is required, and a plugin that is
+    absent or has no supplied dependencies requires the selected plugin. A
+    dependent with a stronger impact after that is understated. An absent
+    optional dependency is normal, so it does not count as a gap.
+
+    Args:
+        inventory (Iterable[InventoryPlugin]): Plugins on one controller.
+        edges (Iterable[DependencyEdge]): Dependencies declared in the inventory.
+        dependents (dict[str, PluginDependent]): Known dependents keyed by
+            plugin ID.
+        plugin_id (str): Plugin ID of the selected plugin.
+
+    Returns:
+        set[str]: Plugin IDs of the understated dependents.
+    """
+    enabled_by_id = {
+        entry_id: enabled is not False
+        for entry_id, enabled in _index_enabled_states(inventory).items()
+    }
+    open_ids = {plugin.plugin_id for plugin in inventory if plugin.dependencies is None}
+    filled_edges = []
+    for edge in edges:
+        is_optional = edge.optional is True
+        if edge.target_id != plugin_id and edge.target_id not in enabled_by_id:
+            if is_optional:
+                continue
+            open_ids.add(edge.target_id)
+        filled_edges.append(replace(edge, optional=is_optional))
+    filled_edges.extend(
+        DependencyEdge(open_id, plugin_id, False) for open_id in sorted(open_ids)
+    )
+    enabled_by_id = dict.fromkeys(open_ids, True) | enabled_by_id
+
+    strongest = _find_dependents(filled_edges, enabled_by_id, plugin_id)
+    strength_order = list(ImpactType)
+    return {
+        dependent_id
+        for dependent_id, dependent in dependents.items()
+        if dependent.impact is not ImpactType.UNKNOWN
+        and strength_order.index(strongest[dependent_id].impact)
+        < strength_order.index(dependent.impact)
+    }
 
 
 def _is_blank(value: str | None) -> bool:
@@ -591,6 +652,10 @@ def build_impact_report(
     enabled_by_id = _index_enabled_states(inventory)
     edges = _collect_edges(inventory)
     dependents = _find_dependents(edges, enabled_by_id, plugin_id)
+    for understated_id in _find_understated_ids(inventory, edges, dependents, plugin_id):
+        dependents[understated_id] = replace(
+            dependents[understated_id], may_be_stronger=True
+        )
 
     return PluginImpactReport(
         plugin_id=plugin_id,
