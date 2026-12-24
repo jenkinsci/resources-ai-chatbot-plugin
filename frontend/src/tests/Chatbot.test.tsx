@@ -366,6 +366,41 @@ describe("Chatbot component", () => {
     ).not.toBeInTheDocument();
   });
 
+  it.each([
+    ["keeps the current chat open when another chat is deleted", "session-3"],
+    ["opens the first chat left when the current chat is deleted", "session-1"],
+  ])("%s", async (_name, currentId) => {
+    sessionStorage.setItem(
+      "chatbot-sessions",
+      JSON.stringify(
+        ["session-2", "session-3", "session-1"].map((id) => ({
+          id,
+          messages: [{ id: `${id}-msg`, sender: "user", text: `In ${id}` }],
+          createdAt: "2024-01-01",
+          isLoading: false,
+          loadingStatus: null,
+        })),
+      ),
+    );
+    sessionStorage.setItem("chatbot-last-session-id", currentId);
+
+    render(<Chatbot />);
+    fireEvent.click(
+      screen.getByRole("button", { name: getChatbotText("toggleButtonLabel") }),
+    );
+    expect(screen.getByTestId("messages")).toHaveTextContent(`In ${currentId}`);
+
+    fireEvent.click(screen.getByText("Open Sidebar"));
+    fireEvent.click(screen.getByText("Delete Chat"));
+    await act(async () => {
+      fireEvent.click(screen.getByText(getChatbotText("popupDeleteButton")));
+    });
+
+    expect(screen.getByTestId("messages")).toHaveTextContent(
+      currentId === "session-1" ? "In session-2" : `In ${currentId}`,
+    );
+  });
+
   it("closes the sidebar when onClose is called", () => {
     render(<Chatbot />);
     fireEvent.click(

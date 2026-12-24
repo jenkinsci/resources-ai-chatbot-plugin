@@ -198,10 +198,8 @@ export const Chatbot = () => {
     setSessions(updatedSessions);
     setIsPopupOpen(false);
     setPendingLogContext(null);
-    if (updatedSessions.length === 0) {
-      setCurrentSessionId(null);
-    } else {
-      setCurrentSessionId(updatedSessions[0].id);
+    if (sessionIdToDelete === currentSessionId) {
+      setCurrentSessionId(updatedSessions[0]?.id ?? null);
     }
   };
 
