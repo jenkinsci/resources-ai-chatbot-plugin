@@ -473,6 +473,14 @@ def test_report_has_no_unknowns_for_complete_inventory():
         ("4740.v75a_90f6fefb_7", "4739.vfe925b_6b_e7f3", None),
         ("4.5.14-269.vfa_2321039a_83", "4.5.14-208.v438351942757", None),
         ("2.6-5", "2.6", None),
+        ("2.06", "2.6", None),
+        ("2.6", "2.6.00", None),
+        pytest.param("9" * 5000, "1", None, id="long-installed"),
+        pytest.param("1", "9" * 5000, "version_below_minimum", id="long-minimum"),
+        pytest.param(
+            "9" * 4999 + "8", "9" * 5000, "version_below_minimum", id="long-last-digit"
+        ),
+        ("2.09", "2.10", "version_below_minimum"),
         ("2.6", "2.6.1", "version_below_minimum"),
         ("2.9", "2.10", "version_below_minimum"),
         ("2.6-5", "2.6.1", "version_below_minimum"),

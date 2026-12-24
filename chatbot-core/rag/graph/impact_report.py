@@ -562,13 +562,18 @@ def _is_older(installed: str, minimum: str) -> bool | None:
     for group in (1, 2):
         if any(match[3] and not match[group] for match in matches):
             return None
+        # Compare digits as text, because int() refuses very long numbers.
+        # Without leading zeros, the number with more digits is larger.
         numbers = [
-            [int(part) for part in (match[group] or "0").split(".")]
+            [part.lstrip("0") for part in (match[group] or "").split(".")]
             for match in matches
         ]
-        for installed_part, minimum_part in zip_longest(*numbers, fillvalue=0):
+        for installed_part, minimum_part in zip_longest(*numbers, fillvalue=""):
             if installed_part != minimum_part:
-                return installed_part < minimum_part
+                return (len(installed_part), installed_part) < (
+                    len(minimum_part),
+                    minimum_part,
+                )
     has_suffix = any(match[3] for match in matches)
     return None if has_suffix else False
 
