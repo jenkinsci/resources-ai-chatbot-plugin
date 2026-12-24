@@ -556,6 +556,41 @@ def test_report_lists_each_missing_field(blank):
     ]
 
 
+@pytest.mark.parametrize(
+    ("entries", "conflicts"),
+    [
+        ([[("credentials", True), ("credentials", False)]], ["credentials"]),
+        ([[("credentials", False), ("credentials", True)]], ["credentials"]),
+        ([[("absent", True), ("absent", False), ("absent", True)]], ["absent"]),
+        ([[("credentials", True), ("credentials", True)]], []),
+        ([[("credentials", False), ("credentials", False)]], []),
+        ([[("credentials", True), ("credentials", None)]], []),
+        ([[("credentials", False), ("credentials", None)]], []),
+        ([[("credentials", True), ("absent", False)]], []),
+        ([[("credentials", True)], [("credentials", False)]], []),
+    ],
+)
+def test_report_lists_conflicting_optional_flags_of_one_entry(entries, conflicts):
+    """
+    Verify only an optional and a required declaration in one entry conflict.
+    """
+    inventory = (
+        build_plugin("credentials"),
+        *(build_entry("plugin-a", True, *dependencies) for dependencies in entries),
+    )
+
+    report = build_impact_report(inventory, "credentials")
+
+    assert [
+        unknown
+        for unknown in report.unknowns
+        if unknown.reason.value == "conflicting_optional"
+    ] == [
+        InventoryUnknown("plugin-a", UnknownReason.CONFLICTING_OPTIONAL, dependency_id)
+        for dependency_id in conflicts
+    ]
+
+
 def test_report_does_not_compare_versions_of_duplicate_entries():
     """
     Verify duplicates give one unknown and no version is picked from them.

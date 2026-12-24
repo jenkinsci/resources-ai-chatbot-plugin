@@ -44,6 +44,7 @@ class UnknownReason(str, Enum):
     MISSING_DEPENDENCIES = "missing_dependencies"
     MISSING_MINIMUM_VERSION = "missing_minimum_version"
     MISSING_OPTIONAL = "missing_optional"
+    CONFLICTING_OPTIONAL = "conflicting_optional"
     VERSION_BELOW_MINIMUM = "version_below_minimum"
     VERSION_NOT_COMPARABLE = "version_not_comparable"
 
@@ -580,13 +581,17 @@ def _is_older(installed: str, minimum: str) -> bool | None:
 
 def _find_entry_unknowns(plugin: InventoryPlugin) -> Iterator[InventoryUnknown]:
     """
-    Find missing fields and self dependencies in one inventory entry.
+    Find missing fields, self dependencies and conflicting flags in one entry.
+
+    An entry can declare one dependency as optional and as required. Both
+    declarations stay in the report, and the required one sets the impact.
 
     Args:
         plugin (InventoryPlugin): Inventory entry to check.
 
     Yields:
-        InventoryUnknown: One unknown per missing field or self dependency.
+        InventoryUnknown: One unknown per missing field, self dependency or
+            dependency with conflicting flags.
     """
     if _is_blank(plugin.version):
         yield InventoryUnknown(plugin.plugin_id, UnknownReason.MISSING_VERSION)
@@ -604,6 +609,12 @@ def _find_entry_unknowns(plugin: InventoryPlugin) -> Iterator[InventoryUnknown]:
             reasons.append(UnknownReason.MISSING_OPTIONAL)
         for reason in reasons:
             yield InventoryUnknown(plugin.plugin_id, reason, dependency.plugin_id)
+    flags = {(entry.plugin_id, entry.optional) for entry in plugin.dependencies or ()}
+    for dependency_id, optional in flags:
+        if optional and (dependency_id, False) in flags:
+            yield InventoryUnknown(
+                plugin.plugin_id, UnknownReason.CONFLICTING_OPTIONAL, dependency_id
+            )
 
 
 def _find_version_unknowns(
