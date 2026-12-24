@@ -50,19 +50,21 @@ class UnknownReason(str, Enum):
 
 def _require_plugin_id(plugin_id: str) -> None:
     """
-    Require a plugin ID to be a string with a non-whitespace value.
+    Require a plugin ID to be a non-empty string without whitespace.
 
     Args:
         plugin_id (str): Plugin ID to validate.
 
     Raises:
-        ValueError: If the plugin ID is not a string, is empty or is only
+        ValueError: If the plugin ID is not a string, is empty or contains
             whitespace.
     """
     if not isinstance(plugin_id, str):
         raise ValueError("plugin_id must be a string")
     if not plugin_id.strip():
         raise ValueError("plugin_id must not be empty")
+    if any(character.isspace() for character in plugin_id):
+        raise ValueError("plugin_id must not contain whitespace")
 
 
 def _require_type_or_none(value: object, expected_type: type, field_name: str) -> None:
@@ -129,7 +131,7 @@ class InventoryDependency:
         Validate dependency fields after dataclass construction.
 
         Raises:
-            ValueError: If the plugin ID is empty or a field has a wrong type.
+            ValueError: If the plugin ID is invalid or a field has a wrong type.
         """
         _require_plugin_id(self.plugin_id)
         _require_type_or_none(self.optional, bool, "optional")
@@ -162,7 +164,7 @@ class InventoryPlugin:
         Validate plugin fields after dataclass construction.
 
         Raises:
-            ValueError: If the plugin ID is empty or a field has a wrong type.
+            ValueError: If the plugin ID is invalid or a field has a wrong type.
         """
         _require_plugin_id(self.plugin_id)
         _require_type_or_none(self.enabled, bool, "enabled")
@@ -697,8 +699,9 @@ def build_impact_report(
         PluginImpactReport: Affected plugins and the dependencies between them.
 
     Raises:
-        ValueError: If the selected plugin ID is empty or not a string, or if
-            the inventory does not contain only InventoryPlugin entries.
+        ValueError: If the selected plugin ID is not a non-empty string without
+            whitespace, or if the inventory does not contain only
+            InventoryPlugin entries.
     """
     _require_plugin_id(plugin_id)
     inventory = _to_entry_tuple(inventory, InventoryPlugin, "inventory")

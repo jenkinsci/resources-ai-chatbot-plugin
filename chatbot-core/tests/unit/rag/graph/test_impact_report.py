@@ -954,3 +954,19 @@ def test_inventory_accepts_any_iterable_of_entries():
     report = build_impact_report((plugin for plugin in (entry,)), "credentials")
 
     assert [dependent.plugin_id for dependent in report.dependents] == ["plugin-a"]
+
+
+@pytest.mark.parametrize(
+    "plugin_id",
+    [" credentials", "credentials ", "credentials\n", "cred entials", "credentials\u00a0"],
+)
+def test_plugin_ids_must_not_contain_whitespace(plugin_id):
+    """
+    Verify a padded ID fails in every position instead of naming another plugin.
+    """
+    with pytest.raises(ValueError, match="plugin_id must not contain whitespace"):
+        InventoryPlugin(plugin_id=plugin_id)
+    with pytest.raises(ValueError, match="plugin_id must not contain whitespace"):
+        InventoryDependency(plugin_id=plugin_id)
+    with pytest.raises(ValueError, match="plugin_id must not contain whitespace"):
+        build_impact_report((build_plugin("credentials"),), plugin_id)
