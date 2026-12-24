@@ -1,6 +1,8 @@
 """Unit tests for the inventory-only plugin impact report."""
 
 import random
+from copy import deepcopy
+from dataclasses import asdict
 
 import pytest
 
@@ -621,6 +623,83 @@ def test_report_shows_when_total_can_be_too_low(entry, may_miss):
     report = build_impact_report((build_plugin("credentials"), entry), "credentials")
 
     assert report.may_miss_dependents is may_miss
+
+
+@pytest.mark.parametrize(
+    ("inventory", "findings"),
+    [
+        ((build_plugin("credentials"),), "Dependents found: 0."),
+        (
+            (build_plugin("credentials"), build_plugin("plugin-a", "credentials")),
+            "Dependents found: 1.",
+        ),
+        (
+            (build_plugin("credentials"), InventoryPlugin(plugin_id="plugin-a")),
+            "Dependents found: 0. "
+            "The inventory has gaps, so this number can be too low.",
+        ),
+        (
+            (),
+            "Dependents found: 0. "
+            "The selected plugin is not in the inventory.",
+        ),
+    ],
+)
+def test_report_summary_always_states_scope(inventory, findings):
+    """
+    Verify no result, also an empty one, reads as a promise that disabling is safe.
+    """
+    report = build_impact_report(inventory, "credentials")
+
+    assert report.summary == (
+        f"{findings} "
+        "This report uses only the supplied inventory and its declared dependencies. "
+        "It does not check whether Pipelines or jobs use the plugin."
+    )
+    assert asdict(report)["summary"] == report.summary
+
+
+def test_report_keeps_inventories_with_shared_entries_apart():
+    """
+    Verify two inventories that reuse the same entries do not affect each other.
+    """
+    shared = (
+        build_versioned("credentials", "2.6"),
+        build_versioned("plugin-a", "1.0", ("plugin-b", "1.0")),
+    )
+    first = (*shared, build_versioned("plugin-b", "1.0", ("credentials", "2.6")))
+    second = (*shared, build_versioned("plugin-b", "0.9"))
+
+    first_report = build_impact_report(first, "credentials")
+    second_report = build_impact_report(second, "credentials")
+
+    assert [dependent.path for dependent in first_report.dependents] == [
+        ("plugin-a", "plugin-b", "credentials"),
+        ("plugin-b", "credentials"),
+    ]
+    assert not first_report.unknowns
+    assert not second_report.dependents
+    assert [
+        (unknown.plugin_id, unknown.reason) for unknown in second_report.unknowns
+    ] == [("plugin-a", "version_below_minimum")]
+    assert build_impact_report(first, "credentials") == first_report
+
+
+def test_report_does_not_mutate_inventory():
+    """
+    Verify the inventory keeps its entries, their order and their values.
+    """
+    inventory = [
+        build_plugin("plugin-x", "plugin-a", "absent"),
+        build_entry("plugin-a", None, ("plugin-a", False), ("credentials", None)),
+        build_entry("plugin-a", False, ("credentials", True)),
+        build_plugin("credentials"),
+    ]
+    original = deepcopy(inventory)
+
+    build_impact_report(inventory, "credentials")
+
+    assert inventory == original
 
 
 @pytest.mark.parametrize("plugin_id", ["", "  "])

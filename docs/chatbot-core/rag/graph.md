@@ -234,6 +234,7 @@ The refresh is synchronous by design. The API does not report startup completion
 | [`graph_retriever.py`](../../../chatbot-core/rag/graph/graph_retriever.py) | Validates graph artifacts and traverses matching relationships. |
 | [`hybrid_context.py`](../../../chatbot-core/rag/graph/hybrid_context.py) | Formats graph relations, evidence, and source chunks for prompts. |
 | [`runtime_context.py`](../../../chatbot-core/rag/graph/runtime_context.py) | Loads and caches graph resources for runtime retrieval. |
+| [`impact_report.py`](../../../chatbot-core/rag/graph/impact_report.py) | Reports which plugins in one supplied inventory depend on a selected plugin. Not connected to chat retrieval. |
 | [`models.py`](../../../chatbot-core/rag/graph/models.py) | Defines typed graph entities, evidence, relations, and retrieval results. |
 | [`schema.py`](../../../chatbot-core/rag/graph/schema.py) | Defines allowed entity, relation, and evidence fields. |
 
@@ -255,6 +256,7 @@ The tests cover:
 - Multi-hop traversal.
 - Runtime graph-context formatting and semantic fallback.
 - Stale graph refresh behavior.
+- Inventory-only plugin impact reports.
 
 When investigating a failure, classify it as one of the following before changing the parser or retriever:
 

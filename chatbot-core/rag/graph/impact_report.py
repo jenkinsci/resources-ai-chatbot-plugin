@@ -3,13 +3,18 @@
 import re
 from collections import Counter
 from collections.abc import Iterable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from itertools import zip_longest
 
 # Release numbers, build numbers and suffix, such as "4.5.14", "-269" and ".vfa_2321039a_83".
 _VERSION_PATTERN = re.compile(
     r"([0-9]+(?:\.[0-9]+)*)(?:-([0-9]+(?:\.[0-9]+)*))?([.-]?[A-Za-z].*)?"
+)
+
+_SCOPE_STATEMENT = (
+    "This report uses only the supplied inventory and its declared dependencies. "
+    "It does not check whether Pipelines or jobs use the plugin."
 )
 
 
@@ -180,7 +185,7 @@ class InventoryUnknown:
 
 
 @dataclass(frozen=True)
-class PluginImpactReport:
+class PluginImpactReport:  # pylint: disable=too-many-instance-attributes
     """
     Dependents of a selected plugin found in one inventory.
 
@@ -199,6 +204,8 @@ class PluginImpactReport:
             through an absent plugin cannot be followed.
         unknowns (tuple[InventoryUnknown, ...]): Every fact the whole inventory
             leaves open, sorted by plugin ID, dependency ID and reason.
+        summary (str): Number of dependents, what can make it wrong, and what the
+            report does not cover. Always set from the other fields.
     """
 
     plugin_id: str
@@ -208,6 +215,19 @@ class PluginImpactReport:
     edges: tuple[DependencyEdge, ...]
     absent_dependencies: tuple[DependencyEdge, ...]
     unknowns: tuple[InventoryUnknown, ...]
+    summary: str = field(init=False)
+
+    def __post_init__(self) -> None:
+        """
+        Set the summary, so that no report exists without its scope.
+        """
+        sentences = [f"Dependents found: {self.total_dependents}."]
+        if not self.installed:
+            sentences.append("The selected plugin is not in the inventory.")
+        if self.may_miss_dependents:
+            sentences.append("The inventory has gaps, so this number can be too low.")
+        sentences.append(_SCOPE_STATEMENT)
+        object.__setattr__(self, "summary", " ".join(sentences))
 
     @property
     def total_dependents(self) -> int:
