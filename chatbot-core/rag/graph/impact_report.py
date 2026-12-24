@@ -193,7 +193,8 @@ class PluginDependent:
             to the selected plugin.
         may_be_stronger (bool): Whether a gap in the inventory can hide a route
             with a stronger impact. Never set for an UNKNOWN impact, which
-            already says that the inventory does not settle it.
+            already says that the inventory does not settle it. An absent
+            optional dependency is normal in Jenkins, so it is not a gap.
     """
 
     plugin_id: str
