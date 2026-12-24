@@ -36,10 +36,16 @@ NAME      STATE           VERSION
 Ubuntu    Running         2
 
 
-Make sure VERSION shows 2. If it shows 1, run:
+Make sure `VERSION` shows `2`. If it shows `1`, use the exact
+distribution name listed in the `NAME` column of `wsl --list --verbose`.
+
+For example, if your distribution is named `Ubuntu-26.04`, run:
+
 ```powershell
-wsl --set-version Ubuntu 2
+wsl --set-version Ubuntu-26.04 2
 ```
+
+If your distribution is named `Ubuntu`, use `wsl --set-version Ubuntu 2` instead.
 
 ## Step 2 — Verify Ubuntu is Running
 
