@@ -219,7 +219,8 @@ function inspect(index) {
   const answers = element("div", null, "answers");
   for (const [title, value] of [["Generated answer", item.answer], ["Expected answer", item.expected]]) {
     const block = element("section");
-    block.append(element("h4", title), element("p", value || "Unavailable"));
+    const text = value === "" ? "Empty answer" : value ?? "Unavailable";
+    block.append(element("h4", title), element("p", text));
     answers.append(block);
   }
   content.append(answers, element("h4", "Retrieved context (" + item.context.length + ")"));

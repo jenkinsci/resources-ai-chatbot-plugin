@@ -25,11 +25,17 @@ const run = {
     {
       id: "q-1",
       question: "How do I install a plugin?",
+      answer: "",
+      expected: null,
+      context: [],
       metrics: { Faithfulness: passed, Relevance: failed },
     },
     {
       id: "q-2",
       question: "How do I restart Jenkins?",
+      answer: null,
+      expected: "",
+      context: [],
       metrics: { Faithfulness: failed, Relevance: passed },
     },
     {
@@ -95,4 +101,19 @@ test("sorting in either direction keeps missing results and errors last", () => 
   expect(visibleIds()).toEqual(["q-2", "q-1", "q-4", "q-3"]);
   sort();
   expect(visibleIds()).toEqual(["q-1", "q-2", "q-4", "q-3"]);
+});
+
+test("the dialog distinguishes an empty answer from an unavailable one", () => {
+  const dialog = document.querySelector("dialog")!;
+  // jsdom does not implement showModal.
+  dialog.showModal = () => {
+    dialog.open = true;
+  };
+  const answers = () =>
+    Array.from(dialog.querySelectorAll(".answers p"), (p) => p.textContent);
+
+  fireEvent.click(screen.getByRole("button", { name: "Inspect q-1" }));
+  expect(answers()).toEqual(["Empty answer", "Unavailable"]);
+  fireEvent.click(screen.getByRole("button", { name: "Next case" }));
+  expect(answers()).toEqual(["Unavailable", "Empty answer"]);
 });
