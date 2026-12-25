@@ -17,7 +17,7 @@ make dev-lite
 This will:
 
 - Set up the Python virtual environment
-- Install dependencies (skips the 4GB model and GPU packages)
+- Install dependencies (skips the 4GB model download; add `IS_CPU_REQ=1` to also skip the GPU packages)
 - Start the API server without loading the LLM
 
 The API runs at `http://127.0.0.1:8000` within a few minutes.
@@ -65,7 +65,7 @@ make api
 
 ### Prerequisites
 
-- Python 3.11 or later
+- Python 3.12 or later
 - Git (to clone the repository)
 - Maven (for the Java components)
 - Sufficient disk space (at least 5GB for models and dependencies)
@@ -142,10 +142,12 @@ without a model by using test mode
 
 This guide provides step-by-step instructions for installing and running the Jenkins Chatbot on Windows systems.
 
+> **Note:** For a WSL2-based setup that uses the Makefile targets, see the [Windows/WSL2 Setup Guide](windows.md).
+
 ### Prerequisites
 
 - Windows 10 or 11
-- Python 3.11 or later
+- Python 3.12 or later
 - Git (to clone the repository)
 - Maven (for the Java components)
 - Sufficient disk space (at least 5GB for models and dependencies)
@@ -212,7 +214,7 @@ This guide provides step-by-step instructions for installing and running the Jen
 6. **Download the Required Model**
    1. Create the model directory if it doesn't exist:
       ```bash
-      mkdir -p api\models\mistral
+      New-Item -ItemType Directory -Force -Path api\models\mistral
       ```
    2. Download the Mistral 7B Instruct model from Hugging Face:
       - Go to https://huggingface.co/TheBloke/Mistral-7B-Instruct-v0.2-GGUF

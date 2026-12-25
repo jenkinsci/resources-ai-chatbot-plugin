@@ -36,10 +36,16 @@ NAME      STATE           VERSION
 Ubuntu    Running         2
 
 
-Make sure VERSION shows 2. If it shows 1, run:
+Make sure `VERSION` shows `2`. If it shows `1`, use the exact
+distribution name listed in the `NAME` column of `wsl --list --verbose`.
+
+For example, if your distribution is named `Ubuntu-26.04`, run:
+
 ```powershell
-wsl --set-version Ubuntu 2
+wsl --set-version Ubuntu-26.04 2
 ```
+
+If your distribution is named `Ubuntu`, use `wsl --set-version Ubuntu 2` instead.
 
 ## Step 2 — Verify Ubuntu is Running
 
@@ -58,7 +64,7 @@ sudo apt update
 
 Install the required build tools:
 ```bash
-sudo apt install -y make cmake gcc g++ python3.11 python3.11-venv python3.11-dev
+sudo apt install -y make cmake gcc g++ python3.12 python3.12-venv python3.12-dev
 ```
 
 Verify the installations:
@@ -69,8 +75,8 @@ cmake --version
 # Verify gcc
 gcc --version
 
-# Verify Python 3.11
-python3.11 --version
+# Verify Python 3.12
+python3.12 --version
 ```
 
 ## Step 4 — Install Java 17
@@ -150,6 +156,13 @@ make api
 ```
 
 The default backend URL is `http://localhost:8000`.
+
+> **Note:** These steps start the backend without a local LLM. `llama-cpp-python`
+> is commented out in the requirements files and the model is not downloaded, so
+> local chat completions won't work. To enable them, run `pip install llama-cpp-python`
+> inside `chatbot-core/venv` and download the model as described in the
+> [setup guide](README.md#installation-guide-for-linux). Alternatively, use a hosted
+> provider as described in the [third-party provider guide](../chatbot-core/litellm.md).
 
 ## Step 8 — Run the Jenkins Plugin
 

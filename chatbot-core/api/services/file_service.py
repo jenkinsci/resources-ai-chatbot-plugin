@@ -8,6 +8,7 @@ Handles extraction of text content from various file types including:
 """
 
 import base64
+import codecs
 import mimetypes
 from typing import Tuple, Optional
 from pathlib import Path
@@ -55,9 +56,51 @@ MAX_IMAGE_FILE_SIZE = 10 * 1024 * 1024
 # Maximum text content length to include in context
 MAX_TEXT_CONTENT_LENGTH = 10000
 
+# Filename validation limits and disallowed characters
+MAX_FILENAME_LENGTH = 255
+ASCII_CONTROL_MAX = 0x1F
+C1_CONTROL_MIN = 0x7F
+C1_CONTROL_MAX = 0x9F
+FORBIDDEN_FILENAME_CHARS = '<>"/\\'
+
 
 class FileProcessingError(Exception):
     """Custom exception for file processing errors."""
+
+
+def validate_filename(filename: str) -> None:
+    """
+    Validates that an uploaded filename is safe to enter into prompts
+    and persist in chat memory.
+    
+    Error messages are intentionally generic
+    and never include raw filename to avoid leaking attacker input.
+
+    Args:
+        filename: The name of the file.
+
+    Raises:
+        FileProcessingError: If the filename is unsafe.
+    """
+    if not filename:
+        raise FileProcessingError("Invalid filename: filename must not be empty.")
+
+    if len(filename) > MAX_FILENAME_LENGTH:
+        raise FileProcessingError(
+            "Invalid filename: filename exceeds the maximum length of "
+            f"{MAX_FILENAME_LENGTH} characters."
+        )
+
+    for char in filename:
+        code = ord(char)
+        if code <= ASCII_CONTROL_MAX or C1_CONTROL_MIN <= code <= C1_CONTROL_MAX:
+            raise FileProcessingError(
+                "Invalid filename: control characters are not allowed."
+            )
+        if char in FORBIDDEN_FILENAME_CHARS:
+            raise FileProcessingError(
+                "Invalid filename: forbidden characters are not allowed."
+            )
 
 
 def get_file_extension(filename: str) -> str:
@@ -272,8 +315,11 @@ def process_text_file(content: bytes, filename: str) -> str:
     Raises:
         FileProcessingError: If the file cannot be decoded.
     """
-    # Try common encodings
-    encodings = ["utf-8", "utf-16", "latin-1", "cp1252"]
+    # UTF-16 only with a BOM; otherwise any even-length bytes decode as it.
+    # utf-8-sig drops a leading UTF-8 BOM.
+    encodings = ["utf-8-sig", "cp1252", "latin-1"]
+    if content.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        encodings.insert(1, "utf-16")
 
     text_content = None
     for encoding in encodings:
@@ -355,6 +401,7 @@ def process_uploaded_file(content: bytes, filename: str) -> dict:
     Raises:
         FileProcessingError: If the file type is not supported or processing fails.
     """
+    validate_filename(filename)
     logger.info("Processing uploaded file: %s (%d bytes)", filename, len(content))
 
     if not is_supported_file(filename):

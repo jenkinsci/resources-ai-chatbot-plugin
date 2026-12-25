@@ -1,11 +1,22 @@
 """Unit tests for chat service logic."""
 
+import asyncio
+import json
 import logging
-from unittest.mock import MagicMock
+import threading
+from types import MappingProxyType
+from unittest.mock import MagicMock, create_autospec
 import pytest
 from api.services import chat_service
-from api.services.chat_service import generate_answer, get_chatbot_reply, retrieve_context
+from api.services.chat_service import (
+    generate_answer,
+    get_chatbot_reply,
+    get_chatbot_reply_stream,
+    retrieve_context,
+)
 from api.config.loader import CONFIG
+from api.tools.tools import TOOL_REGISTRY
+from api.tools.utils import get_default_tools_call
 
 
 from api.models.schemas import ChatResponse, FileAttachment, FileType
@@ -134,6 +145,133 @@ def test_generate_answer_error_logs_sanitized_prompt(mock_llm_provider, caplog):
     assert sensitive_prompt not in caplog.text
     assert "LLM generation failed" in caplog.text
     assert "api_key=[REDACTED]" in caplog.text
+
+
+FALLBACK_REPLY = "Sorry, I'm having trouble generating a response right now."
+
+
+def test_get_chatbot_reply_llm_failure_skips_memory(
+    mock_get_session,
+    mock_retrieve_context,
+    mock_prompt_builder,
+    mock_llm_provider
+):
+    """On provider failure the fallback is returned but the turn is not saved."""
+    mock_chat_memory = MagicMock()
+    mock_get_session.return_value.chat_memory = mock_chat_memory
+    mock_retrieve_context.return_value = "Context"
+    mock_prompt_builder.return_value = "Built prompt"
+    mock_llm_provider.generate.side_effect = RuntimeError("provider failure")
+
+    response = get_chatbot_reply("session-id", "Query for the LLM")
+
+    assert response.reply == FALLBACK_REPLY
+    mock_chat_memory.add_user_message.assert_not_called()
+    mock_chat_memory.add_ai_message.assert_not_called()
+
+
+def _run_stream(mocker, mock_llm_provider, tokens, error=None):
+    """Run get_chatbot_reply_stream against a fake provider stream."""
+    mock_chat_memory = MagicMock()
+    session = MagicMock(chat_memory=mock_chat_memory)
+    mocker.patch(
+        "api.services.chat_service.get_session_async",
+        new=mocker.AsyncMock(return_value=session))
+    mocker.patch("api.services.chat_service.retrieve_context", return_value="Context")
+    mocker.patch("api.services.chat_service.build_prompt", return_value="Built prompt")
+
+    async def fake_stream(**_kwargs):
+        for token in tokens:
+            yield token
+        if error is not None:
+            raise error
+
+    mock_llm_provider.generate_stream = fake_stream
+
+    async def collect():
+        return [token async for token in get_chatbot_reply_stream("session-id", "Query")]
+
+    return asyncio.run(collect()), mock_chat_memory
+
+
+def test_get_chatbot_reply_stream_saves_successful_reply(mocker, mock_llm_provider):
+    """A completed stream saves the full reply to memory."""
+    tokens, chat_memory = _run_stream(mocker, mock_llm_provider, ["Hello", " there"])
+
+    assert tokens == ["Hello", " there"]
+    chat_memory.add_user_message.assert_called_once_with("Query")
+    chat_memory.add_ai_message.assert_called_once_with("Hello there")
+
+
+def test_get_chatbot_reply_stream_llm_failure_skips_memory(mocker, mock_llm_provider):
+    """A stream that fails before any token yields the fallback and saves nothing."""
+    tokens, chat_memory = _run_stream(
+        mocker, mock_llm_provider, [], RuntimeError("provider failure"))
+
+    assert tokens == [FALLBACK_REPLY]
+    chat_memory.add_user_message.assert_not_called()
+    chat_memory.add_ai_message.assert_not_called()
+
+
+def test_get_chatbot_reply_stream_partial_failure_skips_memory(mocker, mock_llm_provider):
+    """Partial tokens followed by a failure are streamed but not saved."""
+    tokens, chat_memory = _run_stream(
+        mocker, mock_llm_provider, ["Partial", " answer"], RuntimeError("dropped"))
+
+    assert tokens == ["Partial", " answer", FALLBACK_REPLY]
+    chat_memory.add_user_message.assert_not_called()
+    chat_memory.add_ai_message.assert_not_called()
+
+
+def test_get_chatbot_reply_stream_does_not_block_event_loop(mocker, mock_llm_provider):
+    """retrieve_context runs off the event loop so concurrent coroutines keep running."""
+    mock_chat_memory = MagicMock()
+    session = MagicMock(chat_memory=mock_chat_memory)
+    mocker.patch(
+        "api.services.chat_service.get_session_async",
+        new=mocker.AsyncMock(return_value=session),
+    )
+    mocker.patch("api.services.chat_service.build_prompt", return_value="Built prompt")
+
+    started = threading.Event()
+    allow_finish = threading.Event()
+    loop_ran_during_retrieval = False
+
+    def blocking_retrieve_context(_user_input):
+        started.set()
+        assert allow_finish.wait(timeout=2.0), "event loop was blocked during retrieve_context"
+        return "Context"
+
+    mocker.patch(
+        "api.services.chat_service.retrieve_context",
+        side_effect=blocking_retrieve_context,
+    )
+
+    async def fake_stream(**_kwargs):
+        yield "ok"
+
+    mock_llm_provider.generate_stream = fake_stream
+
+    async def run_concurrently():
+        nonlocal loop_ran_during_retrieval
+
+        async def consume_stream():
+            return [token async for token in get_chatbot_reply_stream("session-id", "Query")]
+
+        async def concurrent_task():
+            nonlocal loop_ran_during_retrieval
+            while not started.is_set():
+                await asyncio.sleep(0.01)
+            loop_ran_during_retrieval = True
+            allow_finish.set()
+
+        tokens, _ = await asyncio.gather(consume_stream(), concurrent_task())
+        return tokens
+
+    tokens = asyncio.run(run_concurrently())
+
+    assert loop_ran_during_retrieval is True
+    assert tokens == ["ok"]
 
 
 def test_retrieve_context_with_placeholders(mock_get_relevant_documents):
@@ -431,3 +569,183 @@ def test_get_chatbot_reply_multiple_file_attachments(
 
     assert isinstance(response, ChatResponse)
     assert response.reply == "Multi-file reply"
+
+
+PASTED_LOG = "\n".join(
+    ["Started by user admin", "[Pipeline] sh"]
+    + [f"+ step {i}" for i in range(200)]
+    + ["java.lang.NullPointerException at Foo.bar", "[ERROR] BUILD FAILURE", "Finished: FAILURE"]
+)
+
+
+def test_pasted_log_is_searched_with_generated_query(
+    mock_get_session, mock_retrieve_context, mock_prompt_builder, mock_llm_provider, mocker
+):
+    """A pasted log is searched with the short query; the prompt keeps the full paste."""
+    mock_get_session.return_value.chat_memory = mocker.MagicMock()
+    mock_retrieve_context.return_value = "Context"
+    mock_prompt_builder.return_value = "Built prompt"
+    mock_llm_provider.generate.side_effect = ["NullPointerException BUILD FAILURE", "Answer"]
+
+    response = get_chatbot_reply("session-id", PASTED_LOG)
+
+    assert response.reply == "Answer"
+    mock_retrieve_context.assert_called_once_with("NullPointerException BUILD FAILURE")
+    assert mock_prompt_builder.call_args[0][0] == PASTED_LOG
+    query_prompt = mock_llm_provider.generate.call_args_list[0].kwargs["prompt"]
+    assert "step 0" not in query_prompt
+    assert "NullPointerException" in query_prompt
+
+
+def test_plain_question_is_searched_as_typed(
+    mock_get_session, mock_retrieve_context, mock_prompt_builder, mock_llm_provider, mocker
+):
+    """A normal question goes to retrieval unchanged, with no extra LLM call."""
+    mock_get_session.return_value.chat_memory = mocker.MagicMock()
+    mock_retrieve_context.return_value = "Context"
+    mock_prompt_builder.return_value = "Built prompt"
+    mock_llm_provider.generate.return_value = "Answer"
+
+    get_chatbot_reply("session-id", "How do I install a plugin?")
+
+    mock_retrieve_context.assert_called_once_with("How do I install a plugin?")
+    assert mock_llm_provider.generate.call_count == 1
+
+
+def test_pasted_log_falls_back_to_full_text_when_query_fails(
+    mock_get_session, mock_retrieve_context, mock_prompt_builder, mock_llm_provider, mocker
+):
+    """If the query cannot be generated, retrieval uses the message as typed."""
+    mock_get_session.return_value.chat_memory = mocker.MagicMock()
+    mock_retrieve_context.return_value = "Context"
+    mock_prompt_builder.return_value = "Built prompt"
+    mock_llm_provider.generate.side_effect = [RuntimeError("provider failure"), "Answer"]
+
+    response = get_chatbot_reply("session-id", PASTED_LOG)
+
+    assert response.reply == "Answer"
+    mock_retrieve_context.assert_called_once_with(PASTED_LOG)
+
+
+def test_stream_builds_query_and_retrieves_off_the_event_loop(mocker, mock_llm_provider):
+    """The streaming path uses the same retrieval query, built and searched in a worker thread."""
+    calling_threads = {}
+
+    def query_reply(**_kwargs):
+        calling_threads["query"] = threading.get_ident()
+        return "NullPointerException BUILD FAILURE"
+
+    def retrieve_reply(_query):
+        calling_threads["retrieve"] = threading.get_ident()
+        return "Context"
+
+    mocker.patch(
+        "api.services.chat_service.get_session_async",
+        new=mocker.AsyncMock(return_value=MagicMock(chat_memory=MagicMock())))
+    retrieve = mocker.patch(
+        "api.services.chat_service.retrieve_context", side_effect=retrieve_reply)
+    mocker.patch("api.services.chat_service.build_prompt", return_value="Built prompt")
+    mock_llm_provider.generate.side_effect = query_reply
+
+    async def fake_stream(**_kwargs):
+        yield "Answer"
+
+    mock_llm_provider.generate_stream = fake_stream
+
+    async def collect():
+        calling_threads["loop"] = threading.get_ident()
+        return [token async for token in get_chatbot_reply_stream("session-id", PASTED_LOG)]
+
+    assert asyncio.run(collect()) == ["Answer"]
+    retrieve.assert_called_once_with("NullPointerException BUILD FAILURE")
+    assert calling_threads["query"] != calling_threads["loop"]
+    assert calling_threads["retrieve"] != calling_threads["loop"]
+
+
+def test_pasted_log_falls_back_to_full_text_when_query_is_too_long(
+    mock_get_session, mock_retrieve_context, mock_prompt_builder, mock_llm_provider, mocker
+):
+    """A generated query over the length cap is not used; retrieval uses the message as typed."""
+    mock_get_session.return_value.chat_memory = mocker.MagicMock()
+    mock_retrieve_context.return_value = "Context"
+    mock_prompt_builder.return_value = "Built prompt"
+    too_long_query = "x" * (chat_service.MAX_LOG_SEARCH_QUERY_CHARS + 1)
+    mock_llm_provider.generate.side_effect = [too_long_query, "Answer"]
+
+    response = get_chatbot_reply("session-id", PASTED_LOG)
+
+    assert response.reply == "Answer"
+    mock_retrieve_context.assert_called_once_with(PASTED_LOG)
+
+
+# Tool calls in the format RETRIEVER_AGENT_PROMPT asks for, including a null plugin_name.
+PROMPT_FORMAT_TOOL_CALLS = [
+    {
+        "tool": "search_plugin_docs",
+        "params": {
+            "query": "how to configure credentials for a jenkins plugin",
+            "keywords": "plugin credentials configuration",
+            "plugin_name": None,
+        },
+    },
+    {
+        "tool": "search_jenkins_docs",
+        "params": {"query": "jenkins credentials configuration", "keywords": "credentials"},
+    },
+]
+
+
+def autospec_tool_registry(mocker):
+    """Replace the search tools with mocks that keep their signatures.
+
+    A call with a missing or unexpected parameter raises TypeError, like the real tools.
+    """
+    registry = {}
+    for name, tool_fn in TOOL_REGISTRY.items():
+        mock_tool = create_autospec(tool_fn)
+        mock_tool.return_value = f"{name} output"
+        registry[name] = mock_tool
+    mocker.patch.object(chat_service, "TOOL_REGISTRY", MappingProxyType(registry))
+    return registry
+
+
+def test_get_agent_tool_calls_keeps_valid_calls_with_null_plugin_name(mocker):
+    """Test that tool calls in the format the prompt asks for are not replaced by the default."""
+    mocker.patch.object(
+        chat_service, "generate_answer", return_value=json.dumps(PROMPT_FORMAT_TOOL_CALLS)
+    )
+
+    # pylint: disable=protected-access
+    tool_calls = chat_service._get_agent_tool_calls("missing plugin dependency")
+
+    assert tool_calls == PROMPT_FORMAT_TOOL_CALLS
+
+
+@pytest.mark.parametrize(
+    "llm_output",
+    [
+        "not json",
+        json.dumps({"tool": "search_jenkins_docs"}),
+        json.dumps([{"tool": "search_jenkins_docs", "params": {"query": "q"}}]),
+    ],
+)
+def test_get_agent_tool_calls_falls_back_to_default_calls(mocker, llm_output):
+    """Test that invalid tool calls from the LLM are replaced by the default calls."""
+    mocker.patch.object(chat_service, "generate_answer", return_value=llm_output)
+
+    # pylint: disable=protected-access
+    tool_calls = chat_service._get_agent_tool_calls("install jenkins")
+
+    assert tool_calls == get_default_tools_call("install jenkins")
+
+
+def test_execute_search_tools_runs_default_calls(mocker):
+    """Test that the fallback tool calls can be executed by every search tool."""
+    registry = autospec_tool_registry(mocker)
+
+    # pylint: disable=protected-access
+    result = chat_service._execute_search_tools(get_default_tools_call("install jenkins"))
+
+    for name, mock_tool in registry.items():
+        mock_tool.assert_called_once()
+        assert f"{name} output" in result

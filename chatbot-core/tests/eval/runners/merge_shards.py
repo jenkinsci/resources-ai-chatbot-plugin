@@ -62,6 +62,8 @@ def collect_shard_outputs(
         if not isinstance(entries, list):
             continue
         for entry in entries:
+            if not isinstance(entry, dict):
+                continue
             entry_id = entry.get("id")
             if entry_id in outputs_by_id:
                 original_shard = output_sources_by_id[entry_id]

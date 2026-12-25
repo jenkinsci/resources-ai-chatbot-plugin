@@ -36,7 +36,7 @@ concurrency:
 
 jobs:
   build-retrieval-cache:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 120
     outputs:
       artifact_name: ${{ steps.cache-name.outputs.artifact_name }}
