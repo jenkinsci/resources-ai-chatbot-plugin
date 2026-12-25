@@ -34,6 +34,27 @@ describe("storageUtils", () => {
       expect(result).toEqual(mockSessions);
     });
 
+    it("clears the loading state of a session saved while a reply was generating", () => {
+      const interruptedSession: ChatSession = {
+        id: "session-3",
+        messages: [{ id: "message-1", sender: "user", text: "Hello" }],
+        createdAt: "2024-01-03T00:00:00Z",
+        isLoading: true,
+        loadingStatus: "Generating...",
+      };
+      sessionStorage.setItem(
+        "chatbot-sessions",
+        JSON.stringify([interruptedSession, mockSessions[0]]),
+      );
+
+      const result = loadChatbotSessions();
+
+      expect(result).toEqual([
+        { ...interruptedSession, isLoading: false, loadingStatus: null },
+        mockSessions[0],
+      ]);
+    });
+
     it("returns empty array when no data exists", () => {
       const result = loadChatbotSessions();
       expect(result).toEqual([]);
