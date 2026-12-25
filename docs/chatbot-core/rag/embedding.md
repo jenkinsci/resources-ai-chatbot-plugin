@@ -37,3 +37,19 @@ Provides utility functions for loading and using SentenceTransformer models.
 
 - **`embed_documents(texts, model, logger, batch_size=32)`**  
   Encodes a list of text strings into dense vectors. Supports batching and shows a progress bar during embedding.
+
+## Script: `bm25_indexer.py`
+
+### Purpose
+
+Builds and loads the keyword-based (BM25) indexes used by hybrid search, using the `SparseRetriever` from the `retriv` library.
+
+#### Key Methods
+
+- **`BM25Indexer.build()`**  
+  Indexes each configured chunk file and caches the resulting retrievers by index name.
+
+- **`BM25Indexer.get(index_name)`**  
+  Returns the cached retriever for an index, or loads it from disk if it was built earlier.
+
+If `retriv` is not installed, the indexer is disabled and keyword search returns no results.

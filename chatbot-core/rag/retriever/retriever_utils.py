@@ -66,7 +66,10 @@ def search_index(query_vector, index, metadata, logger, top_k):
 
     for i in range(len(indices[0])):
         idx = indices[0][i]
-        if idx < len(metadata):
+        if idx == -1:
+            # FAISS pads the result when fewer than top_k neighbors exist.
+            continue
+        if 0 <= idx < len(metadata):
             results.append({
                 "metadata": metadata[idx],
                 "score": float(distances[0][i])

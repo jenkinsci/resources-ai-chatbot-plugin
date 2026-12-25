@@ -107,6 +107,24 @@ def build_test_cases(
     return test_cases
 
 
+def _metrics_by_name(result: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Index the metric rows for one case independently of their order."""
+    return {
+        metric["name"]: metric
+        for metric in result.get("metrics_data") or []
+        if isinstance(metric, dict) and isinstance(metric.get("name"), str)
+    }
+
+
+def _has_score(metric: dict[str, Any] | None) -> bool:
+    """A below-threshold score is still valid if the judge ran successfully."""
+    return (
+        metric is not None
+        and isinstance(metric.get("score"), (int, float))
+        and not metric.get("error")
+    )
+
+
 def summarize_case(
     result: dict[str, Any],
     index: int,
@@ -128,11 +146,7 @@ def summarize_case(
     """
     metadata = result.get("metadata") or {}
     case_id = str(metadata.get("id") or result.get("name") or f"index-{index}")
-    metrics_by_name = {
-        metric.get("name"): metric
-        for metric in result.get("metrics_data", [])
-        if isinstance(metric, dict)
-    }
+    metrics_by_name = _metrics_by_name(result)
     case_metrics: dict[str, Any] = {}
     errors: list[str] = []
     for metric_name in METRIC_NAMES:
@@ -140,14 +154,15 @@ def summarize_case(
         if metric is None:
             errors.append(f"{case_id}: {metric_name} result is missing")
             continue
-        score = metric.get("score")
-        if isinstance(score, (int, float)):
-            scores[metric_name].append(float(score))
+        if _has_score(metric):
+            scores[metric_name].append(float(metric["score"]))
             passes[metric_name] += int(bool(metric.get("success")))
-        else:
+        elif not isinstance(metric.get("score"), (int, float)):
             errors.append(f"{case_id}: {metric_name} has no numeric score")
         if metric.get("error"):
             errors.append(f"{case_id}: {metric_name} failed: {metric['error']}")
+            # The aggregate report counts every numeric score toward coverage.
+            metric = {**metric, "score": None, "success": False}
         case_metrics[metric_name] = {
             key: metric.get(key)
             for key in ("score", "success", "threshold", "error")
@@ -180,19 +195,8 @@ def count_complete_metrics(result: dict[str, Any]) -> int:
     Returns:
         int: Number of complete metric rows for the case.
     """
-    metrics_by_name = {
-        metric.get("name"): metric
-        for metric in result.get("metrics_data", [])
-        if isinstance(metric, dict)
-    }
-    complete_count = 0
-    for metric_name in METRIC_NAMES:
-        metric = metrics_by_name.get(metric_name)
-        if not metric:
-            continue
-        if isinstance(metric.get("score"), (int, float)) and not metric.get("error"):
-            complete_count += 1
-    return complete_count
+    metrics = _metrics_by_name(result)
+    return sum(_has_score(metrics.get(name)) for name in METRIC_NAMES)
 
 
 def find_incomplete_case_ids(
@@ -223,12 +227,31 @@ def find_incomplete_case_ids(
     return incomplete_ids
 
 
+def _merge_case_metrics(
+    original: dict[str, Any], retry: dict[str, Any]
+) -> dict[str, Any]:
+    """Keep the first usable row for each metric across attempts."""
+    metrics = _metrics_by_name(original)
+    recovered = _metrics_by_name(retry)
+    for name in METRIC_NAMES:
+        if not _has_score(metrics.get(name)) and _has_score(recovered.get(name)):
+            metrics[name] = recovered[name]
+
+    merged = {**original, "metrics_data": list(metrics.values())}
+    if "success" in original:
+        merged["success"] = all(
+            _has_score(metrics.get(name)) and metrics[name].get("success")
+            for name in METRIC_NAMES
+        )
+    return merged
+
+
 def merge_retry_results(
     raw_result: dict[str, Any],
     retry_result: dict[str, Any],
 ) -> dict[str, Any]:
     """
-    Replace incomplete case results when retry output has better coverage.
+    Match cases by ID and fill missing or errored metrics from the retry.
 
     Args:
         raw_result (dict[str, Any]): Original raw DeepEval result.
@@ -256,10 +279,8 @@ def merge_retry_results(
         case_id = get_result_case_id(result, index)
         merged_ids.add(case_id)
         retry_case = retry_by_id.get(case_id)
-        if retry_case and count_complete_metrics(retry_case) > count_complete_metrics(
-            result
-        ):
-            merged_results.append(retry_case)
+        if retry_case:
+            merged_results.append(_merge_case_metrics(result, retry_case))
         else:
             merged_results.append(result)
 

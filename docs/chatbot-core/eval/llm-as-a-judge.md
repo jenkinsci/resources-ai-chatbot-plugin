@@ -82,6 +82,7 @@ All three metrics use this threshold:
 The final quality gate is enforced in [`chatbot-core/tests/eval/runners/aggregate_evaluations.py`](../../../chatbot-core/tests/eval/runners/aggregate_evaluations.py). The workflow fails if any metric average is below `0.85`, or if metric coverage is below `0.9`.
 
 ---
+
 ## 3. Dataset
 
 ### Golden Dataset
@@ -110,6 +111,32 @@ The questions are organized into the following categories:
 | `build_failure`        | Build, agent, container, dependency, and job failures with troubleshooting-oriented answers.      |
 
 Categories are used only to organize and analyze the dataset. All questions contribute to the same overall evaluation metrics. The stable `id` should be used when investigating an individual failed case.
+
+### Plugin-specific retrieval
+
+Set `additional_metadata.plugin_name` to a plugin ID such as `git` to pass it to
+`search_plugin_docs`. Omitting the field keeps the default unfiltered search.
+The other search tools still receive the original question.
+
+The separate [retrieval cases](../../../chatbot-core/tests/eval/datasets/plugin_retrieval.json)
+cover Git, Git Client, and an unfiltered control. The integration test disables
+the GraphRAG shortcut and supplies fixed FAISS and BM25 candidates. It checks
+the order of the plugin chunks returned by the production search tool. These
+cases run independently of the 50 scored questions and require no Ollama judge.
+
+Run from `chatbot-core` with the backend dependencies installed.
+
+```bash
+python -m pytest -v tests/integration/test_plugin_retrieval_eval.py
+```
+
+To inspect results with local indexes, run the retrieval stage on the same inputs.
+
+```bash
+python tests/eval/runners/generate_responses.py --retrieval-only \
+  --golden-dataset tests/eval/datasets/plugin_retrieval.json \
+  --responses artifacts/plugin-retrieval/responses.json
+```
 
 ### Generated Response Schema
 
@@ -239,7 +266,8 @@ Other parameters, such as thresholds, context windows, retry settings, timeouts,
 
 - Ollama startup is checked before model pulls and generation.
 - Ollama server logs are saved under each shard artifact.
-- Missing metric values can be retried with configurable retry attempts and concurrency.
+- Cases with missing or errored metrics are retried with configurable attempts and concurrency.
+- For each question and metric, the runner keeps the first numeric score returned without an error. A score below the quality threshold still counts as a completed evaluation.
 
 ### Retrieval Edge Cases
 
@@ -294,7 +322,7 @@ The evaluation results are available in multiple places:
 - Pull request comment: [`.github/workflows/eval-comment.yml`](../../../.github/workflows/eval-comment.yml) posts or updates one report comment on the pull request.
 - Combined evaluation artifact: `generated-responses-${{ github.run_id }}` contains combined responses and aggregate reports.
 - Shard artifacts: `response-shard-*` contains per-shard responses, DeepEval output, summaries, and logs.
-- Retrieval artifact: `retrieval-responses-${{ github.run_id }}` contains responses after `retrieval_context` is filled.
+- Retrieval artifact: `retrieval-responses-${{ github.run_id }}` contains the 50 scored inputs in `responses.json` and the three plugin retrieval examples in `plugin-retrieval.json`. Only `responses.json` goes to the judge.
 
 ---
 

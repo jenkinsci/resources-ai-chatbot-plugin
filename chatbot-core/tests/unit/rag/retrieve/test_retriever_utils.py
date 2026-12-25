@@ -150,3 +150,15 @@ def test_search_index_warns_when_metadata_longer_than_index(mocker):
     mock_logger.error.assert_not_called()
     assert data == [{"id": "doc1"}]
     assert scores == pytest.approx([0.1])
+
+
+def test_search_index_ignores_missing_neighbors(mocker):
+    """FAISS pads a search with -1 when top_k exceeds the corpus size."""
+    index = mocker.Mock(ntotal=1)
+    index.search.return_value = (
+        np.array([[0.8, -np.inf]]), np.array([[0, -1]])
+    )
+    metadata = [{"id": 7}]
+    data, scores = search_index(np.array([0.1]), index, metadata, mocker.Mock(), 2)
+    assert data == metadata
+    assert scores == [0.8]
