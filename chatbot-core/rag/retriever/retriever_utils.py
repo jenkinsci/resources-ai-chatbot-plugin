@@ -42,7 +42,7 @@ def search_index(query_vector, index, metadata, logger, top_k):
         top_k (int): Number of nearest neighbors to retrieve.
 
     Returns:
-        List[dict]: A list of metadata entries with similarity scores.
+        List[dict]: A list of metadata entries with L2 distances (lower is closer).
     """
     if query_vector is None or not isinstance(query_vector, np.ndarray):
         logger.error("Invalid query vector received.")
