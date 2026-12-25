@@ -57,7 +57,8 @@ jobs:
           set -euo pipefail
           artifact_name="${RETRIEVAL_CACHE_ARTIFACT}"
           if [[ -z "$artifact_name" ]]; then
-            artifact_name="retrieval-vector-database"
+            # Keep in sync with default_artifact_name() in get_retrieval_cache_run.py.
+            artifact_name="retrieval-vector-database-json"
           fi
           echo "artifact_name=$artifact_name" >> "$GITHUB_OUTPUT"
 
@@ -75,13 +76,7 @@ jobs:
           } 2>&1 | tee logs/data-pipeline.log
 
       - name: Verify retrieval artifacts
-        shell: bash
-        run: |
-          set -euo pipefail
-          for source in docs plugins discourse; do
-            test -s "chatbot-core/data/embeddings/${source}_index.idx"
-            test -s "chatbot-core/data/embeddings/${source}_metadata.json"
-          done
+        run: chatbot-core/venv/bin/python chatbot-core/tests/eval/runners/verify_retrieval_cache.py
 
       - name: Write cache manifest
         shell: bash

@@ -138,3 +138,16 @@ def test_load_metadata_deserializing_error(mocker, tmp_path):
     mock_logger.error.assert_called_once()
     assert "Failed to load metadata" in mock_logger.error.call_args[0][0]
     assert result is None
+
+
+def test_load_metadata_invalid_utf8(mocker, tmp_path):
+    """Test that invalid UTF-8 bytes are handled like any other load failure."""
+    path = tmp_path / "binary_metadata.json"
+    path.write_bytes(b"\x80\x04\x95")
+    mock_logger = mocker.Mock()
+
+    result = load_metadata(str(path), mock_logger)
+
+    mock_logger.error.assert_called_once()
+    assert "Failed to load metadata" in mock_logger.error.call_args[0][0]
+    assert result is None

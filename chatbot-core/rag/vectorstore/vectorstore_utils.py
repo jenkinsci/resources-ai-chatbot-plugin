@@ -80,6 +80,6 @@ def load_metadata(path, logger):
         return metadata
     except FileNotFoundError as e:
         logger.error("Metadata file not found: %s - %s", path, e)
-    except (OSError, json.JSONDecodeError) as e:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
         logger.error("Failed to load metadata from %s - %s", path, e)
     return None
