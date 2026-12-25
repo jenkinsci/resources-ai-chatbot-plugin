@@ -316,6 +316,60 @@ def test_websocket_unexpected_generation_error_recovers_and_stays_alive(
         assert end_response == {"end": True}
 
 
+def test_websocket_outer_error_closes_with_1011(
+    client, mock_session_exists, mock_get_chatbot_reply_stream, mocker
+):
+    """Unexpected errors outside streaming send an error and close with code 1011."""
+    mock_session_exists.return_value = True
+
+    async def fake_stream(_session_id, _message):
+        yield "hello"
+
+    mock_get_chatbot_reply_stream.side_effect = fake_stream
+    def _fail_create_task(coro):
+        coro.close()
+        raise RuntimeError("boom")
+
+    mocker.patch(
+        "api.routes.chatbot.asyncio.create_task",
+        side_effect=_fail_create_task,
+    )
+
+    with client.websocket_connect("/sessions/test-session-id/stream") as ws:
+        ws.send_json({"message": "Hi"})
+        assert ws.receive_json() == {"token": "hello"}
+        assert ws.receive_json() == {"end": True}
+        assert ws.receive_json() == {"error": "An unexpected error occurred."}
+        close_message = ws.receive()
+        assert close_message["type"] == "websocket.close"
+        assert close_message["code"] == 1011
+
+
+def test_websocket_disconnect_during_send_skips_unexpected_error(
+    client, mock_session_exists, mock_get_chatbot_reply_stream, mocker
+):
+    """A WebSocketDisconnect raised by send_text goes straight to the outer handler."""
+    from fastapi import WebSocketDisconnect
+
+    mock_session_exists.return_value = True
+
+    async def fake_stream(_session_id, _message):
+        yield "hello"
+
+    mock_get_chatbot_reply_stream.side_effect = fake_stream
+    send_mock = mocker.patch(
+        "fastapi.WebSocket.send_text",
+        side_effect=WebSocketDisconnect(code=1001),
+    )
+    error_log = mocker.patch("api.routes.chatbot.logger.error")
+
+    with client.websocket_connect("/sessions/test-session-id/stream") as ws:
+        ws.send_json({"message": "Hi"})
+
+    assert send_mock.call_count == 1
+    error_log.assert_not_called()
+
+
 def test_websocket_activates_selected_provider(
     client, mock_session_exists, mock_get_chatbot_reply_stream, mocker
 ):

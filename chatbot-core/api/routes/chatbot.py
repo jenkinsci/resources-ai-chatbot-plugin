@@ -12,6 +12,7 @@ to the chat service logic.
 import json
 import logging
 import asyncio
+from contextlib import ExitStack
 import os
 
 # =========================
@@ -225,37 +226,46 @@ async def chatbot_stream(websocket: WebSocket, session_id: str):
                 )
                 continue
 
-            try:
-                with provider_manager.activate(provider_id):
-                    async for token in get_chatbot_reply_stream(
-                        session_id,
-                        user_message,
-                    ):
-                        await websocket.send_text(
-                            json.dumps({"token": token})
+            stream_error = None
+            stream = None
+            with ExitStack() as stack:
+                while True:
+                    try:
+                        if stream is None:
+                            stack.enter_context(provider_manager.activate(provider_id))
+                            stream = get_chatbot_reply_stream(
+                                session_id,
+                                user_message,
+                            ).__aiter__()
+                        token = await anext(stream)
+                    except StopAsyncIteration:
+                        break
+                    except ValueError as exc:
+                        logger.error(
+                            "WebSocket provider error for session %s: %s",
+                            session_id,
+                            exc,
+                            exc_info=True,
                         )
-            except ValueError as exc:
-                logger.error(
-                    "WebSocket provider error for session %s: %s",
-                    session_id,
-                    exc,
-                    exc_info=True,
-                )
+                        stream_error = "Unable to generate a response."
+                        break
+                    except Exception as exc:  # pylint: disable=broad-exception-caught
+                        logger.error(
+                            "WebSocket streaming error for session %s: %s",
+                            session_id,
+                            exc,
+                            exc_info=True,
+                        )
+                        stream_error = "An unexpected error occurred."
+                        break
+
+                    await websocket.send_text(
+                        json.dumps({"token": token})
+                    )
+
+            if stream_error is not None:
                 await websocket.send_text(
-                    json.dumps({"error": "Unable to generate a response."})
-                )
-                continue
-            except WebSocketDisconnect:
-                raise
-            except Exception as exc:  # pylint: disable=broad-exception-caught
-                logger.error(
-                    "WebSocket streaming error for session %s: %s",
-                    session_id,
-                    exc,
-                    exc_info=True,
-                )
-                await websocket.send_text(
-                    json.dumps({"error": "An unexpected error occurred."})
+                    json.dumps({"error": stream_error})
                 )
                 continue
 
@@ -284,6 +294,11 @@ async def chatbot_stream(websocket: WebSocket, session_id: str):
                     {"error": "An unexpected error occurred."}
                 )
             )
+        except Exception:  # pylint: disable=broad-exception-caught
+            # Connection already closed
+            pass
+        try:
+            await websocket.close(code=1011)
         except Exception:  # pylint: disable=broad-exception-caught
             # Connection already closed
             pass
