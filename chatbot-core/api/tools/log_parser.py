@@ -67,8 +67,7 @@ def extract_relevant_log_lines(
     plain_lines = _marker_lines(lines)
     error_indexes = _find_error_indexes(plain_lines)
     if not error_indexes:
-        tail = max(0, tail_lines)
-        return "\n".join(lines[-tail:]) if tail else ""
+        return "\n".join(lines[-tail_lines:]) if tail_lines > 0 else ""
 
     before = max(0, context_before)
     after = max(0, context_after)

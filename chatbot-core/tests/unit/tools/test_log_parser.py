@@ -151,5 +151,10 @@ def test_colored_footer_is_kept_after_omitted_lines():
     log = "\n".join(["[ERROR] failed", "cleanup", wrapper, footer])
 
     assert extract_relevant_log_lines(log, context_before=0, context_after=0) == "\n".join(
-        ["1: [ERROR] failed", "[... unrelated log lines omitted ...]", f"3: {wrapper}", f"4: {footer}"]
+        [
+            "1: [ERROR] failed",
+            "[... unrelated log lines omitted ...]",
+            f"3: {wrapper}",
+            f"4: {footer}",
+        ]
     )
