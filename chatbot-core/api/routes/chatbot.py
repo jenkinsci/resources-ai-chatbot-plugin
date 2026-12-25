@@ -166,6 +166,61 @@ def get_providers() -> ProvidersResponse:
     )
 
 
+async def _close_reply_stream(stream, session_id: str) -> None:
+    """Close an active reply stream without masking an in-flight exception."""
+    aclose = getattr(stream, "aclose", None)
+    if aclose is None:
+        return
+    try:
+        await aclose()
+    except Exception:  # pylint: disable=broad-exception-caught
+        logger.warning(
+            "Failed to close reply stream for session %s",
+            session_id,
+            exc_info=True,
+        )
+
+
+async def _stream_reply(websocket: WebSocket, session_id: str, chat_request) -> Optional[str]:
+    """Stream tokens for one request, returning an error message on generation failure."""
+    stream = None
+    with ExitStack() as stack:
+        try:
+            while True:
+                try:
+                    if stream is None:
+                        stack.enter_context(
+                            provider_manager.activate(chat_request.provider)
+                        )
+                        stream = get_chatbot_reply_stream(
+                            session_id,
+                            chat_request.message,
+                        ).__aiter__()
+                    token = await anext(stream)
+                except StopAsyncIteration:
+                    return None
+                except ValueError as exc:
+                    logger.error(
+                        "WebSocket provider error for session %s: %s",
+                        session_id,
+                        exc,
+                        exc_info=True,
+                    )
+                    return "Unable to generate a response."
+                except Exception as exc:  # pylint: disable=broad-exception-caught
+                    logger.error(
+                        "WebSocket streaming error for session %s: %s",
+                        session_id,
+                        exc,
+                        exc_info=True,
+                    )
+                    return "An unexpected error occurred."
+
+                await websocket.send_text(json.dumps({"token": token}))
+        finally:
+            await _close_reply_stream(stream, session_id)
+
+
 # =========================
 # WebSocket Endpoints
 # =========================
@@ -206,66 +261,12 @@ async def chatbot_stream(websocket: WebSocket, session_id: str):
             if chat_request is None:
                 continue
 
-            stream_error = None
-            stream = None
-            with ExitStack() as stack:
-                try:
-                    while True:
-                        try:
-                            if stream is None:
-                                stack.enter_context(
-                                    provider_manager.activate(chat_request.provider)
-                                )
-                                stream = get_chatbot_reply_stream(
-                                    session_id,
-                                    chat_request.message,
-                                ).__aiter__()
-                            token = await anext(stream)
-                        except StopAsyncIteration:
-                            break
-                        except ValueError as exc:
-                            logger.error(
-                                "WebSocket provider error for session %s: %s",
-                                session_id,
-                                exc,
-                                exc_info=True,
-                            )
-                            stream_error = "Unable to generate a response."
-                            break
-                        except Exception as exc:  # pylint: disable=broad-exception-caught
-                            logger.error(
-                                "WebSocket streaming error for session %s: %s",
-                                session_id,
-                                exc,
-                                exc_info=True,
-                            )
-                            stream_error = "An unexpected error occurred."
-                            break
-
-                        await websocket.send_text(
-                            json.dumps({"token": token})
-                        )
-                finally:
-                    aclose = getattr(stream, "aclose", None)
-                    if aclose is not None:
-                        try:
-                            await aclose()
-                        except Exception:  # pylint: disable=broad-exception-caught
-                            logger.warning(
-                                "Failed to close reply stream for session %s",
-                                session_id,
-                                exc_info=True,
-                            )
-
+            stream_error = await _stream_reply(websocket, session_id, chat_request)
             if stream_error is not None:
-                await websocket.send_text(
-                    json.dumps({"error": stream_error})
-                )
+                await websocket.send_text(json.dumps({"error": stream_error}))
                 continue
 
-            await websocket.send_text(
-                json.dumps({"end": True})
-            )
+            await websocket.send_text(json.dumps({"end": True}))
 
             asyncio.create_task(asyncio.to_thread(persist_session, session_id))
 

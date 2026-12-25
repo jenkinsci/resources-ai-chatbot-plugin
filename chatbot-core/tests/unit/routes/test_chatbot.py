@@ -1,5 +1,9 @@
 """Unit Tests for FastAPI routes."""
 
+from contextlib import contextmanager
+
+from fastapi import WebSocketDisconnect
+
 from api.config.providers import ProviderDefinition
 from api.services.file_service import FileProcessingError
 
@@ -349,13 +353,9 @@ def test_websocket_disconnect_during_send_skips_unexpected_error(
     client, mock_session_exists, mock_get_chatbot_reply_stream, mocker
 ):
     """A WebSocketDisconnect during send closes the stream without logging an error."""
-    from fastapi import WebSocketDisconnect
-
     mock_session_exists.return_value = True
     cleaned_up = False
     events = []
-
-    from contextlib import contextmanager
 
     @contextmanager
     def fake_activate(_provider_id):
