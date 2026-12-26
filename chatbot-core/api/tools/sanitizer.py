@@ -87,14 +87,15 @@ CLI_OPTION_SECRET_PATTERN = re.compile(
 )
 
 # Options that take a user:password pair, such as --user (curl, wget), --proxy-user,
-# --auth (HTTPie) and -u. Only the part after the first colon is redacted.
+# --auth (HTTPie) and -u, also when -u ends a group of short flags such as -fsSLu.
+# Only the part after the first colon is redacted.
 CLI_CREDENTIAL_OPTION_PATTERN = re.compile(
     r"""
     (?<![\w-])
     (?:
         --(?:proxy-user|user|auth)(?:[ \t]*=[ \t]*|[ \t]+)
         |
-        -u[ \t]*
+        -[A-Za-z]*u[ \t]*
     )
     (?P<value>
         "(?:\\.|[^"\\\r\n])*"

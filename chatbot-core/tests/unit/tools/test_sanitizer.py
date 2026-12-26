@@ -165,10 +165,22 @@ def test_redacts_docker_login_passwords(raw, expected):
             "Use `curl -u user:api_token` to authenticate.",
             "Use `curl -u user:[REDACTED]` to authenticate.",
         ),
+        (
+            "+ curl -fsSLu admin:hunter2 https://repo.example.com",
+            "+ curl -fsSLu admin:[REDACTED] https://repo.example.com",
+        ),
+        (
+            "+ curl -fsSLuadmin:hunter2 https://repo.example.com",
+            "+ curl -fsSLuadmin:[REDACTED] https://repo.example.com",
+        ),
+        (
+            "+ curl -sSu 'John Doe:hunter2' https://repo.example.com",
+            "+ curl -sSu 'John Doe:[REDACTED]' https://repo.example.com",
+        ),
     ],
 )
 def test_redacts_cli_credential_passwords(raw, expected):
-    """Redact only the password of -u/--user/--proxy-user/--auth user:password values."""
+    """Redact only the password of -u (alone or ending a flag group) and --user options."""
     assert sanitize_logs(raw) == expected
 
 
@@ -184,6 +196,12 @@ def test_redacts_cli_credential_passwords(raw, expected):
         "Use curl -u with your user name and an API token.",
         "+ docker run -u 1000:1000 -v /src:/src maven:3 mvn -B verify",
         "+ git push -u origin HEAD:main",
+        "+ curl -usS https://repo.example.com",
+        "+ curl -uL https://repo.example.com",
+        "+ curl -fsSL https://repo.example.com/install.sh:latest",
+        "+ docker run -iu 1000:1000 maven:3 mvn -B verify",
+        "+ git push -fu origin HEAD:main",
+        "+ curl -fsSLu $USER:$TOKEN https://repo.example.com",
     ],
 )
 def test_keeps_cli_options_without_credentials(raw):
