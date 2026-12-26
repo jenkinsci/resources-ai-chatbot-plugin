@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-{{SCRIPT_HASH}}'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Evaluation dashboard · Jenkins AI Chatbot</title>
+  <style>{{STYLES}}</style>
+</head>
+<body>
+  <header>
+    <div class="wrap bar">
+      <svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true">
+        <rect width="32" height="32" rx="9" fill="#5046cc"/>
+        <path d="M8 21v-5m6 5V9m6 12v-8m5 8V7" stroke="white" stroke-width="3" stroke-linecap="round"/>
+      </svg>
+      <strong>Jenkins AI Chatbot</strong>
+      <button id="details" class="outline">Run details</button>
+    </div>
+  </header>
+  <main class="wrap">
+    <noscript>Enable JavaScript to inspect this offline report.</noscript>
+    <div class="heading"><h1>Evaluation dashboard</h1><strong id="gate"></strong></div>
+    <div id="metadata"></div>
+    <details id="notices" hidden><summary></summary></details>
+    <section id="overview" aria-label="Metrics for the full run"></section>
+
+    <section class="panel" aria-labelledby="case-title">
+      <div class="toolbar">
+        <h2 id="case-title">Cases <span id="count" role="status"></span></h2>
+        <label class="search">
+          <svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+            <circle cx="8" cy="8" r="6"/><path d="m13 13 5 5"/>
+          </svg>
+          <input id="search" type="search" placeholder="Search ID or question" aria-label="Search ID or question">
+        </label>
+        <select id="metric" aria-label="Filter by metric"><option value="">All metrics</option></select>
+        <select id="status" aria-label="Filter by status">
+          <option value="">All statuses</option>
+          <option>Passed</option><option>Failed</option><option>Missing</option><option>Error</option>
+        </select>
+        <button id="reset" class="link">Reset</button>
+      </div>
+      <div class="table-wrap">
+        <table aria-label="Evaluation cases">
+          <thead><tr id="columns"></tr></thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </div>
+      <p id="empty" hidden>No matching cases. Try another search or reset the filters.</p>
+    </section>
+  </main>
+
+  <dialog aria-labelledby="dialog-title">
+    <div class="bar">
+      <h2 id="dialog-title"></h2>
+      <button id="previous" class="outline" aria-label="Previous case">←</button>
+      <button id="next" class="outline" aria-label="Next case">→</button>
+      <button id="close" class="outline" aria-label="Close">×</button>
+    </div>
+    <div id="content"></div>
+  </dialog>
+  <script type="application/json" id="run-data">{{DATA}}</script>
+  <script>{{SCRIPT}}</script>
+</body>
+</html>
