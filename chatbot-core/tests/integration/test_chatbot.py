@@ -16,9 +16,7 @@ from api.services import memory
 
 @pytest.fixture(autouse=True)
 def reset_memory_sessions():
-    """Isolate the in-memory sessions used by each test."""
-    memory.reset_sessions()
-    yield
+    """Executed before any test to reset the _sessions across the tests."""
     memory.reset_sessions()
 
 def test_create_session(client):
