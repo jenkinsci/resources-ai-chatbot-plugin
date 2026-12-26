@@ -6,6 +6,7 @@ from pydantic import ValidationError
 import pytest
 from api.models.schemas import ChatResponse
 from api.services import memory
+from api.services.file_service import MAX_TEXT_CONTENT_LENGTH
 
 
 @pytest.fixture(autouse=True)
@@ -297,6 +298,77 @@ def test_upload_valid_file_success(
     res_json = response.json()
     assert "reply" in res_json
     assert res_json["reply"] == "Mocked LLM reply for file upload."
+
+
+# An error that every build has, and the reason why this build failed.
+OLD_ERROR = "[ERROR] Failed to load cached plugin metadata, downloading it again"
+NEW_FAILED_TEST = "CheckoutTest.appliesVoucherOnce:88 expected: <90.00> but was: <81.00>"
+ANALYZE_BUILD_MESSAGE = "Analyze this Jenkins Build Failure.\nBuild #42 (shop » main #42)"
+
+
+@pytest.fixture(name="analyze_build")
+def fixture_analyze_build(client, mock_llm_provider, mock_get_relevant_documents):
+    """Send a log like the "Analyze Build Failure" action, and tell what is searched for."""
+    mock_get_relevant_documents.return_value = get_relevant_documents_output()
+    query_prompts = []
+
+    def generate(prompt, **_kwargs):
+        if "extract a concise search query" not in prompt:
+            return "Answer"
+        query_prompts.append(prompt)
+        # A model can only name the error it gets to see.
+        return NEW_FAILED_TEST if NEW_FAILED_TEST in prompt else OLD_ERROR
+
+    def analyze(log):
+        mock_llm_provider.generate.side_effect = generate
+        session_id = client.post("/sessions").json()["session_id"]
+        response = client.post(
+            f"/sessions/{session_id}/message/upload",
+            files={"files": ("jenkins-build.log", log.encode(), "text/plain")},
+            data={"message": ANALYZE_BUILD_MESSAGE},
+        )
+        assert response.status_code == 200
+        assert response.json()["reply"] == "Answer"
+        searched = {call.args[0] for call in mock_get_relevant_documents.call_args_list}
+        return searched, query_prompts
+
+    return analyze
+
+
+@pytest.mark.parametrize("old_errors", [1, 40])
+def test_analyze_build_searches_for_the_new_failing_test(client, analyze_build, old_errors):
+    """The new failing test is searched for, even if an old error comes first and repeats."""
+    log = "\n".join(
+        ["Started by an SCM change"]
+        + [OLD_ERROR] * old_errors
+        + [f"[INFO] step {i}" for i in range(100)]
+        + [f"[ERROR] {NEW_FAILED_TEST}", "[INFO] BUILD FAILURE", "Finished: FAILURE"]
+    )
+    excerpt = client.post("/log-preview", json={"log_text": log}).json()["preview"]
+
+    searched, _ = analyze_build(excerpt)
+
+    assert searched == {NEW_FAILED_TEST}
+
+
+@pytest.mark.parametrize("log", ["", " \n\t\n"])
+def test_analyze_build_with_an_empty_log_searches_for_the_message(analyze_build, log):
+    """An empty log is not sent to the model for a search query."""
+    searched, query_prompts = analyze_build(log)
+
+    assert searched == {ANALYZE_BUILD_MESSAGE}
+    assert not query_prompts
+
+
+def test_analyze_build_with_an_oversized_log_stays_limited(analyze_build):
+    """An oversized log is cut before the model sees it, and only the short query is searched."""
+    log = "\n".join([OLD_ERROR] * 20_000)
+
+    searched, query_prompts = analyze_build(log)
+
+    assert searched == {OLD_ERROR}
+    assert len(log) > 1_000_000
+    assert len(query_prompts[0]) < 2 * MAX_TEXT_CONTENT_LENGTH
 
 
 def test_full_file_upload_lifecycle(
