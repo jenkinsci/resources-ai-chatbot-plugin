@@ -6,6 +6,7 @@ import json
 import os
 import re
 import heapq
+from functools import cache
 from types import MappingProxyType
 from typing import List, Tuple, Dict, Optional
 from api.config.loader import CONFIG
@@ -237,23 +238,14 @@ def extract_chunks_content(chunks: List[Dict], logger) -> str:
         else retrieval_config["empty_context_message"]
     )
 
-def is_valid_plugin(plugin_name: str) -> bool:
-    """
-    Checks whether the given plugin name exists in the list of known plugin names.
 
-    Args:
-        plugin_name (str): The name of the plugin to validate.
+def _normalize_plugin_name(name: str) -> str:
+    return name.replace("-", "").replace(" ", "").lower()
 
-    Returns:
-        bool: True if the plugin exists in the list, False otherwise.
-    """
-    if not plugin_name or not isinstance(plugin_name, str):
-        return False
 
-    def tokenize(item: str) -> str:
-        item = item.replace('-', '')
-        return item.replace(' ', '').lower()
-
+@cache
+def _load_plugin_names() -> frozenset[str]:
+    """Cache the normalized plugin catalog for the lifetime of this process."""
     list_plugin_names_path = os.path.normpath(
         os.path.join(
             os.path.dirname(__file__),
@@ -265,18 +257,21 @@ def is_valid_plugin(plugin_name: str) -> bool:
         )
     )
 
-    try:
-        with open(list_plugin_names_path, "r", encoding="utf-8") as f:
-            list_plugin_names = json.load(f)
-    except (FileNotFoundError, OSError, json.JSONDecodeError):
+    with open(list_plugin_names_path, "r", encoding="utf-8") as f:
+        names = json.load(f)
+    return frozenset(_normalize_plugin_name(name) for name in names if isinstance(name, str))
+
+
+def is_valid_plugin(plugin_name: str) -> bool:
+    """Check whether a normalized plugin name exists in the catalog."""
+    if not plugin_name or not isinstance(plugin_name, str):
         return False
 
-    target = tokenize(plugin_name)
-    for name in list_plugin_names:
-        if isinstance(name, str) and target == tokenize(name):
-            return True
+    try:
+        return _normalize_plugin_name(plugin_name) in _load_plugin_names()
+    except (OSError, json.JSONDecodeError):
+        return False
 
-    return False
 
 def filter_retrieved_data(
     chunks: List[Dict],
@@ -299,15 +294,11 @@ def filter_retrieved_data(
     Raises:
         ValueError: If the number of scores differs from the number of chunks.
     """
-    def tokenize(item: str) -> str:
-        item = item.replace('-', '')
-        return item.replace(' ', '').lower()
-
-    target = tokenize(plugin_name)
+    target = _normalize_plugin_name(plugin_name)
     filtered_chunks = []
     filtered_scores = []
     for chunk, score in zip(chunks, scores, strict=True):
-        if tokenize(chunk["metadata"]["title"]) == target:
+        if _normalize_plugin_name(chunk["metadata"]["title"]) == target:
             filtered_chunks.append(chunk)
             filtered_scores.append(score)
     return filtered_chunks, filtered_scores
