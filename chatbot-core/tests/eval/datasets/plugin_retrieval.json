@@ -1,0 +1,14 @@
+[
+  {
+    "input": "How do I configure Git checkout in a Jenkins job?",
+    "additional_metadata": {"id": "git-checkout", "plugin_name": "git"}
+  },
+  {
+    "input": "Which Git implementations does the Git client plugin support?",
+    "additional_metadata": {"id": "git-implementations", "plugin_name": "git-client"}
+  },
+  {
+    "input": "How do I configure Git checkout in a Jenkins job?",
+    "additional_metadata": {"id": "unfiltered-checkout"}
+  }
+]

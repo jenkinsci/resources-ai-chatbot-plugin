@@ -47,6 +47,8 @@ The following table summarizes all API routes:
 | `/api/chatbot/sessions/{session_id}` | DELETE | Delete a session |
 | `/api/chatbot/sessions/{session_id}/stream` | WebSocket | Real-time token streaming |
 | `/api/chatbot/files/supported-extensions` | GET | List supported upload file types |
+| `/api/chatbot/log-preview` | POST | Prepare a sanitized build-log excerpt (see the [diagnosis guide](../diagnosis-agent.md)) |
+| `/api/chatbot/providers` | GET | List the available LLM providers (see the [provider guide](../litellm.md)) |
 | `/health` | GET | Service health check |
 
 ### `POST /api/chatbot/sessions`
@@ -181,10 +183,10 @@ Returns the list of supported file extensions for upload, along with size limits
 **Response:**
 ```json
 {
-  "text": [".bash", ".cfg", ".conf", ".cpp", ".css", ".csv", ".env", ".go", ".groovy", ".html", ".java", ".js", ".json", ".log", ".md", ".php", ".properties", ".py", ".rb", ".rs", ".sh", ".sql", ".toml", ".ts", ".tsx", ".txt", ".xml", ".yaml", ".yml"],
+  "text": [".bash", ".bat", ".c", ".cfg", ".cmd", ".conf", ".cpp", ".cs", ".css", ".csv", ".dockerfile", ".dockerignore", ".editorconfig", ".env", ".eslintrc", ".gitignore", ".go", ".gradle", ".groovy", ".h", ".hpp", ".html", ".ini", ".java", ".jenkinsfile", ".js", ".json", ".kt", ".less", ".log", ".md", ".pom", ".prettierrc", ".properties", ".ps1", ".py", ".rb", ".rs", ".scss", ".sh", ".sql", ".swift", ".toml", ".ts", ".tsx", ".txt", ".xml", ".yaml", ".yml", ".zsh"],
   "image": [".bmp", ".gif", ".jpeg", ".jpg", ".png", ".webp"],
-  "max_text_size_mb": 1.0,
-  "max_image_size_mb": 5.0
+  "max_text_size_mb": 5.0,
+  "max_image_size_mb": 10.0
 }
 ```
 

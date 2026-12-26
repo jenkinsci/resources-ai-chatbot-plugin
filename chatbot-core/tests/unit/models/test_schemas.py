@@ -32,9 +32,11 @@ def test_chat_request_still_rejects_whitespace_only_message():
 
 
 
-def test_chat_request_uses_configured_max_length(monkeypatch):
+@pytest.mark.parametrize("value", [10, 10.0])
+def test_chat_request_uses_configured_max_length(monkeypatch, value):
     """Test that a configured chat.max_message_length is applied."""
-    monkeypatch.setitem(CONFIG, "chat", {"max_message_length": 10})
+    monkeypatch.setitem(CONFIG, "chat", {"max_message_length": value})
+    assert isinstance(get_max_message_length(), int)
     assert ChatRequest(message="a" * 10).message == "a" * 10
     with pytest.raises(ValidationError):
         ChatRequest(message="a" * 11)
@@ -44,6 +46,27 @@ def test_max_message_length_falls_back_to_default(monkeypatch):
     """Test that the default is used when chat config is missing."""
     monkeypatch.delitem(CONFIG, "chat", raising=False)
     assert get_max_message_length() == DEFAULT_MAX_MESSAGE_LENGTH
+
+
+@pytest.mark.parametrize("chat", [None, [], "invalid"])
+def test_invalid_chat_section_uses_default(monkeypatch, chat):
+    """An empty YAML chat section loads as None."""
+    monkeypatch.setitem(CONFIG, "chat", chat)
+    assert get_max_message_length() == DEFAULT_MAX_MESSAGE_LENGTH
+
+
+@pytest.mark.parametrize(
+    "value",
+    [None, "invalid", True, [], {}, 0, -1, 5000.5, float("inf"), float("-inf"), float("nan")],
+)
+def test_invalid_max_message_length_uses_default(monkeypatch, value):
+    """Invalid YAML values must not break message validation."""
+    monkeypatch.setitem(CONFIG, "chat", {"max_message_length": value})
+    assert get_max_message_length() == DEFAULT_MAX_MESSAGE_LENGTH
+    ChatRequest(message="a" * DEFAULT_MAX_MESSAGE_LENGTH)
+    with pytest.raises(ValidationError):
+        ChatRequest(message="a" * (DEFAULT_MAX_MESSAGE_LENGTH + 1))
+
 
 def test_is_valid_query_type_returns_true_for_simple():
     """Test that is_valid_query_type returns True for SIMPLE."""
