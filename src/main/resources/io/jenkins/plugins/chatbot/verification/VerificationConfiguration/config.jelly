@@ -1,0 +1,9 @@
+<?jelly escape-by-default='true'?>
+<j:jelly xmlns:j="jelly:core" xmlns:f="/lib/form">
+  <f:section title="Chatbot build verification">
+    <f:entry field="verificationJobs" title="Allowed verification jobs"
+             description="One exact Jenkins job full name per line, including folders. Only non-parameterized jobs are eligible. Leave empty to disable scheduling.">
+      <f:textarea />
+    </f:entry>
+  </f:section>
+</j:jelly>

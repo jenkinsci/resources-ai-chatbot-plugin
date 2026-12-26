@@ -50,6 +50,7 @@ Documentation for the main chatbot features is available here:
 - [Diagnosis Agent documentation](chatbot-core/diagnosis-agent.md)
 - [Third-party provider integration](chatbot-core/litellm.md)
 - [Plugin installation and backend setup](plugin-installation.md)
+- [Jenkins verification build API](verification-builds.md)
 
 ## Data Pipeline
 
