@@ -71,6 +71,11 @@ jest.mock("../components/Sidebar", () => ({
           {`Delete ${chat.id}`}
         </button>
       ))}
+      {chatList.map((chat) => (
+        <button key={chat.id} onClick={() => onSwitchChat(chat.id)}>
+          {`Open ${chat.id}`}
+        </button>
+      ))}
     </div>
   ),
 }));
@@ -442,6 +447,91 @@ describe("Chatbot component", () => {
     expect(
       screen.queryByText(getChatbotText("popupTitle")),
     ).not.toBeInTheDocument();
+  });
+
+  describe("cancelling while two chats wait for a reply", () => {
+    const replies = new Map<string, () => void>();
+    const signals = new Map<string, AbortSignal>();
+
+    const openChat = (id: string) => {
+      fireEvent.click(screen.getByText("Open Sidebar"));
+      fireEvent.click(screen.getByText(`Open ${id}`));
+    };
+
+    beforeEach(() => {
+      sessionStorage.setItem(
+        "chatbot-sessions",
+        JSON.stringify(
+          ["session-1", "session-2"].map((id) => ({
+            id,
+            messages: [],
+            createdAt: "2024-01-01",
+            isLoading: false,
+            loadingStatus: null,
+          })),
+        ),
+      );
+      sessionStorage.setItem("chatbot-last-session-id", "session-1");
+
+      const waitForReply = (
+        sessionId: string,
+        _: string,
+        signal: AbortSignal,
+      ) =>
+        new Promise((resolve) => {
+          const reply = (text: string) =>
+            resolve({ id: `${sessionId}-reply`, sender: "jenkins-bot", text });
+          signals.set(sessionId, signal);
+          replies.set(sessionId, () => reply(`Reply in ${sessionId}`));
+          signal.addEventListener("abort", () =>
+            reply(getChatbotText("errorMessage")),
+          );
+        });
+      (chatbotApi.fetchChatbotReply as jest.Mock)
+        .mockImplementationOnce(waitForReply)
+        .mockImplementationOnce(waitForReply);
+
+      render(<Chatbot />);
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: getChatbotText("toggleButtonLabel"),
+        }),
+      );
+      for (const id of ["session-1", "session-2"]) {
+        openChat(id);
+        fireEvent.click(screen.getByText("Set Input"));
+        fireEvent.click(screen.getByText("Send Message"));
+      }
+    });
+
+    it("only cancels the reply of the open chat", async () => {
+      openChat("session-1");
+      await act(async () => {
+        fireEvent.click(screen.getByText("Cancel Message"));
+      });
+
+      expect(signals.get("session-1")?.aborted).toBe(true);
+      expect(signals.get("session-2")?.aborted).toBe(false);
+      expect(screen.getByTestId("messages").textContent).toBe("Hello bot");
+
+      openChat("session-2");
+      expect(screen.getByTestId("messages")).toHaveTextContent("Loading...");
+      await act(async () => replies.get("session-2")?.());
+      expect(screen.getByTestId("messages").textContent).toBe(
+        "Hello bot,Reply in session-2",
+      );
+    });
+
+    it("can still cancel a chat after another one got its reply", async () => {
+      await act(async () => replies.get("session-1")?.());
+
+      await act(async () => {
+        fireEvent.click(screen.getByText("Cancel Message"));
+      });
+
+      expect(signals.get("session-2")?.aborted).toBe(true);
+      expect(screen.getByTestId("messages").textContent).toBe("Hello bot");
+    });
   });
 
   describe("deleting a chat from the sidebar", () => {
