@@ -40,7 +40,8 @@ export interface InputProps {
 /**
  * Input is a controlled textarea component for user message entry.
  * It supports multiline input and handles sending messages with Enter,
- * while allowing new lines with Shift+Enter. Optionally supports file uploads.
+ * while allowing new lines with Shift+Enter. Enter does not send while a reply
+ * is loading. Optionally supports file uploads.
  */
 export const Input = ({
   input,
@@ -61,7 +62,9 @@ export const Input = ({
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
-      onSend();
+      if (!isLoading) {
+        onSend();
+      }
     }
   };
 
