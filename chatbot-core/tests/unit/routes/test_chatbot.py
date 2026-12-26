@@ -1,5 +1,9 @@
 """Unit Tests for FastAPI routes."""
 
+from contextlib import contextmanager
+
+from fastapi import WebSocketDisconnect
+
 from api.config.providers import ProviderDefinition
 from api.services.file_service import FileProcessingError
 
@@ -285,6 +289,142 @@ def test_websocket_provider_error_hides_exception_details(
         error = ws.receive_json()
         assert error == {"error": "Unable to generate a response."}
         assert "provider secret" not in str(error)
+
+
+def test_websocket_unexpected_generation_error_recovers_and_stays_alive(
+    client, mock_session_exists, mock_get_chatbot_reply_stream
+):
+    """Unexpected generation errors return an error JSON without closing the socket."""
+    mock_session_exists.return_value = True
+
+    call_count = 0
+
+    async def fake_stream(_session_id, _message):
+        nonlocal call_count
+        call_count += 1
+        if call_count == 1:
+            raise RuntimeError("retriever failure")
+        yield "recovered response"
+
+    mock_get_chatbot_reply_stream.side_effect = fake_stream
+
+    with client.websocket_connect("/sessions/test-session-id/stream") as ws:
+        ws.send_json({"message": "Trigger failure"})
+        error_response = ws.receive_json()
+        assert error_response == {"error": "An unexpected error occurred."}
+
+        ws.send_json({"message": "Retry message"})
+        token_response = ws.receive_json()
+        assert token_response == {"token": "recovered response"}
+        end_response = ws.receive_json()
+        assert end_response == {"end": True}
+
+
+def test_websocket_outer_error_closes_with_1011(
+    client, mock_session_exists, mock_get_chatbot_reply_stream, mocker
+):
+    """Unexpected errors outside streaming send an error and close with code 1011."""
+    mock_session_exists.return_value = True
+
+    async def fake_stream(_session_id, _message):
+        yield "hello"
+
+    mock_get_chatbot_reply_stream.side_effect = fake_stream
+    def _fail_create_task(coro):
+        coro.close()
+        raise RuntimeError("boom")
+
+    mocker.patch(
+        "api.routes.chatbot.asyncio.create_task",
+        side_effect=_fail_create_task,
+    )
+
+    with client.websocket_connect("/sessions/test-session-id/stream") as ws:
+        ws.send_json({"message": "Hi"})
+        assert ws.receive_json() == {"token": "hello"}
+        assert ws.receive_json() == {"end": True}
+        assert ws.receive_json() == {"error": "An unexpected error occurred."}
+        close_message = ws.receive()
+        assert close_message["type"] == "websocket.close"
+        assert close_message["code"] == 1011
+
+
+def test_websocket_disconnect_during_send_skips_unexpected_error(
+    client, mock_session_exists, mock_get_chatbot_reply_stream, mocker
+):
+    """A WebSocketDisconnect during send closes the stream without logging an error."""
+    mock_session_exists.return_value = True
+    cleaned_up = False
+    events = []
+
+    @contextmanager
+    def fake_activate(_provider_id):
+        events.append("enter_provider")
+        try:
+            yield
+        finally:
+            events.append("exit_provider")
+
+    mocker.patch("api.routes.chatbot.provider_manager.activate", side_effect=fake_activate)
+
+    async def fake_stream(_session_id, _message):
+        nonlocal cleaned_up
+        try:
+            yield "hello"
+            yield "never sent"
+        finally:
+            events.append("close_stream")
+            cleaned_up = True
+
+    mock_get_chatbot_reply_stream.side_effect = fake_stream
+    send_mock = mocker.patch(
+        "fastapi.WebSocket.send_text",
+        side_effect=WebSocketDisconnect(code=1001),
+    )
+    error_log = mocker.patch("api.routes.chatbot.logger.error")
+
+    with client.websocket_connect("/sessions/test-session-id/stream") as ws:
+        ws.send_json({"message": "Hi"})
+
+    assert send_mock.call_count == 1
+    assert cleaned_up
+    assert events == ["enter_provider", "close_stream", "exit_provider"]
+    error_log.assert_not_called()
+
+
+def test_websocket_mid_stream_error_recovers_for_next_message(
+    client, mock_session_exists, mock_get_chatbot_reply_stream
+):
+    """An exception raised after yielding a token still closes the stream and recovers."""
+    mock_session_exists.return_value = True
+    call_count = 0
+    closed_calls = []
+
+    async def fake_stream(_session_id, _message):
+        nonlocal call_count
+        call_count += 1
+        attempt = call_count
+        try:
+            if attempt == 1:
+                yield "partial"
+                raise RuntimeError("mid-stream failure")
+            yield "recovered"
+        finally:
+            closed_calls.append(attempt)
+
+    mock_get_chatbot_reply_stream.side_effect = fake_stream
+
+    with client.websocket_connect("/sessions/test-session-id/stream") as ws:
+        ws.send_json({"message": "Trigger mid-stream failure"})
+        assert ws.receive_json() == {"token": "partial"}
+        assert ws.receive_json() == {"error": "An unexpected error occurred."}
+        assert closed_calls == [1]
+
+        ws.send_json({"message": "Next message"})
+        assert ws.receive_json() == {"token": "recovered"}
+        assert ws.receive_json() == {"end": True}
+
+    assert closed_calls == [1, 2]
 
 
 def test_websocket_activates_selected_provider(
