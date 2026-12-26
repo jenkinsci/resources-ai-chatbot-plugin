@@ -54,6 +54,7 @@ jest.mock("../components/Sidebar", () => ({
     onCreateChat,
     onSwitchChat,
     openConfirmDeleteChatPopup,
+    chatList,
   }: SidebarProps) => (
     <div data-testid="sidebar">
       <button onClick={onClose}>Close Sidebar</button>
@@ -62,6 +63,14 @@ jest.mock("../components/Sidebar", () => ({
       <button onClick={() => openConfirmDeleteChatPopup("session-1")}>
         Delete Chat
       </button>
+      {chatList.map((chat) => (
+        <button
+          key={chat.id}
+          onClick={() => openConfirmDeleteChatPopup(chat.id)}
+        >
+          {`Delete ${chat.id}`}
+        </button>
+      ))}
     </div>
   ),
 }));
@@ -366,39 +375,77 @@ describe("Chatbot component", () => {
     ).not.toBeInTheDocument();
   });
 
-  it.each([
-    ["keeps the current chat open when another chat is deleted", "session-3"],
-    ["opens the first chat left when the current chat is deleted", "session-1"],
-  ])("%s", async (_name, currentId) => {
-    sessionStorage.setItem(
-      "chatbot-sessions",
-      JSON.stringify(
-        ["session-2", "session-3", "session-1"].map((id) => ({
-          id,
-          messages: [{ id: `${id}-msg`, sender: "user", text: `In ${id}` }],
-          createdAt: "2024-01-01",
-          isLoading: false,
-          loadingStatus: null,
-        })),
-      ),
-    );
-    sessionStorage.setItem("chatbot-last-session-id", currentId);
+  describe("deleting a chat from the sidebar", () => {
+    const openChats = (ids: string[], currentId: string) => {
+      sessionStorage.setItem(
+        "chatbot-sessions",
+        JSON.stringify(
+          ids.map((id) => ({
+            id,
+            messages: [{ id: `${id}-msg`, sender: "user", text: `In ${id}` }],
+            createdAt: "2024-01-01",
+            isLoading: false,
+            loadingStatus: null,
+          })),
+        ),
+      );
+      sessionStorage.setItem("chatbot-last-session-id", currentId);
 
-    render(<Chatbot />);
-    fireEvent.click(
-      screen.getByRole("button", { name: getChatbotText("toggleButtonLabel") }),
-    );
-    expect(screen.getByTestId("messages")).toHaveTextContent(`In ${currentId}`);
+      render(<Chatbot />);
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: getChatbotText("toggleButtonLabel"),
+        }),
+      );
+      expect(screen.getByTestId("messages")).toHaveTextContent(
+        `In ${currentId}`,
+      );
+    };
 
-    fireEvent.click(screen.getByText("Open Sidebar"));
-    fireEvent.click(screen.getByText("Delete Chat"));
-    await act(async () => {
-      fireEvent.click(screen.getByText(getChatbotText("popupDeleteButton")));
+    const deleteChat = async (id: string) => {
+      fireEvent.click(screen.getByText("Open Sidebar"));
+      fireEvent.click(screen.getByText(`Delete ${id}`));
+      await act(async () => {
+        fireEvent.click(screen.getByText(getChatbotText("popupDeleteButton")));
+      });
+      expect(chatbotApi.deleteChatSession).toHaveBeenCalledWith(id);
+    };
+
+    // The last session id is only saved when the page unloads.
+    const getSavedLastSessionId = () => {
+      fireEvent(window, new Event("beforeunload"));
+      return sessionStorage.getItem("chatbot-last-session-id");
+    };
+
+    it("stays in the current chat when another chat is deleted", async () => {
+      openChats(["session-1", "session-2", "session-3"], "session-2");
+
+      await deleteChat("session-3");
+
+      expect(screen.getByTestId("messages")).toHaveTextContent("In session-2");
+      expect(getSavedLastSessionId()).toBe("session-2");
     });
 
-    expect(screen.getByTestId("messages")).toHaveTextContent(
-      currentId === "session-1" ? "In session-2" : `In ${currentId}`,
-    );
+    it("opens the first chat left when the current chat is deleted", async () => {
+      openChats(["session-1", "session-2", "session-3"], "session-2");
+
+      await deleteChat("session-2");
+
+      expect(screen.getByTestId("messages")).toHaveTextContent("In session-1");
+      expect(getSavedLastSessionId()).toBe("session-1");
+    });
+
+    it("shows the welcome page when the only chat is deleted", async () => {
+      openChats(["session-1"], "session-1");
+
+      await deleteChat("session-1");
+
+      expect(
+        screen.getByText(getChatbotText("welcomeMessage")),
+      ).toBeInTheDocument();
+      expect(screen.queryByTestId("messages")).not.toBeInTheDocument();
+      expect(getSavedLastSessionId()).toBe("");
+    });
   });
 
   it("closes the sidebar when onClose is called", () => {
