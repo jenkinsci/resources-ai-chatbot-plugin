@@ -39,7 +39,7 @@ def test_empty_message_returns_none(payload):
     assert parse_websocket_message(json.dumps(payload)) is None
 
 
-@pytest.mark.parametrize("message",[123, 0, False, [], {}, ["x"], {"text": "x"}, "   "],)
+@pytest.mark.parametrize("message", [123, 0, False, [], {}, ["x"], {"text": "x"}, "   "])
 def test_invalid_message_is_rejected(message):
     """Non-string or whitespace-only messages are rejected like the REST endpoint."""
     with pytest.raises(ChatMessageError, match="Expected a non-empty string."):
