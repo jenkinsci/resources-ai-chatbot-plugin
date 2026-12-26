@@ -1,4 +1,8 @@
-import { createBotMessage, fetchSessionHistory } from "../api/chatbot";
+import {
+  createBotMessage,
+  fetchSessionHistory,
+  type SessionHistory,
+} from "../api/chatbot";
 import { CHATBOT_API_TIMEOUTS_MS } from "../config";
 import { type ChatSession } from "../model/ChatSession";
 import { type Message } from "../model/Message";
@@ -8,34 +12,49 @@ export const HISTORY_POLL_INTERVAL_MS = 2000;
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
- * Waits for the reply to a request that was interrupted by a page load.
- * The backend keeps generating it, so its history is polled until it is done.
+ * Polls the history of a session until no reply is being generated.
  *
- * @param session - The restored session, with its pending request
+ * @param sessionId - The session id of the chat
  * @param signal - Signal used to stop waiting
- * @returns The reply, or null if there is none (generation failed, the session
- * no longer exists, or the wait was stopped or timed out)
+ * @returns The stored messages, or null if the session no longer exists or the
+ * wait was stopped or timed out
  */
-export const waitForInterruptedReply = async (
-  session: ChatSession,
+export const waitForCompletedHistory = async (
+  sessionId: string,
   signal: AbortSignal,
-): Promise<Message | null> => {
+): Promise<SessionHistory["messages"] | null> => {
   const deadline = Date.now() + CHATBOT_API_TIMEOUTS_MS.GENERATE_MESSAGE;
 
   while (!signal.aborted && Date.now() < deadline) {
-    const result = await fetchSessionHistory(session.id, signal);
+    const result = await fetchSessionHistory(sessionId, signal);
 
     if (result === "not-found") {
       return null;
     }
     if (result !== "unavailable" && !result.generating) {
-      const reply = findNewReply(session, result.messages);
-      return reply === null ? null : createBotMessage(reply);
+      return result.messages;
     }
     await wait(HISTORY_POLL_INTERVAL_MS);
   }
 
   return null;
+};
+
+/**
+ * Waits for the reply to a request that was interrupted by a page load.
+ *
+ * @param session - The restored session, with its pending request
+ * @param signal - Signal used to stop waiting
+ * @returns The reply, or null if there is none, for example because the
+ * generation failed
+ */
+export const waitForInterruptedReply = async (
+  session: ChatSession,
+  signal: AbortSignal,
+): Promise<Message | null> => {
+  const history = await waitForCompletedHistory(session.id, signal);
+  const reply = history && findNewReply(session, history);
+  return reply === null ? null : createBotMessage(reply);
 };
 
 /**
@@ -46,7 +65,7 @@ export const waitForInterruptedReply = async (
  */
 const findNewReply = (
   session: ChatSession,
-  history: { role: string; content: string }[],
+  history: SessionHistory["messages"],
 ): string | null => {
   const request = session.pendingRequest;
   if (!request) {

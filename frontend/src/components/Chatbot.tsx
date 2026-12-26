@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useCallback, useState, useEffect, useRef } from "react";
 
 import { type Message } from "../model/Message";
 import { type ChatSession } from "../model/ChatSession";
@@ -23,10 +23,16 @@ import { Input } from "./Input";
 import { chatbotStyles } from "../styles/styles";
 import { getChatbotText } from "../data/chatbotTexts";
 import {
+  forgetChat,
   loadChatbotSessions,
   loadChatbotLastSessionId,
+  rememberChat,
 } from "../utils/chatbotStorage";
-import { waitForInterruptedReply } from "../utils/interruptedReply";
+import {
+  waitForCompletedHistory,
+  waitForInterruptedReply,
+} from "../utils/interruptedReply";
+import { restoreChats, toChatMessages } from "../utils/restoreChats";
 import { v4 as uuidv4 } from "uuid";
 import { ProactiveToast } from "./Toast";
 import { useContextObserver } from "../utils/useContextObserver";
@@ -152,26 +158,33 @@ export const Chatbot = () => {
   }, []);
 
   /**
-   * Recovers the replies that were being generated when the page was reloaded.
+   * Shows the outcome of a reply that this page did not request itself.
+   *
+   * @param sessionId - The session that is waiting for the reply
+   * @param getMessages - Waits for the reply and returns how to update the
+   * messages of the session
    */
-  useEffect(() => {
-    const interruptedReplies = interruptedRepliesRef.current;
-
-    const recoverReply = async (session: ChatSession) => {
+  const finishReply = useCallback(
+    async (
+      sessionId: string,
+      getMessages: (
+        signal: AbortSignal,
+      ) => Promise<(messages: Message[]) => Message[]>,
+    ) => {
       const controller = new AbortController();
-      interruptedReplies.set(session.id, controller);
+      interruptedRepliesRef.current.set(sessionId, controller);
 
-      const reply = await waitForInterruptedReply(session, controller.signal);
+      const updateMessages = await getMessages(controller.signal);
       if (controller.signal.aborted) {
         return;
       }
-      interruptedReplies.delete(session.id);
+      interruptedRepliesRef.current.delete(sessionId);
       setSessions((prev) =>
         prev.map((s) =>
-          s.id === session.id
+          s.id === sessionId
             ? {
                 ...s,
-                messages: reply ? [...s.messages, reply] : s.messages,
+                messages: updateMessages(s.messages),
                 isLoading: false,
                 loadingStatus: null,
                 pendingRequest: undefined,
@@ -179,17 +192,65 @@ export const Chatbot = () => {
             : s,
         ),
       );
-    };
+    },
+    [],
+  );
+
+  /**
+   * Recovers the replies that were being generated when the page was reloaded.
+   */
+  useEffect(() => {
+    const interruptedReplies = interruptedRepliesRef.current;
 
     loadChatbotSessions()
       .filter((session) => session.isLoading)
-      .forEach(recoverReply);
+      .forEach((session) =>
+        finishReply(session.id, async (signal) => {
+          const reply = await waitForInterruptedReply(session, signal);
+          return (messages) => (reply ? [...messages, reply] : messages);
+        }),
+      );
 
     return () => {
       interruptedReplies.forEach((controller) => controller.abort());
       interruptedReplies.clear();
     };
-  }, []);
+  }, [finishReply]);
+
+  /**
+   * Restores the chats of a closed tab when the chatbot is opened without any.
+   */
+  const hasNoChats = sessions.length === 0;
+  useEffect(() => {
+    if (!isOpen || !hasNoChats) {
+      return;
+    }
+
+    const restore = async () => {
+      const restored = await restoreChats();
+      if (restored.length === 0) {
+        return;
+      }
+      // A new chat can have been created in the meantime.
+      setSessions((prev) => [
+        ...prev,
+        ...restored.filter(({ id }) => prev.every((s) => s.id !== id)),
+      ]);
+      setCurrentSessionId((current) => current ?? restored[0].id);
+      restored
+        .filter(
+          ({ id, isLoading }) =>
+            isLoading && !interruptedRepliesRef.current.has(id),
+        )
+        .forEach(({ id }) =>
+          finishReply(id, async (signal) => {
+            const history = await waitForCompletedHistory(id, signal);
+            return (messages) => (history ? toChatMessages(history) : messages);
+          }),
+        );
+    };
+    restore();
+  }, [isOpen, hasNoChats, finishReply]);
 
   /**
    * Saving the chat sessions in the session storage only
@@ -237,6 +298,7 @@ export const Chatbot = () => {
 
     interruptedRepliesRef.current.get(sessionIdToDelete)?.abort();
     await deleteChatSession(sessionIdToDelete);
+    forgetChat(sessionIdToDelete);
     const updatedSessions = sessions.filter((s) => s.id !== sessionIdToDelete);
     setSessions(updatedSessions);
     setIsPopupOpen(false);
@@ -267,6 +329,7 @@ export const Chatbot = () => {
       loadingStatus: null,
     };
 
+    rememberChat(newSession);
     setSessions((prev) => [newSession, ...prev]);
     setCurrentSessionId(id);
     setPendingLogContext(null);
@@ -516,6 +579,7 @@ export const Chatbot = () => {
         isLoading: false,
         loadingStatus: null,
       };
+      rememberChat(newSession);
       setSessions((prev) => [newSession, ...prev]);
       setCurrentSessionId(id);
     }

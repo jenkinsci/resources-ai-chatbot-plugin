@@ -1,6 +1,9 @@
 import {
   loadChatbotSessions,
   loadChatbotLastSessionId,
+  forgetChat,
+  loadRememberedChats,
+  rememberChat,
 } from "../utils/chatbotStorage";
 import { type ChatSession } from "../model/ChatSession";
 
@@ -121,6 +124,44 @@ describe("storageUtils", () => {
       const result = loadChatbotSessions();
       expect(result).toEqual([]);
     });
+  });
+
+  describe("remembered chats", () => {
+    beforeEach(() => localStorage.clear());
+
+    it("remembers only the id and date of a chat, newest first", () => {
+      rememberChat(mockSessions[0]);
+      rememberChat({
+        ...mockSessions[1],
+        messages: [{ id: "message-1", sender: "user", text: "secret" }],
+      } as ChatSession);
+
+      expect(loadRememberedChats()).toEqual([
+        { id: "session-2", createdAt: mockSessions[1].createdAt },
+        { id: "session-1", createdAt: mockSessions[0].createdAt },
+      ]);
+    });
+
+    it("forgets a chat", () => {
+      rememberChat(mockSessions[0]);
+      rememberChat(mockSessions[1]);
+      forgetChat("session-2");
+
+      expect(loadRememberedChats().map(({ id }) => id)).toEqual(["session-1"]);
+    });
+
+    it.each(["not-json", "{}", '[null, { "id": 1 }]'])(
+      "ignores invalid data: %s",
+      (saved) => {
+        const consoleErrorSpy = jest
+          .spyOn(console, "error")
+          .mockImplementation();
+        localStorage.setItem("chatbot-remembered-chats", saved);
+
+        expect(loadRememberedChats()).toEqual([]);
+        consoleErrorSpy.mockRestore();
+      },
+    );
   });
 
   describe("loadChatbotLastSessionId", () => {

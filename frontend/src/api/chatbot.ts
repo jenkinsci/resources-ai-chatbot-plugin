@@ -130,7 +130,7 @@ export const fetchChatbotReply = async (
   return createBotMessage(botReply);
 };
 
-interface SessionHistory {
+export interface SessionHistory {
   messages: { role: string; content: string }[];
   generating: boolean;
 }

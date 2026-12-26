@@ -1,5 +1,55 @@
 import { type ChatSession, isChatSession } from "../model/ChatSession";
 
+const REMEMBERED_CHATS_KEY = "chatbot-remembered-chats";
+
+/**
+ * What is kept of a chat after the tab is closed. The messages are not stored
+ * in the browser, they are loaded from the backend.
+ */
+export type RememberedChat = Pick<ChatSession, "id" | "createdAt">;
+
+/**
+ * Loads the chats to restore in a new tab from localStorage, newest first.
+ *
+ * @returns {RememberedChat[]} The remembered chats, or an empty array if there are none or the data is invalid.
+ */
+export const loadRememberedChats = (): RememberedChat[] => {
+  try {
+    const parsed = JSON.parse(
+      localStorage.getItem(REMEMBERED_CHATS_KEY) ?? "[]",
+    );
+    return Array.isArray(parsed)
+      ? parsed.filter(
+          (chat) =>
+            typeof chat?.id === "string" && typeof chat.createdAt === "string",
+        )
+      : [];
+  } catch (e) {
+    console.error("Failed to load the remembered chats", e);
+    return [];
+  }
+};
+
+const saveRememberedChats = (chats: RememberedChat[]) => {
+  try {
+    localStorage.setItem(REMEMBERED_CHATS_KEY, JSON.stringify(chats));
+  } catch (e) {
+    console.error("Failed to save the remembered chats", e);
+  }
+};
+
+/**
+ * Remembers a chat, so that it can be restored after the tab is closed.
+ */
+export const rememberChat = ({ id, createdAt }: RememberedChat) =>
+  saveRememberedChats([{ id, createdAt }, ...loadRememberedChats()]);
+
+/**
+ * Forgets a chat that was deleted or that the backend no longer has.
+ */
+export const forgetChat = (id: string) =>
+  saveRememberedChats(loadRememberedChats().filter((chat) => chat.id !== id));
+
 /**
  * Loads the saved chatbot sessions from sessionStorage.
  *

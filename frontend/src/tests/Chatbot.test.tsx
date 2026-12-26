@@ -119,6 +119,7 @@ describe("Chatbot component", () => {
   beforeEach(() => {
     jest.clearAllMocks();
     sessionStorage.clear();
+    localStorage.clear();
     (contextObserver.useContextObserver as jest.Mock).mockReturnValue({
       buildFailed: false,
       buildContext: null,
@@ -382,6 +383,71 @@ describe("Chatbot component", () => {
       await waitFor(() =>
         expect(screen.getByTestId("messages")).toHaveTextContent(/^Hello$/),
       );
+    });
+  });
+
+  describe("when the chatbot is opened in a new tab", () => {
+    const openRememberedChat = () => {
+      localStorage.setItem(
+        "chatbot-remembered-chats",
+        JSON.stringify([{ id: "session-1", createdAt: "2024-01-01" }]),
+      );
+      render(<Chatbot />);
+      expect(chatbotApi.fetchSessionHistory).not.toHaveBeenCalled();
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: getChatbotText("toggleButtonLabel"),
+        }),
+      );
+    };
+    const history = (generating: boolean, ...contents: string[]) => ({
+      generating,
+      messages: contents.map((content, index) => ({
+        role: index % 2 === 0 ? "human" : "ai",
+        content,
+      })),
+    });
+
+    it("restores the previous chats", async () => {
+      (chatbotApi.fetchSessionHistory as jest.Mock).mockResolvedValue(
+        history(false, "Hello", "Hi there"),
+      );
+
+      openRememberedChat();
+
+      expect(await screen.findByTestId("messages")).toHaveTextContent(
+        "Hello,Hi there",
+      );
+    });
+
+    it("shows a reply that was still being generated", async () => {
+      (chatbotApi.fetchSessionHistory as jest.Mock)
+        .mockResolvedValueOnce(history(true))
+        .mockResolvedValueOnce(history(false, "Hello", "Hi there"));
+
+      openRememberedChat();
+
+      await waitFor(() =>
+        expect(screen.getByTestId("messages")).toHaveTextContent(
+          "Hello,Hi there",
+        ),
+      );
+    });
+
+    it("does not restore a deleted chat", async () => {
+      (chatbotApi.fetchSessionHistory as jest.Mock).mockResolvedValue(
+        history(false, "Hello", "Hi there"),
+      );
+      openRememberedChat();
+      await screen.findByTestId("messages");
+
+      fireEvent.click(screen.getByText("Clear Chat"));
+      fireEvent.click(screen.getByText(getChatbotText("popupDeleteButton")));
+
+      expect(
+        await screen.findByText(getChatbotText("welcomeMessage")),
+      ).toBeInTheDocument();
+      expect(localStorage.getItem("chatbot-remembered-chats")).toBe("[]");
     });
   });
 
