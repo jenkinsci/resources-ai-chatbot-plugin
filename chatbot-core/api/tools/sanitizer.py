@@ -39,31 +39,6 @@ DOCKER_PASSWORD_PATTERN = re.compile(
     re.IGNORECASE | re.VERBOSE,
 )
 
-# A curl command, from "curl" to the end of its line (following "\\" continuations).
-CURL_COMMAND_PATTERN = re.compile(r"\bcurl(?:\.exe)?\b")
-UNCONTINUED_LINE_END_PATTERN = re.compile(r"(?<!\\)\r?\n")
-
-# curl credential options inside a curl command: -u, --user, --proxy-user, -U and grouped
-# short flags such as -fsSLu. Values without a colon (curl then prompts) are left alone.
-CURL_CREDENTIAL_OPTION_PATTERN = re.compile(
-    r"""
-    (?<![\w-])
-    (?:
-        --(?:proxy-)?user(?:[ \t]*=[ \t]*|[ \t]+)
-        |
-        -[A-Za-z]*[uU](?:[ \t]*=?[ \t]*)
-    )
-    (?P<value>
-        "(?:\\.|[^"\\\r\n])*"
-        |
-        '[^'\r\n]*'
-        |
-        [^\s"'`;&|)]+
-    )
-    """,
-    re.VERBOSE,
-)
-
 # A value that only refers to a variable, such as $TOKEN or ${NPM_TOKEN}, is not a secret.
 VARIABLE_REFERENCE_PATTERN = re.compile(r"\$(?:\w+|\{\w+\})")
 
@@ -109,6 +84,27 @@ CLI_OPTION_SECRET_PATTERN = re.compile(
     )
     """,
     re.IGNORECASE | re.VERBOSE,
+)
+
+# Options that take a user:password pair, such as --user (curl, wget), --proxy-user,
+# --auth (HTTPie) and -u. Only the part after the first colon is redacted.
+CLI_CREDENTIAL_OPTION_PATTERN = re.compile(
+    r"""
+    (?<![\w-])
+    (?:
+        --(?:proxy-user|user|auth)(?:[ \t]*=[ \t]*|[ \t]+)
+        |
+        -u[ \t]*
+    )
+    (?P<value>
+        "(?:\\.|[^"\\\r\n])*"
+        |
+        '[^'\r\n]*'
+        |
+        [^\s"'`;&|)]+
+    )
+    """,
+    re.VERBOSE,
 )
 
 # Assignments in shell, Jenkins echo, JSON-like, and config-like output.
@@ -281,63 +277,33 @@ def _is_variable_reference(value: str) -> bool:
     return bool(VARIABLE_REFERENCE_PATTERN.fullmatch(value))
 
 
-def _redact_curl_credential(match: re.Match[str]) -> str:
+def _redact_cli_credential(match: re.Match[str]) -> str:
     """
-    Redact the password of a curl ``user:password`` credential.
+    Redact the password of a ``user:password`` command-line option value.
 
     Args:
-        match (re.Match[str]): Regex match for a curl credential option.
+        match (re.Match[str]): Regex match for a credential option.
 
     Returns:
         str: Option with only the part after the first colon redacted, or the
-            original text when there is no password, it is a variable, or the
-            value is a URL (scheme://...).
+            original text when there is no password, it is a variable, the
+            value is a URL (scheme://...), or it is a numeric uid:gid pair.
     """
     value = match.group("value")
     quote = value[0] if value[0] in "\"'" else ""
     inner = value[1:-1] if quote else value
     user, separator, password = inner.partition(":")
+    if not separator or not password:
+        return match.group(0)
     if (
-        not separator
-        or not password
-        or password.startswith("//")
+        password.startswith("//")
         or _is_variable_reference(password)
+        or (user.isdigit() and password.isdigit())
     ):
         return match.group(0)
 
     prefix = match.group(0)[: match.start("value") - match.start()]
     return f"{prefix}{quote}{user}:[REDACTED]{quote}"
-
-
-def _redact_curl_credentials(text: str) -> str:
-    """
-    Redact curl credential passwords, looking only inside curl commands.
-
-    Each curl command is scanned once, from "curl" to the end of its line,
-    so the cost stays linear in the length of the text.
-
-    Args:
-        text (str): Log or chat text.
-
-    Returns:
-        str: Text with curl credential passwords redacted.
-    """
-    parts = []
-    last_end = 0
-    for command in CURL_COMMAND_PATTERN.finditer(text):
-        if command.start() < last_end:
-            continue
-        line_end = UNCONTINUED_LINE_END_PATTERN.search(text, command.end())
-        command_end = line_end.start() if line_end else len(text)
-        parts.append(text[last_end : command.start()])
-        parts.append(
-            CURL_CREDENTIAL_OPTION_PATTERN.sub(
-                _redact_curl_credential, text[command.start() : command_end]
-            )
-        )
-        last_end = command_end
-    parts.append(text[last_end:])
-    return "".join(parts)
 
 
 def _redact_npm_credential(match: re.Match[str]) -> str:
@@ -383,7 +349,10 @@ def sanitize_logs(log_text: str) -> str:
         sanitized_text,
     )
 
-    sanitized_text = _redact_curl_credentials(sanitized_text)
+    sanitized_text = CLI_CREDENTIAL_OPTION_PATTERN.sub(
+        _redact_cli_credential,
+        sanitized_text,
+    )
     sanitized_text = NPM_CREDENTIAL_PATTERN.sub(
         _redact_npm_credential,
         sanitized_text,

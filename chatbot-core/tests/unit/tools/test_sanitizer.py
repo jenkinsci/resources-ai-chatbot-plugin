@@ -130,8 +130,12 @@ def test_redacts_docker_login_passwords(raw, expected):
             "+ curl -uadmin:[REDACTED] https://repo.example.com",
         ),
         (
-            "+ curl -fsSLu admin:hunter2 https://repo.example.com",
-            "+ curl -fsSLu admin:[REDACTED] https://repo.example.com",
+            "+ wget --user=admin:hunter2 https://repo.example.com/a.tgz",
+            "+ wget --user=admin:[REDACTED] https://repo.example.com/a.tgz",
+        ),
+        (
+            "+ http --auth admin:hunter2 POST https://x.example.com",
+            "+ http --auth admin:[REDACTED] POST https://x.example.com",
         ),
         (
             "+ curl -u a:first -u b:second https://x.example.com",
@@ -163,8 +167,8 @@ def test_redacts_docker_login_passwords(raw, expected):
         ),
     ],
 )
-def test_redacts_curl_credential_passwords(raw, expected):
-    """Redact only the password of curl -u/--user/--proxy-user credentials."""
+def test_redacts_cli_credential_passwords(raw, expected):
+    """Redact only the password of -u/--user/--proxy-user/--auth user:password values."""
     assert sanitize_logs(raw) == expected
 
 
@@ -178,10 +182,12 @@ def test_redacts_curl_credential_passwords(raw, expected):
         "+ curl -s https://x.example.com | sort -u",
         "+ curl -s https://x.example.com; grep -u https://y.example.com",
         "Use curl -u with your user name and an API token.",
+        "+ docker run -u 1000:1000 -v /src:/src maven:3 mvn -B verify",
+        "+ git push -u origin HEAD:main",
     ],
 )
-def test_keeps_curl_commands_without_credentials(raw):
-    """Leave curl lines without a literal user:password pair unchanged."""
+def test_keeps_cli_options_without_credentials(raw):
+    """Leave options without a literal user:password pair unchanged."""
     assert sanitize_logs(raw) == raw
 
 
@@ -227,8 +233,8 @@ def test_keeps_text_that_only_mentions_npm_credentials(raw):
     assert sanitize_logs(raw) == raw
 
 
-def test_curl_redaction_stays_fast_on_long_lines():
-    """Scan each curl command once, so long lines of repeated commands stay fast."""
+def test_cli_credential_redaction_stays_fast_on_long_lines():
+    """Keep credential option redaction linear on long lines of repeated options."""
     start = time.perf_counter()
     sanitize_logs("curl -u " * 6000)
     assert time.perf_counter() - start < 2
