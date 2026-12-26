@@ -26,6 +26,7 @@ import {
   loadChatbotSessions,
   loadChatbotLastSessionId,
 } from "../utils/chatbotStorage";
+import { waitForInterruptedReply } from "../utils/interruptedReply";
 import { v4 as uuidv4 } from "uuid";
 import { ProactiveToast } from "./Toast";
 import { useContextObserver } from "../utils/useContextObserver";
@@ -48,6 +49,7 @@ const BACKEND_HEALTH_POLL_INTERVAL_MS = 5 * 60 * 1000;
 
 export const Chatbot = () => {
   const abortControllerRef = useRef<AbortController | null>(null);
+  const interruptedRepliesRef = useRef(new Map<string, AbortController>());
 
   const [isOpen, setIsOpen] = useState(false);
   const [input, setInput] = useState("");
@@ -150,6 +152,46 @@ export const Chatbot = () => {
   }, []);
 
   /**
+   * Recovers the replies that were being generated when the page was reloaded.
+   */
+  useEffect(() => {
+    const interruptedReplies = interruptedRepliesRef.current;
+
+    const recoverReply = async (session: ChatSession) => {
+      const controller = new AbortController();
+      interruptedReplies.set(session.id, controller);
+
+      const reply = await waitForInterruptedReply(session, controller.signal);
+      if (controller.signal.aborted) {
+        return;
+      }
+      interruptedReplies.delete(session.id);
+      setSessions((prev) =>
+        prev.map((s) =>
+          s.id === session.id
+            ? {
+                ...s,
+                messages: reply ? [...s.messages, reply] : s.messages,
+                isLoading: false,
+                loadingStatus: null,
+                pendingRequest: undefined,
+              }
+            : s,
+        ),
+      );
+    };
+
+    loadChatbotSessions()
+      .filter((session) => session.isLoading)
+      .forEach(recoverReply);
+
+    return () => {
+      interruptedReplies.forEach((controller) => controller.abort());
+      interruptedReplies.clear();
+    };
+  }, []);
+
+  /**
    * Saving the chat sessions in the session storage only
    * when the component unmounts to avoid continuos savings.
    */
@@ -193,6 +235,7 @@ export const Chatbot = () => {
       return;
     }
 
+    interruptedRepliesRef.current.get(sessionIdToDelete)?.abort();
     await deleteChatSession(sessionIdToDelete);
     const updatedSessions = sessions.filter((s) => s.id !== sessionIdToDelete);
     setSessions(updatedSessions);
@@ -323,7 +366,12 @@ export const Chatbot = () => {
     setSessions((prev) =>
       prev.map((s) =>
         s.id === currentSessionId
-          ? { ...s, isLoading: true, loadingStatus: statusMessage }
+          ? {
+              ...s,
+              isLoading: true,
+              loadingStatus: statusMessage,
+              pendingRequest: requestMessage,
+            }
           : s,
       ),
     );
@@ -366,7 +414,12 @@ export const Chatbot = () => {
       setSessions((prev) =>
         prev.map((s) =>
           s.id === currentSessionId
-            ? { ...s, isLoading: false, loadingStatus: null }
+            ? {
+                ...s,
+                isLoading: false,
+                loadingStatus: null,
+                pendingRequest: undefined,
+              }
             : s,
         ),
       );
@@ -379,11 +432,19 @@ export const Chatbot = () => {
   const handleCancelMessage = () => {
     abortControllerRef.current?.abort();
     abortControllerRef.current = null;
+    if (currentSessionId) {
+      interruptedRepliesRef.current.get(currentSessionId)?.abort();
+    }
 
     setSessions((prev) =>
       prev.map((s) =>
         s.id === currentSessionId
-          ? { ...s, isLoading: false, loadingStatus: null }
+          ? {
+              ...s,
+              isLoading: false,
+              loadingStatus: null,
+              pendingRequest: undefined,
+            }
           : s,
       ),
     );

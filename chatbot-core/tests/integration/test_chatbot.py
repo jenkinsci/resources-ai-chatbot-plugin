@@ -156,6 +156,7 @@ def test_get_history_empty_session(client):
     data = response.json()
     assert data["session_id"] == session_id
     assert data["messages"] == []
+    assert data["generating"] is False
 
 
 def test_get_history_with_messages(client, mock_llm_provider, mock_get_relevant_documents):
@@ -177,6 +178,29 @@ def test_get_history_with_messages(client, mock_llm_provider, mock_get_relevant_
     assert data["messages"][1]["content"] == "Bot reply"
 
 
+def test_get_history_reports_reply_being_generated(
+    client, mock_llm_provider, mock_get_relevant_documents
+):
+    """Should report a pending reply until it is saved to the history."""
+    mock_get_relevant_documents.return_value = get_relevant_documents_output()
+    session_id = client.post("/sessions").json()["session_id"]
+    during_generation = {}
+
+    def generate(*_args, **_kwargs):
+        during_generation.update(
+            client.get(f"/sessions/{session_id}/message").json())
+        return "Bot reply"
+
+    mock_llm_provider.generate.side_effect = generate
+    client.post(f"/sessions/{session_id}/message", json={"message": "Hello"})
+
+    assert during_generation["generating"] is True
+    assert during_generation["messages"] == []
+    history = client.get(f"/sessions/{session_id}/message").json()
+    assert history["generating"] is False
+    assert [msg["content"] for msg in history["messages"]] == ["Hello", "Bot reply"]
+
+
 def test_llm_failure_is_not_saved_to_history(
     client, mock_llm_provider, mock_get_relevant_documents
 ):
@@ -193,6 +217,7 @@ def test_llm_failure_is_not_saved_to_history(
     }
     history = client.get(f"/sessions/{session_id}/message").json()
     assert history["messages"] == []
+    assert history["generating"] is False
 
 
 def test_get_history_nonexistent_session(client):

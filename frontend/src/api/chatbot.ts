@@ -130,6 +130,47 @@ export const fetchChatbotReply = async (
   return createBotMessage(botReply);
 };
 
+interface SessionHistory {
+  messages: { role: string; content: string }[];
+  generating: boolean;
+}
+
+/**
+ * Fetches the messages the backend stored for a session.
+ *
+ * @param sessionId - The session id of the chat
+ * @param signal - Signal used to cancel the request
+ * @returns The history, "not-found" if the session no longer exists, or
+ * "unavailable" if the backend could not be reached
+ */
+export const fetchSessionHistory = async (
+  sessionId: string,
+  signal: AbortSignal,
+): Promise<SessionHistory | "not-found" | "unavailable"> => {
+  try {
+    const response = await fetch(
+      `${API_BASE_URL}/api/chatbot/sessions/${sessionId}/message`,
+      {
+        method: "GET",
+        signal: AbortSignal.any([
+          signal,
+          AbortSignal.timeout(CHATBOT_API_TIMEOUTS_MS.FETCH_HISTORY),
+        ]),
+      },
+    );
+
+    if (response.status === 404) {
+      return "not-found";
+    }
+    return response.ok ? await response.json() : "unavailable";
+  } catch (error: unknown) {
+    if (!signal.aborted) {
+      console.error("Failed to fetch the chat history:", error);
+    }
+    return "unavailable";
+  }
+};
+
 /**
  * Sends the user's message with file attachments to the backend chatbot API.
  * Uses multipart/form-data to upload files along with the message.

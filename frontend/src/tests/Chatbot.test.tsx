@@ -31,6 +31,12 @@ jest.mock("../api/chatbot", () => ({
   fetchSupportedExtensions: jest.fn().mockResolvedValue(null),
   checkBackendHealth: jest.fn().mockResolvedValue(false),
   fetchProviders: jest.fn().mockResolvedValue([]),
+  fetchSessionHistory: jest.fn(),
+  createBotMessage: (text: string) => ({
+    id: "recovered-msg",
+    sender: "jenkins-bot",
+    text,
+  }),
   validateFile: jest.fn().mockReturnValue({ isValid: true }),
   fileToAttachment: jest.fn().mockReturnValue({
     filename: "test.txt",
@@ -316,6 +322,67 @@ describe("Chatbot component", () => {
       ),
     );
     expect(chatbotApi.fetchChatbotReplyWithFiles).not.toHaveBeenCalled();
+  });
+
+  describe("when the page was reloaded during a reply", () => {
+    const openInterruptedChat = () => {
+      sessionStorage.setItem(
+        "chatbot-sessions",
+        JSON.stringify([
+          {
+            id: "session-1",
+            messages: [{ id: "user-1", sender: "user", text: "Hello" }],
+            createdAt: "2024-01-01",
+            isLoading: true,
+            loadingStatus: "Generating...",
+            pendingRequest: "Hello",
+          },
+        ]),
+      );
+      render(<Chatbot />);
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: getChatbotText("toggleButtonLabel"),
+        }),
+      );
+    };
+
+    it("shows the reply once the backend has completed it", async () => {
+      let completeReply: (history: unknown) => void = () => {};
+      (chatbotApi.fetchSessionHistory as jest.Mock).mockReturnValueOnce(
+        new Promise((resolve) => {
+          completeReply = resolve;
+        }),
+      );
+
+      openInterruptedChat();
+      expect(screen.getByTestId("messages")).toHaveTextContent("Loading...");
+
+      await act(async () =>
+        completeReply({
+          generating: false,
+          messages: [
+            { role: "human", content: "Hello" },
+            { role: "ai", content: "Hi there" },
+          ],
+        }),
+      );
+      expect(screen.getByTestId("messages")).toHaveTextContent(
+        "Hello,Hi there",
+      );
+    });
+
+    it("clears the loading state if the session no longer exists", async () => {
+      (chatbotApi.fetchSessionHistory as jest.Mock).mockResolvedValueOnce(
+        "not-found",
+      );
+
+      openInterruptedChat();
+
+      await waitFor(() =>
+        expect(screen.getByTestId("messages")).toHaveTextContent(/^Hello$/),
+      );
+    });
   });
 
   it("persists sessions on unmount", () => {

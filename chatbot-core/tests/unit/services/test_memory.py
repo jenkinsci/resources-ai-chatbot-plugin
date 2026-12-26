@@ -219,3 +219,23 @@ def test_set_last_accessed_updates_timestamp_for_in_memory_session():
 
     assert result is True
     assert memory.get_last_accessed(session_id) == new_ts
+
+
+def test_track_generation_marks_session_until_all_replies_finish():
+    """Test that a session is generating while any of its replies is pending."""
+    with memory.track_generation("session-a"):
+        with memory.track_generation("session-a"):
+            assert memory.is_generating("session-a")
+        assert memory.is_generating("session-a")
+        assert not memory.is_generating("session-b")
+
+    assert not memory.is_generating("session-a")
+
+
+def test_track_generation_is_cleared_after_an_error():
+    """Test that a failed reply does not leave the session as generating."""
+    with pytest.raises(RuntimeError):
+        with memory.track_generation("session-a"):
+            raise RuntimeError("generation failed")
+
+    assert not memory.is_generating("session-a")

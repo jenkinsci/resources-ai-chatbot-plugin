@@ -4,6 +4,8 @@ Provides utility functions for session lifecycle.
 """
 import asyncio
 import uuid
+from collections import Counter
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from threading import Lock
 from typing import Optional
@@ -29,6 +31,8 @@ _ROLE_TO_MESSAGE_CLASS = {
     "assistant": AIMessage,
     "system": SystemMessage,
 }
+# sessionId --> number of replies currently being generated
+_generating = Counter()
 
 
 def init_session() -> str:
@@ -166,10 +170,44 @@ def session_exists(session_id: str) -> bool:
         return session_id in _sessions
 
 
+@contextmanager
+def track_generation(session_id: str):
+    """
+    Mark a session as generating a reply for the duration of the block.
+
+    Args:
+        session_id (str): The session identifier.
+    """
+    with _lock:
+        _generating[session_id] += 1
+    try:
+        yield
+    finally:
+        with _lock:
+            _generating[session_id] -= 1
+            if _generating[session_id] <= 0:
+                del _generating[session_id]
+
+
+def is_generating(session_id: str) -> bool:
+    """
+    Check if a reply is currently being generated for a session.
+
+    Args:
+        session_id (str): The session identifier.
+
+    Returns:
+        bool: True if at least one reply is being generated, False otherwise.
+    """
+    with _lock:
+        return session_id in _generating
+
+
 def reset_sessions():
     """Helper function to clear all sessions. Useful for testing."""
     with _lock:
         _sessions.clear()
+        _generating.clear()
 
 
 def reload_persisted_sessions() -> int:

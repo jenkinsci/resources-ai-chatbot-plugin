@@ -9,6 +9,8 @@ export interface ChatSession {
   createdAt: string;
   isLoading: boolean;
   loadingStatus: string | null;
+  /** Text sent to the backend while its reply is pending. */
+  pendingRequest?: string;
 }
 
 /**

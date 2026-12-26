@@ -61,6 +61,8 @@ from api.services.memory import (
     session_exists,
     persist_session,
     init_session,
+    is_generating,
+    track_generation,
 )
 from api.services.file_service import (
     process_uploaded_file,
@@ -206,7 +208,9 @@ async def chatbot_stream(websocket: WebSocket, session_id: str):
                 continue
 
             try:
-                with provider_manager.activate(chat_request.provider):
+                with provider_manager.activate(
+                    chat_request.provider
+                ), track_generation(session_id):
                     async for token in get_chatbot_reply_stream(
                         session_id,
                         chat_request.message,
@@ -315,8 +319,12 @@ def get_chat_history(session_id: str):
         session_id (str): The session identifier.
 
     Returns:
-        MessageHistoryResponse: The session ID and message list.
+        MessageHistoryResponse: The session ID, the message list and
+            whether a reply is still being generated.
     """
+    # Read before the messages: a reply that finishes in between is then
+    # reported as generating, instead of as finished but missing.
+    generating = is_generating(session_id)
     session = get_session(session_id)
     if not session:
         raise HTTPException(
@@ -331,6 +339,7 @@ def get_chat_history(session_id: str):
     return MessageHistoryResponse(
         session_id=session_id,
         messages=messages,
+        generating=generating,
     )
 
 
@@ -362,7 +371,7 @@ def chatbot_reply(session_id: str, request: ChatRequest, _background_tasks: Back
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    with provider_manager.activate_provider(provider):
+    with provider_manager.activate_provider(provider), track_generation(session_id):
         reply = get_chatbot_reply(session_id, message)
     _background_tasks.add_task(
         persist_session,
@@ -441,7 +450,7 @@ async def chatbot_reply_with_files(
         else "Please analyze the attached file(s)."
     )
 
-    with provider_manager.activate_provider(selected_provider):
+    with provider_manager.activate_provider(selected_provider), track_generation(session_id):
         reply = await asyncio.to_thread(
             get_chatbot_reply,
             session_id,

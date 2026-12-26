@@ -34,7 +34,7 @@ describe("storageUtils", () => {
       expect(result).toEqual(mockSessions);
     });
 
-    it("clears the loading state of a session saved while a reply was generating", () => {
+    it("clears the loading state of a session saved without its pending request", () => {
       const interruptedSession: ChatSession = {
         id: "session-3",
         messages: [{ id: "message-1", sender: "user", text: "Hello" }],
@@ -53,6 +53,21 @@ describe("storageUtils", () => {
         { ...interruptedSession, isLoading: false, loadingStatus: null },
         mockSessions[0],
       ]);
+    });
+
+    it("keeps the loading state of a session with a pending request", () => {
+      const pendingSession: ChatSession = {
+        ...mockSessions[0],
+        isLoading: true,
+        loadingStatus: "Generating...",
+        pendingRequest: "Hello",
+      };
+      sessionStorage.setItem(
+        "chatbot-sessions",
+        JSON.stringify([pendingSession]),
+      );
+
+      expect(loadChatbotSessions()).toEqual([pendingSession]);
     });
 
     it("returns empty array when no data exists", () => {
