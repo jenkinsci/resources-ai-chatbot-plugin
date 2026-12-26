@@ -266,6 +266,36 @@ class TestProcessTextFile:
         assert len(result) <= MAX_TEXT_CONTENT_LENGTH + 50  # Allow for truncation marker
         assert "[truncated]" in result
 
+    @pytest.mark.parametrize("filename", ["build.log", "BUILD.LOG", "server.Log"])
+    def test_truncates_log_file_preserving_tail(self, filename):
+        """Test that truncated log files preserve the end of the content."""
+        content = ("x" * MAX_TEXT_CONTENT_LENGTH + "ERROR: Build failed").encode("utf-8")
+        result = process_text_file(content, filename)
+
+        assert result.endswith("ERROR: Build failed")
+        assert result.startswith("[truncated]")
+        assert len(result) <= MAX_TEXT_CONTENT_LENGTH + 50
+
+    def test_truncates_non_log_file_preserving_head(self):
+        """Test that non-log files preserve the beginning of the content."""
+        content = ("IMPORTANT HEADER" + "x" * MAX_TEXT_CONTENT_LENGTH).encode("utf-8")
+        result = process_text_file(content, "config.txt")
+
+        assert result.startswith("IMPORTANT HEADER")
+        assert result.endswith("[truncated]")
+        assert len(result) <= MAX_TEXT_CONTENT_LENGTH + 50
+
+    @pytest.mark.parametrize(
+        "length",
+        [MAX_TEXT_CONTENT_LENGTH - 1, MAX_TEXT_CONTENT_LENGTH],
+    )
+    def test_does_not_truncate_log_within_limit(self, length):
+        """Test that log files within the limit remain unchanged."""
+        content = "x" * length
+        result = process_text_file(content.encode("utf-8"), "build.log")
+
+
+        assert result == content
 
 class TestProcessImageFile:
     """Tests for process_image_file function."""

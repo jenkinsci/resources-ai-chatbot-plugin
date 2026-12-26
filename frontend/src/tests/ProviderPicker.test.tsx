@@ -12,7 +12,7 @@ const mockProviders: ProviderMetadata[] = [
   {
     id: "groq",
     label: "Groq API",
-    model: "groq/llama-3.1-8b-instant",
+    model: "groq/openai/gpt-oss-20b",
     configured: true,
   },
   {

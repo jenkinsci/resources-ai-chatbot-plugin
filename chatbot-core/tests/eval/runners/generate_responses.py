@@ -18,6 +18,7 @@ from importlib import import_module
 import json
 import logging
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -252,6 +253,25 @@ def retrieve_context_from_tools(question: str, plugin_name: str | None = None) -
     ]
     retrieved_context = execute_search_tools(tool_calls)
     return [retrieved_context] if retrieved_context.strip() else []
+
+
+def has_document_content(retrieval_context: list[str]) -> bool:
+    """
+    Check whether retrieved context holds more than tool headers and fallback messages.
+
+    Args:
+        retrieval_context (list[str]): Context returned by the search tools.
+
+    Returns:
+        bool: True when at least one tool returned document text.
+    """
+    config = import_module("api.config.loader").CONFIG
+    fallbacks = {config["retrieval"]["empty_context_message"], "Nothing relevant"}
+    for context in retrieval_context:
+        sections = re.split(r"\[Result of the search tool \w+\]:", context)
+        if any(text.strip() and text.strip() not in fallbacks for text in sections):
+            return True
+    return False
 
 
 def build_response_prompt(
@@ -794,6 +814,16 @@ def main() -> None:
         )
 
     write_json_list(args.responses, responses)
+
+    if (
+        args.retrieval_only
+        and not args.allow_empty_retrieval
+        and not any(has_document_content(entry["retrieval_context"]) for entry in responses)
+    ):
+        raise RuntimeError(
+            "No question retrieved any document content, only fallback messages. "
+            "Check that the retrieval indexes and metadata match this branch."
+        )
 
     logger.info(
         "Created %s with %d response entries.",
