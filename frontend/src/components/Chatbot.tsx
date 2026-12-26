@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useLayoutEffect, useRef } from "react";
 
 import { type Message } from "../model/Message";
 import { type ChatSession } from "../model/ChatSession";
@@ -10,18 +10,22 @@ import {
   deleteChatSession,
   fetchSupportedExtensions,
   checkBackendHealth,
+  createBotMessage,
   fetchProviders,
   validateFile,
   fileToAttachment,
   type SupportedExtensions,
+  type BackendHealth,
   type ProviderMetadata,
 } from "../api/chatbot";
 import { Header } from "./Header";
 import { Messages } from "./Messages";
 import { Sidebar } from "./Sidebar";
 import { Input } from "./Input";
-import { chatbotStyles } from "../styles/styles";
+import { ProviderPicker } from "./ProviderPicker";
+import { DeleteChatDialog } from "./DeleteChatDialog";
 import { getChatbotText } from "../data/chatbotTexts";
+import { STATIC_BASE_URL } from "../config";
 import {
   loadChatbotSessions,
   loadChatbotLastSessionId,
@@ -29,7 +33,7 @@ import {
 import { v4 as uuidv4 } from "uuid";
 import { ProactiveToast } from "./Toast";
 import { useContextObserver } from "../utils/useContextObserver";
-import { ArrowUpRight } from "lucide-react";
+import { AssistantIcon } from "./AssistantIcon";
 import {
   ANALYZE_BUILD_INPUT_PREFIX,
   ANALYZE_BUILD_MESSAGE,
@@ -45,25 +49,95 @@ const BUILD_ANALYSIS_ACTION_DELAY_MS = 2000;
  */
 
 const BACKEND_HEALTH_POLL_INTERVAL_MS = 5 * 60 * 1000;
+const THEME_STORAGE_KEY = "resources-ai-chatbot-theme";
+
+const initialTheme = (): "light" | "dark" => {
+  const saved = localStorage.getItem(THEME_STORAGE_KEY);
+  if (saved === "light" || saved === "dark") return saved;
+  return window.matchMedia?.("(prefers-color-scheme: dark)").matches
+    ? "dark"
+    : "light";
+};
+
+function WelcomePage({
+  onSuggestion,
+  creating,
+}: {
+  onSuggestion: (prompt: string) => void;
+  creating: boolean;
+}) {
+  return (
+    <div className="chatbot-welcome">
+      <div className="chatbot-welcome-content">
+        <a
+          href="https://www.jenkins.io/"
+          className="chatbot-welcome-logo"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          <img
+            src={`${STATIC_BASE_URL}/images/jenkins-logo.png`}
+            alt="Jenkins"
+          />
+        </a>
+        <div className="chatbot-welcome-intro">
+          <h2>{getChatbotText("welcomeMessage")}</h2>
+          <p>{getChatbotText("welcomeDescription")}</p>
+        </div>
+        <div className="chatbot-welcome-prompts">
+          {[
+            getChatbotText("suggestBuildPrompt"),
+            getChatbotText("suggestPluginPrompt"),
+            getChatbotText("suggestPipelinePrompt"),
+            getChatbotText("suggestProjectPrompt"),
+          ].map((prompt) => (
+            <button
+              key={prompt}
+              type="button"
+              onClick={() => onSuggestion(prompt)}
+              disabled={creating}
+            >
+              {prompt}
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
 
 export const Chatbot = () => {
   const abortControllerRef = useRef<AbortController | null>(null);
+  const launcherRef = useRef<HTMLButtonElement>(null);
+  const panelRef = useRef<HTMLElement>(null);
+  const restoreLauncherFocus = useRef(false);
+  const creatingChat = useRef(false);
 
   const [isOpen, setIsOpen] = useState(false);
+  const [theme, setTheme] = useState(initialTheme);
   const [input, setInput] = useState("");
   const [sessions, setSessions] = useState<ChatSession[]>(loadChatbotSessions);
   const [currentSessionId, setCurrentSessionId] = useState<string | null>(
     loadChatbotLastSessionId,
   );
+  const [newChatStatus, setNewChatStatus] = useState<
+    "creating" | "failed" | null
+  >(null);
   const [isSidebarOpen, setIsSidebarOpen] = useState<boolean>(false);
-  const [isPopupOpen, setIsPopupOpen] = useState<boolean>(false);
-  const [sessionIdToDelete, setSessionIdToDelete] = useState<string | null>(
-    null,
-  );
+  const [deleteTarget, setDeleteTarget] = useState<{
+    sessionId: string;
+    trigger: HTMLButtonElement;
+  } | null>(null);
+  const [deletingChat, setDeletingChat] = useState(false);
+  const [deleteFailed, setDeleteFailed] = useState(false);
+  const deleteInFlight = useRef(false);
+  const sidebarButtonRef = useRef<HTMLButtonElement>(null);
   const [attachedFiles, setAttachedFiles] = useState<File[]>([]);
   const [supportedExtensions, setSupportedExtensions] =
     useState<SupportedExtensions | null>(null);
-  const [isBackendConnected, setIsBackendConnected] = useState(false);
+  const [backendHealth, setBackendHealth] = useState<BackendHealth>({
+    connected: false,
+  });
   const [lastBackendCheck, setLastBackendCheck] = useState<Date | null>(null);
   const [pendingLogContext, setPendingLogContext] = useState<string | null>(
     null,
@@ -73,9 +147,26 @@ export const Chatbot = () => {
     useState(false);
   const [providers, setProviders] = useState<ProviderMetadata[]>([]);
   const [selectedProviderId, setSelectedProviderId] = useState("local");
+  const localModelUnavailable =
+    selectedProviderId === "local" &&
+    backendHealth.connected &&
+    backendHealth.localModelAvailable === false;
 
   const { buildFailed, buildContext, showToast, setShowToast } =
     useContextObserver(isOpen);
+
+  useEffect(() => {
+    localStorage.setItem(THEME_STORAGE_KEY, theme);
+  }, [theme]);
+
+  useLayoutEffect(() => {
+    if (isOpen) {
+      panelRef.current?.focus({ preventScroll: true });
+    } else if (restoreLauncherFocus.current) {
+      restoreLauncherFocus.current = false;
+      launcherRef.current?.focus({ preventScroll: true });
+    }
+  }, [isOpen]);
 
   useEffect(() => {
     if (!buildFailed || !isOpen || input.trim() || analysisActionSuppressed) {
@@ -113,9 +204,9 @@ export const Chatbot = () => {
     let isMounted = true;
 
     const updateBackendStatus = async () => {
-      const backendConnected = await checkBackendHealth();
+      const health = await checkBackendHealth();
       if (isMounted) {
-        setIsBackendConnected(backendConnected);
+        setBackendHealth(health);
         setLastBackendCheck(new Date());
       }
     };
@@ -188,23 +279,30 @@ export const Chatbot = () => {
    * Handles the delete process of a chat session.
    */
   const handleDeleteChat = async () => {
-    if (sessionIdToDelete === null) {
-      console.error("No current selected to delete");
+    if (!deleteTarget || deleteInFlight.current) {
       return;
     }
-
-    await deleteChatSession(sessionIdToDelete);
-    const updatedSessions = sessions.filter((s) => s.id !== sessionIdToDelete);
-    setSessions(updatedSessions);
-    setIsPopupOpen(false);
-    setPendingLogContext(null);
-    if (sessionIdToDelete === currentSessionId) {
-      if (updatedSessions.length === 0) {
-        // No chats left, go back to the welcome page.
-        setCurrentSessionId(null);
-      } else {
-        setCurrentSessionId(updatedSessions[0].id);
+    const { sessionId } = deleteTarget;
+    deleteInFlight.current = true;
+    setDeletingChat(true);
+    setDeleteFailed(false);
+    try {
+      await deleteChatSession(sessionId);
+      setSessions((current) =>
+        current.filter((session) => session.id !== sessionId),
+      );
+      if (sessionId === currentSessionId) {
+        const nextSessionId =
+          sessions.find((session) => session.id !== sessionId)?.id ?? null;
+        setCurrentSessionId(nextSessionId);
+        setPendingLogContext(null);
       }
+      setDeleteTarget(null);
+    } catch {
+      setDeleteFailed(true);
+    } finally {
+      deleteInFlight.current = false;
+      setDeletingChat(false);
     }
   };
 
@@ -212,11 +310,17 @@ export const Chatbot = () => {
    * Handles the creation process of a chat session.
    */
   const handleNewChat = async () => {
-    const id = await createChatSession();
+    if (creatingChat.current) return null;
 
-    if (id === "") {
-      console.error("Add error showage for a couple of seconds.");
-      return;
+    creatingChat.current = true;
+    setNewChatStatus("creating");
+    const id = await createChatSession().finally(() => {
+      creatingChat.current = false;
+    });
+
+    if (!id) {
+      setNewChatStatus("failed");
+      return null;
     }
 
     const newSession: ChatSession = {
@@ -229,15 +333,19 @@ export const Chatbot = () => {
 
     setSessions((prev) => [newSession, ...prev]);
     setCurrentSessionId(id);
+    setIsSidebarOpen(false);
+    setNewChatStatus(null);
     setPendingLogContext(null);
     setAnalysisActionSuppressed(false);
+    return id;
   };
 
-  const appendMessageToCurrentSession = (message: Message) => {
+  const appendMessage = (sessionId: string, message: Message) => {
+    const stamped = { ...message, createdAt: new Date().toISOString() };
     setSessions((prevSessions) =>
       prevSessions.map((session) =>
-        session.id === currentSessionId
-          ? { ...session, messages: [...session.messages, message] }
+        session.id === sessionId
+          ? { ...session, messages: [...session.messages, stamped] }
           : session,
       ),
     );
@@ -268,8 +376,16 @@ export const Chatbot = () => {
         ? pendingLogContext
         : undefined;
 
-    if (!currentSessionId) return;
     if (!trimmed && !hasFiles) return;
+    const sessionId = currentSessionId ?? (await handleNewChat());
+    if (!sessionId) return;
+    if (localModelUnavailable && hasFiles) {
+      appendMessage(
+        sessionId,
+        createBotMessage(getChatbotText("localModelUnavailableMessage")),
+      );
+      return;
+    }
 
     let messageForRequest = trimmed;
     if (!logContext && trimmed.startsWith(ANALYZE_BUILD_INPUT_PREFIX)) {
@@ -317,6 +433,15 @@ export const Chatbot = () => {
       ? [...attachedFiles, diagnosisFile]
       : [...attachedFiles];
     setAttachedFiles([]);
+    appendMessage(sessionId, userMessage);
+    if (localModelUnavailable) {
+      appendMessage(
+        sessionId,
+        createBotMessage(getChatbotText("localModelUnavailableMessage")),
+      );
+      return;
+    }
+
     const isLogAnalysis =
       Boolean(logContext) || messageForRequest.includes("build failure");
     const statusMessage = isLogAnalysis
@@ -325,7 +450,7 @@ export const Chatbot = () => {
 
     setSessions((prev) =>
       prev.map((s) =>
-        s.id === currentSessionId
+        s.id === sessionId
           ? { ...s, isLoading: true, loadingStatus: statusMessage }
           : s,
       ),
@@ -333,13 +458,11 @@ export const Chatbot = () => {
     const controller = new AbortController();
     abortControllerRef.current = controller;
 
-    appendMessageToCurrentSession(userMessage);
-
     try {
       const botReply =
         filesToSend.length > 0
           ? await fetchChatbotReplyWithFiles(
-              currentSessionId,
+              sessionId,
               requestMessage || "Please analyze the attached file(s).",
               filesToSend,
               controller.signal,
@@ -347,17 +470,17 @@ export const Chatbot = () => {
             )
           : selectedProviderId === "local"
             ? await fetchChatbotReply(
-                currentSessionId,
+                sessionId,
                 requestMessage,
                 controller.signal,
               )
             : await fetchChatbotReply(
-                currentSessionId,
+                sessionId,
                 requestMessage,
                 controller.signal,
                 selectedProviderId,
               );
-      appendMessageToCurrentSession(botReply);
+      appendMessage(sessionId, botReply);
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") {
         // Request was intentionally cancelled
@@ -368,7 +491,7 @@ export const Chatbot = () => {
       abortControllerRef.current = null;
       setSessions((prev) =>
         prev.map((s) =>
-          s.id === currentSessionId
+          s.id === sessionId
             ? { ...s, isLoading: false, loadingStatus: null }
             : s,
         ),
@@ -428,15 +551,19 @@ export const Chatbot = () => {
   };
 
   const onSwitchChat = (chatSessionId: string) => {
-    openSideBar();
+    setIsSidebarOpen(false);
+    sidebarButtonRef.current?.focus();
     setCurrentSessionId(chatSessionId);
     setPendingLogContext(null);
     setAnalysisActionSuppressed(false);
   };
 
-  const openConfirmDeleteChatPopup = (chatSessionId: string) => {
-    setSessionIdToDelete(chatSessionId);
-    setIsPopupOpen(true);
+  const openConfirmDeleteChatPopup = (
+    sessionId: string,
+    trigger: HTMLButtonElement,
+  ) => {
+    setDeleteFailed(false);
+    setDeleteTarget({ sessionId, trigger });
   };
 
   const prepareBuildFailureAnalysis = async () => {
@@ -485,87 +612,27 @@ export const Chatbot = () => {
     setShowToast(false);
   };
 
-  const getWelcomePage = () => {
-    return (
-      <div style={chatbotStyles.containerWelcomePage}>
-        <div style={chatbotStyles.boxWelcomePage}>
-          <div style={chatbotStyles.welcomePageIntro}>
-            <h2 style={chatbotStyles.welcomePageH2}>
-              {getChatbotText("welcomeMessage")}
-            </h2>
-            <p>{getChatbotText("welcomeDescription")}</p>
-          </div>
-          {!isBackendConnected && (
-            <div style={chatbotStyles.welcomePageSetupInfo}>
-              <div style={chatbotStyles.welcomePageBackendMessage}>
-                <strong>{getChatbotText("backendNotConnected")}</strong>
-                <p style={chatbotStyles.welcomePageBackendDetails}>
-                  {getChatbotText("backendStartInstruction")}
-                  <code style={chatbotStyles.welcomePageCommand}>
-                    {getChatbotText("backendStartCommand")}
-                  </code>
-                </p>
-              </div>
-              <a
-                href={getChatbotText("repositoryLink")}
-                target="_blank"
-                rel="noreferrer"
-                style={chatbotStyles.welcomePageRepositoryLink}
-              >
-                {getChatbotText("repositoryLinkLabel")}
-                <ArrowUpRight size={15} aria-hidden="true" />
-              </a>
-            </div>
-          )}
-          <button
-            style={chatbotStyles.welcomePageNewChatButton}
-            onClick={handleNewChat}
-          >
-            {getChatbotText("createNewChat")}
-          </button>
-        </div>
-      </div>
-    );
-  };
-
-  const getDeletePopup = () => {
-    return (
-      <div style={chatbotStyles.popupContainer}>
-        <h2 style={chatbotStyles.popupTitle}>{getChatbotText("popupTitle")}</h2>
-        <p style={chatbotStyles.popupMessage}>
-          {getChatbotText("popupMessage")}
-        </p>
-        <div style={chatbotStyles.popupButtonsContainer}>
-          <button
-            style={chatbotStyles.popupDeleteButton}
-            onClick={handleDeleteChat}
-          >
-            {getChatbotText("popupDeleteButton")}
-          </button>
-          <button
-            style={chatbotStyles.popupCancelButton}
-            onClick={() => {
-              setIsPopupOpen(false);
-              setSessionIdToDelete(null);
-            }}
-          >
-            {getChatbotText("popupCancelButton")}
-          </button>
-        </div>
-      </div>
-    );
+  const closeChatbot = () => {
+    restoreLauncherFocus.current = true;
+    setIsOpen(false);
+    setIsSidebarOpen(false);
+    setShowBuildAnalysisAction(false);
   };
 
   return (
-    <>
+    <div className="chatbot-widget" data-theme={theme}>
       <button
-        onClick={() => {
-          setIsOpen(!isOpen);
-          setShowBuildAnalysisAction(false);
-        }}
-        style={chatbotStyles.toggleButton}
+        ref={launcherRef}
+        type="button"
+        aria-controls="jenkins-chatbot-panel"
+        aria-expanded={isOpen}
+        aria-label={getChatbotText("toggleButtonLabel")}
+        title={getChatbotText("toggleButtonLabel")}
+        hidden={isOpen}
+        onClick={() => setIsOpen(true)}
+        className="chatbot-toggle-button"
       >
-        {getChatbotText("toggleButtonLabel")}
+        <AssistantIcon name="robot" size={32} />
       </button>
       {showToast && !isOpen && (
         <ProactiveToast
@@ -576,47 +643,118 @@ export const Chatbot = () => {
       )}
 
       {isOpen && (
-        <div
-          style={{
-            ...chatbotStyles.container,
-            pointerEvents: isPopupOpen ? "none" : "auto",
+        <section
+          ref={panelRef}
+          id="jenkins-chatbot-panel"
+          className="chatbot-main-container"
+          aria-label={getChatbotText("title")}
+          tabIndex={-1}
+          onKeyDown={(event) => {
+            if (
+              event.key !== "Escape" ||
+              event.defaultPrevented ||
+              deleteTarget
+            )
+              return;
+            event.preventDefault();
+            if (isSidebarOpen) {
+              setIsSidebarOpen(false);
+              sidebarButtonRef.current?.focus();
+            } else {
+              closeChatbot();
+            }
           }}
         >
-          {isSidebarOpen && (
-            <Sidebar
-              onClose={() => setIsSidebarOpen(false)}
-              onCreateChat={handleNewChat}
-              onSwitchChat={onSwitchChat}
-              chatList={sessions}
-              activeChatId={currentSessionId}
-              openConfirmDeleteChatPopup={openConfirmDeleteChatPopup}
+          {deleteTarget && (
+            <DeleteChatDialog
+              trigger={deleteTarget.trigger}
+              fallbackFocus={sidebarButtonRef}
+              deleting={deletingChat}
+              failed={deleteFailed}
+              onCancel={() => setDeleteTarget(null)}
+              onConfirm={handleDeleteChat}
             />
           )}
-          {isPopupOpen && getDeletePopup()}
           <Header
             currentSessionId={currentSessionId}
-            isBackendConnected={isBackendConnected}
+            isBackendConnected={backendHealth.connected}
+            localModelUnavailable={localModelUnavailable}
             lastBackendCheck={lastBackendCheck}
             openSideBar={openSideBar}
+            sidebarButtonRef={sidebarButtonRef}
             clearMessages={openConfirmDeleteChatPopup}
             messages={getSessionMessages(currentSessionId)}
-            providers={providers}
-            selectedProviderId={selectedProviderId}
-            onProviderChange={setSelectedProviderId}
+            onClose={closeChatbot}
+            isSidebarOpen={isSidebarOpen}
+            theme={theme}
+            onToggleTheme={() =>
+              setTheme((previous) => (previous === "light" ? "dark" : "light"))
+            }
           />
-          {currentSessionId !== null ? (
-            <>
-              <Messages
-                messages={getSessionMessages(currentSessionId)}
-                isLoading={getChatLoading()}
-                loadingStatus={getChatLoadingStatus()}
+          {newChatStatus && (
+            <p
+              className="chatbot-new-chat-status"
+              role={newChatStatus === "failed" ? "alert" : "status"}
+            >
+              {getChatbotText(
+                newChatStatus === "failed" ? "newChatFailed" : "creatingChat",
+              )}
+            </p>
+          )}
+          <div className="chatbot-workspace">
+            {isSidebarOpen && (
+              <Sidebar
+                onClose={() => {
+                  setIsSidebarOpen(false);
+                  sidebarButtonRef.current?.focus();
+                }}
+                onCreateChat={() => handleNewChat()}
+                onSwitchChat={onSwitchChat}
+                onRename={(id, title) =>
+                  setSessions((previous) =>
+                    previous.map((session) =>
+                      session.id === id ? { ...session, title } : session,
+                    ),
+                  )
+                }
+                chatList={sessions}
+                activeChatId={currentSessionId}
+                openConfirmDeleteChatPopup={openConfirmDeleteChatPopup}
               />
+            )}
+            <div className="chatbot-conversation" inert={isSidebarOpen}>
+              {currentSessionId !== null ? (
+                <Messages
+                  key={currentSessionId}
+                  messages={getSessionMessages(currentSessionId)}
+                  isLoading={getChatLoading()}
+                  loadingStatus={getChatLoadingStatus()}
+                  onSendPrompt={
+                    !input && !attachedFiles.length && !getChatLoading()
+                      ? sendMessageWithPayload
+                      : undefined
+                  }
+                />
+              ) : (
+                <WelcomePage
+                  onSuggestion={sendMessageWithPayload}
+                  creating={newChatStatus === "creating"}
+                />
+              )}
               <Input
                 input={input}
                 setInput={handleInputChange}
                 onSend={sendMessage}
+                modelPicker={
+                  <ProviderPicker
+                    providers={providers}
+                    selectedProviderId={selectedProviderId}
+                    onProviderChange={setSelectedProviderId}
+                  />
+                }
                 onCancel={handleCancelMessage}
                 isLoading={getChatLoading()}
+                isCreatingChat={newChatStatus === "creating"}
                 attachedFiles={attachedFiles}
                 onFilesAttached={handleFilesAttached}
                 onFileRemoved={handleFileRemoved}
@@ -630,12 +768,10 @@ export const Chatbot = () => {
                 }
                 onAnalyzeBuild={prepareBuildFailureAnalysis}
               />
-            </>
-          ) : (
-            getWelcomePage()
-          )}
-        </div>
+            </div>
+          </div>
+        </section>
       )}
-    </>
+    </div>
   );
 };

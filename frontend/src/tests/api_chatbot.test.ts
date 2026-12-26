@@ -1,10 +1,12 @@
 import {
+  checkBackendHealth,
   createBotMessage,
   createChatSession,
   fetchChatbotReply,
   deleteChatSession,
   fetchChatbotReplyWithFiles,
   fetchProviders,
+  validatePipeline,
 } from "../api/chatbot";
 
 import { callChatbotApi } from "../utils/callChatbotApi";
@@ -27,6 +29,27 @@ jest.mock("../data/chatbotTexts", () => ({
 globalThis.fetch = jest.fn();
 
 describe("chatbotApi", () => {
+  describe("checkBackendHealth", () => {
+    it("distinguishes a reachable API from an unloaded local model", async () => {
+      (fetch as jest.Mock).mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ status: "healthy", llm_available: false }),
+      });
+      await expect(checkBackendHealth()).resolves.toEqual({
+        connected: true,
+        localModelAvailable: false,
+      });
+    });
+
+    it("supports a health endpoint without model readiness", async () => {
+      (fetch as jest.Mock).mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ status: "healthy" }),
+      });
+      await expect(checkBackendHealth()).resolves.toEqual({ connected: true });
+    });
+  });
+
   describe("createBotMessage", () => {
     it("creates a bot message with text", () => {
       const message = createBotMessage("Hello world");
@@ -111,6 +134,16 @@ describe("chatbotApi", () => {
         text: "Fallback error message",
       });
     });
+
+    it.each(["  \n", null, {}])(
+      "provides visible feedback for an unusable reply %j",
+      async (reply) => {
+        (callChatbotApi as jest.Mock).mockResolvedValueOnce({ reply });
+        expect((await fetchChatbotReply("session-xyz", "Hi")).text).toBe(
+          "Fallback error message",
+        );
+      },
+    );
 
     it("includes the selected hosted provider in the request", async () => {
       (callChatbotApi as jest.Mock).mockResolvedValueOnce({
@@ -401,6 +434,73 @@ describe("chatbotApi", () => {
       expect(fetchCall[1]?.body).toBeInstanceOf(FormData);
       expect((fetchCall[1]?.body as FormData).get("log_context")).toBeNull();
       expect((fetchCall[1]?.body as FormData).get("files")).toBe(files[0]);
+    });
+  });
+
+  describe("validatePipeline", () => {
+    it("calls pipeline/validate endpoint with pipeline content", async () => {
+      const mockResult = {
+        is_valid: true,
+        pipeline_type: "declarative",
+        errors: [],
+        warnings: [],
+        suggestions: [],
+        stages: ["Build"],
+      };
+      (callChatbotApi as jest.Mock).mockResolvedValueOnce(mockResult);
+
+      const result = await validatePipeline("pipeline { agent any stages {} }");
+
+      expect(result).toEqual(mockResult);
+      expect(callChatbotApi).toHaveBeenCalledWith(
+        "pipeline/validate",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            pipeline_content: "pipeline { agent any stages {} }",
+          }),
+        },
+        null,
+        expect.any(Number),
+        expect.any(Function),
+      );
+    });
+
+    it("forwards cancellation and returns a distinct unavailable result", async () => {
+      const { signal } = new AbortController();
+      (callChatbotApi as jest.Mock).mockResolvedValueOnce(null);
+      await expect(validatePipeline("node {}", signal)).resolves.toBeNull();
+      expect(callChatbotApi).toHaveBeenCalledWith(
+        "pipeline/validate",
+        expect.objectContaining({ signal }),
+        null,
+        expect.any(Number),
+        expect.any(Function),
+      );
+    });
+
+    it("recognizes an oversized pipeline from the field-specific 422 response", async () => {
+      jest
+        .mocked(callChatbotApi)
+        .mockImplementationOnce(
+          async (_path, _request, _fallback, _timeout, onHttpError) =>
+            onHttpError?.({
+              status: 422,
+              json: async () => ({
+                detail: [
+                  {
+                    type: "string_too_long",
+                    loc: ["body", "pipeline_content"],
+                    ctx: { max_length: 100_000 },
+                  },
+                ],
+              }),
+            } as Response),
+        );
+      await expect(validatePipeline("node {}")).resolves.toEqual({
+        maxLength: 100_000,
+      });
     });
   });
 });
