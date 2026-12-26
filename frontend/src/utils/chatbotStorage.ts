@@ -6,6 +6,7 @@ import { type ChatSession, isChatSession } from "../model/ChatSession";
  * This function attempts to retrieve and parse the serialized chat sessions
  * stored under the 'chatbot-sessions' key in sessionStorage.
  * If the data is invalid, not present, or contains invalid session objects, it returns an empty array.
+ * The loading state is reset, because a request pending at save time does not survive a page load.
  *
  * @returns {ChatSession[]} An array of chat sessions, or an empty array if none are found or parsing fails.
  */
@@ -16,7 +17,11 @@ export const loadChatbotSessions = (): ChatSession[] => {
       const parsed = JSON.parse(saved);
 
       if (Array.isArray(parsed) && parsed.every(isChatSession)) {
-        return parsed;
+        return parsed.map((session) => ({
+          ...session,
+          isLoading: false,
+          loadingStatus: null,
+        }));
       } else {
         console.error("Invalid chat session data structure:", parsed);
       }
