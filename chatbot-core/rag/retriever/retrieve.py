@@ -18,7 +18,7 @@ def get_relevant_documents(query, model, logger, source_name, top_k=5):
         top_k (int): Number of top results to retrieve. Defaults to 5.
 
     Returns:
-        tuple[list[dict], list[float]]: Retrieved metadata and similarity scores.
+        tuple[list[dict], list[float]]: Retrieved metadata and L2 distances (lower is closer).
     """
     if not query.strip():
         logger.warning("Empty query received.")
