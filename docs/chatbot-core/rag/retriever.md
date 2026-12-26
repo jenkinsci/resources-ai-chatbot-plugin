@@ -15,7 +15,7 @@ Given a query string, this script:
 - Loads the FAISS vector index and associated metadata
 - Embeds the query into a vector
 - Searches the index to retrieve the top `k` most relevant chunks
-- Returns the matched results and their similarity scores
+- Returns the matched results and their L2 distances (lower is closer)
 
 > **Note**: This script is not meant to be executed directly, but rather imported and called from another module
 
