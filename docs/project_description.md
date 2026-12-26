@@ -136,7 +136,7 @@ Embeddings capture semantic meaning, allowing the retriever to find relevant pas
 
 #### Implementation
 - Each chunk was passed through an embedding model that outputs fixed-length vectors
-- **Model Used**: `all-minilm-l6-v2`, a sentence transformer model chosen to balance accuracy and computational cost
+- **Model Used**: `all-MiniLM-L6-v2`, a sentence transformer model chosen to balance accuracy and computational cost
 
 **Related PR**: [#9](https://github.com/jenkinsci/resources-ai-chatbot-plugin/pull/9)
 
@@ -146,8 +146,8 @@ The final step involves storing embeddings in a vector database, which serves as
 
 #### Implementation Details
 - **Database**: FAISS (Facebook AI Similarity Search)
-- **Unified Index**: All chunks from different sources (official docs, plugins, Discourse, Stack Overflow) are stored together
-- **Benefits**: Allows queries to seamlessly retrieve information across different sources
+- **Unified Index**: All chunks from different sources (official docs, plugins, Discourse, Stack Overflow) were initially stored together. This was later replaced by one index per source (see [Multi-tool Architecture](#multi-tool-architecture))
+- **Benefits**: Allowed queries to seamlessly retrieve information across different sources
 
 At this stage, the retriever relies solely on semantic similarity. Later sections introduce hybrid search techniques combining semantic embeddings with keyword-based approaches for improved retrieval accuracy.
 
