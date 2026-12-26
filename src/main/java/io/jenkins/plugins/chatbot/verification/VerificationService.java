@@ -7,6 +7,7 @@ import hudson.model.InvisibleAction;
 import hudson.model.Item;
 import hudson.model.Job;
 import hudson.model.Queue;
+import hudson.model.Result;
 import hudson.model.Run;
 import hudson.model.queue.ScheduleResult;
 import hudson.security.ACL;
@@ -170,6 +171,7 @@ final class VerificationService {
         Instant deadline;
         Queue.Item item;
         Run<?, ?> run;
+        Result completedResult;
 
         Proposal(Run<?, ?> source, String actor, Instant now) throws IOException {
             this.actor = actor;
@@ -228,8 +230,9 @@ final class VerificationService {
         void observe() {
             if (state == State.UNCERTAIN) {
                 Queue queue = Jenkins.get().getQueue();
-                item = Stream.concat(queue.getItems((Queue.Task) job).stream(), queue.getLeftItems().stream())
-                        .filter(candidate -> candidate.getTask() == job)
+                Queue.Task task = (Queue.Task) job;
+                item = Stream.concat(queue.getItems(task).stream(), queue.getLeftItems().stream())
+                        .filter(candidate -> candidate.getTask() == task)
                         .filter(candidate -> {
                             VerificationMarker marker = candidate.getAction(VerificationMarker.class);
                             return marker != null && marker.key.equals(id);
@@ -269,7 +272,9 @@ final class VerificationService {
                     return;
                 }
             }
-            transition(run.isBuilding() || run.getResult() == null ? State.RUNNING : State.COMPLETED);
+            // A running build can already have an intermediate result. Capture only the final value.
+            completedResult = run.isBuilding() ? null : run.getResult();
+            transition(completedResult == null ? State.RUNNING : State.COMPLETED);
         }
 
         void transition(State next) {
@@ -290,7 +295,7 @@ final class VerificationService {
                         state,
                         item == null ? null : item.getId(),
                         run == null ? null : run.getNumber(),
-                        run == null ? null : run.getResult()
+                        completedResult
                     });
         }
 
@@ -308,8 +313,8 @@ final class VerificationService {
             if (run != null) {
                 data.put("build", run.getNumber());
                 data.put("url", run.getUrl());
-                if (state == State.COMPLETED) {
-                    data.put("result", run.getResult().toString());
+                if (completedResult != null) {
+                    data.put("result", completedResult.toString());
                 }
             }
             return data;

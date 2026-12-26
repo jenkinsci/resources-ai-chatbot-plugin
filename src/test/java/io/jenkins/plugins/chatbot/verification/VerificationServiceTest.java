@@ -15,6 +15,7 @@ import hudson.model.FreeStyleProject;
 import hudson.model.Item;
 import hudson.model.ParametersDefinitionProperty;
 import hudson.model.Queue;
+import hudson.model.Result;
 import hudson.model.StringParameterDefinition;
 import hudson.model.User;
 import hudson.security.ACL;
@@ -240,6 +241,7 @@ class VerificationServiceTest {
         var started = new CountDownLatch(1);
         var release = new CountDownLatch(1);
         job.getBuildersList().add(TestBuilder.of((build, launcher, listener) -> {
+            build.setResult(Result.SUCCESS);
             started.countDown();
             assertTrue(release.await(30, TimeUnit.SECONDS));
         }));
@@ -247,14 +249,18 @@ class VerificationServiceTest {
         try {
             state(id, APPROVE);
             assertTrue(started.await(30, TimeUnit.SECONDS));
-            assertEquals("RUNNING", state(id, STATUS));
+            var running = service.update(source, id, STATUS);
+            assertEquals("RUNNING", running.get("state"));
+            assertFalse(running.containsKey("result"));
             assertEquals("STOPPED", state(id, STOP));
         } finally {
             release.countDown();
         }
         j.waitUntilNoActivity();
         j.assertBuildStatusSuccess(job.getBuildByNumber(2));
-        assertEquals("STOPPED", state(id, STATUS));
+        var stopped = service.update(source, id, STATUS);
+        assertEquals("STOPPED", stopped.get("state"));
+        assertFalse(stopped.containsKey("result"));
     }
 
     @Test
