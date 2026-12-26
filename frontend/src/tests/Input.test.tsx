@@ -96,6 +96,49 @@ describe("Input Component", () => {
       expect(screen.getByTitle("Attach files")).toBeInTheDocument();
     });
 
+    it("does not restrict the file picker with an accept filter", () => {
+      render(
+        <Input
+          input=""
+          setInput={mockSetInput}
+          onSend={mockOnSend}
+          enableFileUpload={true}
+          onFilesAttached={mockOnFilesAttached}
+        />,
+      );
+      expect(screen.getByLabelText("Upload files")).not.toHaveAttribute(
+        "accept",
+      );
+    });
+
+    it("shows the validation error for an unsupported file chosen in the picker", () => {
+      const alertSpy = jest.spyOn(window, "alert").mockImplementation(() => {});
+      mockValidateFile.mockReturnValue({
+        isValid: false,
+        error: "Unsupported file type: .exe",
+      });
+      render(
+        <Input
+          input=""
+          setInput={mockSetInput}
+          onSend={mockOnSend}
+          enableFileUpload={true}
+          onFilesAttached={mockOnFilesAttached}
+          validateFile={mockValidateFile}
+        />,
+      );
+
+      fireEvent.change(screen.getByLabelText("Upload files"), {
+        target: { files: [new File(["x"], "foo.exe")] },
+      });
+
+      expect(alertSpy).toHaveBeenCalledWith(
+        "Some files could not be added:\nfoo.exe: Unsupported file type: .exe",
+      );
+      expect(mockOnFilesAttached).not.toHaveBeenCalled();
+      alertSpy.mockRestore();
+    });
+
     it("does not render attach button when file upload is disabled", () => {
       render(
         <Input

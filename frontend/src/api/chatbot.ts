@@ -281,6 +281,15 @@ export const fileToAttachment = (file: File): FileAttachment => {
   };
 };
 
+// Mirrors is_text_file in chatbot-core/api/services/file_service.py.
+const EXTENSIONLESS_TEXT_FILENAMES = new Set([
+  "jenkinsfile",
+  "dockerfile",
+  "makefile",
+  "readme",
+  "license",
+]);
+
 /**
  * Validates if a file is supported for upload.
  *
@@ -301,8 +310,14 @@ export const validateFile = (
     return { isValid: true };
   }
 
-  const extension = "." + file.name.split(".").pop()?.toLowerCase();
-  const isTextFile = supportedExtensions.text.indexOf(extension) !== -1;
+  const filename = file.name.toLowerCase();
+  const extension = "." + filename.split(".").pop();
+  const isHiddenFile =
+    filename.startsWith(".") && filename.lastIndexOf(".") === 0;
+  const isTextFile =
+    EXTENSIONLESS_TEXT_FILENAMES.has(filename) ||
+    isHiddenFile ||
+    supportedExtensions.text.indexOf(extension) !== -1;
   const isImageFile = supportedExtensions.image.indexOf(extension) !== -1;
 
   if (!isTextFile && !isImageFile) {

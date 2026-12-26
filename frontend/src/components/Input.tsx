@@ -208,7 +208,6 @@ export const Input = ({
             multiple
             onChange={handleFileSelect}
             style={{ display: "none" }}
-            accept=".txt,.log,.md,.json,.xml,.yaml,.yml,.py,.js,.ts,.tsx,.java,.groovy,.sh,.png,.jpg,.jpeg,.gif,.webp,.bmp"
             aria-label="Upload files"
           />
         )}

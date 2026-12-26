@@ -5,6 +5,7 @@ import {
   deleteChatSession,
   fetchChatbotReplyWithFiles,
   fetchProviders,
+  validateFile,
 } from "../api/chatbot";
 
 import { callChatbotApi } from "../utils/callChatbotApi";
@@ -27,6 +28,49 @@ jest.mock("../data/chatbotTexts", () => ({
 globalThis.fetch = jest.fn();
 
 describe("chatbotApi", () => {
+  describe("validateFile", () => {
+    const supportedExtensions = {
+      text: [".txt", ".log"],
+      image: [".png"],
+      max_text_size_mb: 5,
+      max_image_size_mb: 10,
+    };
+
+    it.each([
+      "Makefile",
+      "README",
+      "LICENSE",
+      "Jenkinsfile",
+      "Dockerfile",
+      ".gitignore",
+      ".babelrc",
+    ])("accepts %s as a text attachment", (filename) => {
+      const file = new File(["sample content"], filename);
+
+      expect(validateFile(file, supportedExtensions)).toEqual({
+        isValid: true,
+      });
+    });
+
+    it.each(["foo.exe", "notes", "other.makefile", ".babelrc.bak"])(
+      "rejects unsupported filename %s",
+      (filename) => {
+        const file = new File(["sample content"], filename);
+
+        expect(validateFile(file, supportedExtensions).isValid).toBe(false);
+      },
+    );
+
+    it("applies the text size limit to extensionless text attachments", () => {
+      const file = new File([new Uint8Array(5 * 1024 * 1024 + 1)], "Makefile");
+
+      expect(validateFile(file, supportedExtensions)).toEqual({
+        isValid: false,
+        error: "File exceeds maximum size of 5 MB",
+      });
+    });
+  });
+
   describe("createBotMessage", () => {
     it("creates a bot message with text", () => {
       const message = createBotMessage("Hello world");
