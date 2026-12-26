@@ -198,10 +198,13 @@ export const Chatbot = () => {
     setSessions(updatedSessions);
     setIsPopupOpen(false);
     setPendingLogContext(null);
-    if (updatedSessions.length === 0) {
-      setCurrentSessionId(null);
-    } else {
-      setCurrentSessionId(updatedSessions[0].id);
+    if (sessionIdToDelete === currentSessionId) {
+      if (updatedSessions.length === 0) {
+        // No chats left, go back to the welcome page.
+        setCurrentSessionId(null);
+      } else {
+        setCurrentSessionId(updatedSessions[0].id);
+      }
     }
   };
 
