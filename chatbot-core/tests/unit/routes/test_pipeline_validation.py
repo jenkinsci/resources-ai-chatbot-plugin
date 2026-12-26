@@ -151,3 +151,38 @@ def test_scripted_endpoint_shape_and_schema(simple_client):
     assert "structural checks" in description
     request_schema = schemas["PipelineValidateRequest"]["properties"]["pipeline_content"]
     assert request_schema["maxLength"] == MAX_PIPELINE_CONTENT_LENGTH
+
+
+@pytest.mark.parametrize("condition, valid", [("always { echo 'done' }", True), ("always", False)])
+def test_validate_declarative_headers_and_nested_stages(simple_client, condition, valid):
+    """Return structural errors in the report and only list statically known names."""
+    pipeline = """
+    @Library('common') _
+    import org.example.Build
+    pipeline {
+        agent any
+        stages {
+            stage("Build ${params.TARGET}") {
+                failFast true
+                parallel {
+                    stage('Unit') { steps { echo 'unit' } }
+                    stage('Lint') { steps { echo 'lint' } }
+                }
+            }
+        }
+        post { CONDITION }
+    }
+    """
+    response = simple_client.post(
+        "/api/chatbot/pipeline/validate",
+        json={"pipeline_content": pipeline.replace("CONDITION", condition)},
+    )
+    assert response.status_code == 200
+    report = response.json()
+    assert report["is_valid"] is valid
+    assert report["pipeline_type"] == "declarative"
+    assert report["stages"] == ["Unit", "Lint"]
+    if valid:
+        assert report["errors"] == []
+    else:
+        assert any("post-condition 'always'" in error for error in report["errors"])

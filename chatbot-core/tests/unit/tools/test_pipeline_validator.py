@@ -252,9 +252,11 @@ class TestPipelineStructure:
         "stage('No body')",
         "stage('') { steps { echo 'empty' } }",
         "stage('   ') { steps { echo 'blank' } }",
+        'stage("$name", "extra") { steps {} }',
+        'stage("$name")',
+        "stage() { steps {} }",
         "stage(42) { steps { echo 'numeric' } }",
         "stage('Name', 'Extra') { steps { echo 'extra' } }",
-        """stage("${params.STAGE}") { steps { echo 'computed' } }""",
     ])
     def test_malformed_stage_is_rejected_beside_a_valid_stage(self, invalid_stage):
         result = validate_pipeline_syntax(f"""
@@ -437,3 +439,125 @@ class TestPipelineStructure:
         """)
         assert result.is_valid
         assert result.stages == ["Real"]
+
+
+class TestDeclarativeReviewCases:
+    """Exercise headers, direct directives and nested stage bodies independently."""
+
+    pipeline = "pipeline { agent any; stages { stage('Build') { steps { echo 'ok' } } } }"
+
+    @pytest.mark.parametrize("header", [
+        "@Library('shared@main') _",
+        "@Library(['one', 'two@v2']) _;",
+        "@Library('shared') import org.example.Builder",
+        "import org.example.Builder\nimport static org.example.Tools.*",
+        "import org.example.Builder as BuilderAlias; import foo.bar.*;",
+        "#!/usr/bin/env groovy\r\n// pipeline {}\r\n@Library('utils') _\r\nimport foo.Bar",
+        "import foo.Bar\n@Library(/* version */ 'lib@v1') _",
+    ])
+    def test_declarative_headers(self, header):
+        result = validate_pipeline_syntax(header + "\n" + self.pipeline)
+        assert result.is_valid, result.errors
+        assert result.stages == ["Build"]
+
+    @pytest.mark.parametrize("prefix", [
+        "echo 'before'", "pipeline {}", "import foo.Bar\necho 'before'",
+        "import foo.*; node {}", "import foo.Bar as Alias; def x = 1",
+        "@Library('shared') _; sh 'outside'", "@Other('shared') _",
+        "@Library() _", "import foo.", "import foo.Bar()", "import foo.Bar as",
+        "import static", "import", "'import' foo.Bar", "import foo.'Bar'",
+    ])
+    def test_headers_do_not_hide_other_statements(self, prefix):
+        result = validate_pipeline_syntax(prefix + "\n" + self.pipeline)
+        assert not result.is_valid
+        assert result.errors
+
+    @pytest.mark.parametrize("suffix", ["import foo.Bar", "@Library('lib') _", pipeline])
+    def test_headers_only_precede_a_single_pipeline(self, suffix):
+        result = validate_pipeline_syntax("import foo.Bar\n" + self.pipeline + "\n" + suffix)
+        assert not result.is_valid
+
+    @pytest.mark.parametrize("section", [
+        "failFast(false); parallel { stage('Child') { steps {} } }",
+        "failFast true; parallel { stage('Child') { steps { echo 'ok' } } }",
+        "parallel { stage('Child') { steps { echo 'ok' } } } failFast false",
+        "matrix { failFast true; axes {} stages { stage('Child') { steps {} } } }",
+        "failFast true; matrix { axes {} stages { stage('Child') { steps {} } } }",
+    ])
+    def test_fail_fast_in_concurrent_sections(self, section):
+        result = validate_pipeline_syntax(self.pipeline.replace("steps { echo 'ok' }", section))
+        assert result.is_valid, result.errors
+        assert result.stages == ["Build", "Child"]
+
+    @pytest.mark.parametrize("directive", [
+        "failFast", "failFast()", "failFast(true, false)", "failFast 'true'",
+        "failFast 1", "failFast {}", "failFast maybe",
+        "failFast true; failFast false", "failFast true; sh 'wrong'",
+    ])
+    def test_invalid_fail_fast_does_not_swallow_the_next_section(self, directive):
+        section = directive + " parallel { stage('Child') { steps {} } }"
+        result = validate_pipeline_syntax(self.pipeline.replace("steps { echo 'ok' }", section))
+        assert not result.is_valid
+        assert result.stages == ["Build", "Child"]
+
+    @pytest.mark.parametrize("target", ["agent any", "steps { echo 'ok' }"])
+    def test_fail_fast_rejected_outside_concurrent_sections(self, target):
+        script = self.pipeline.replace(target, "failFast true; " + target)
+        assert not validate_pipeline_syntax(script).is_valid
+
+    @pytest.mark.parametrize("name", [
+        '"${params.STAGE}"', '"Test $platform"', '"""Build ${env.BRANCH}"""',
+        '"${choose(1, 2)}"', '/Build $job/', '$/Build ${env.JOB_NAME}/$',
+    ])
+    def test_computed_stage_keeps_literal_children_in_order(self, name):
+        result = validate_pipeline_syntax("""
+        pipeline { agent any; stages {
+            stage('Before') { steps {} }
+            stage(NAME) { stages { stage('Child') { steps {} } } }
+            stage('After') { steps {} }
+        } }
+        """.replace("NAME", name))
+        assert result.is_valid, result.errors
+        assert result.stages == ["Before", "Child", "After"]
+
+    def test_computed_name_still_checks_body(self):
+        script = 'pipeline { agent any; stages { stage("$name") { sh "bad" } } }'
+        result = validate_pipeline_syntax(script)
+        assert not result.is_valid
+        assert any("unexpected section" in error for error in result.errors)
+
+    @pytest.mark.parametrize("entry", [
+        "always", "typo", "failure()", "success; failure {}", "cleanup;", "/* empty */",
+        "failure /* missing body */ success {}", "always {} ; unknown", ";;",
+    ])
+    def test_bodiless_post_entries(self, entry):
+        result = validate_pipeline_syntax(self.pipeline[:-1] + "post { " + entry + " } }")
+        assert not result.is_valid
+        assert any("post" in error and "body" in error for error in result.errors)
+
+    @pytest.mark.parametrize("section", [
+        "steps {} post { always {} ; typo }",
+        "matrix { stages { stage('Cell') { steps {} } } post { success } }",
+    ])
+    def test_bodiless_nested_post_entries(self, section):
+        result = validate_pipeline_syntax(self.pipeline.replace("steps { echo 'ok' }", section))
+        assert not result.is_valid
+        assert any("post" in error and "body" in error for error in result.errors)
+
+    def test_post_reports_each_missing_body_without_scanning_nested_steps(self):
+        script = self.pipeline[:-1] + """
+            post {
+                success;
+                failure() { script { echo 'always'; retry(2) { sh 'test' } } }
+                typo
+                custom { echo 'ok' }
+            }
+        }
+        """
+        result = validate_pipeline_syntax(script)
+        assert not result.is_valid
+        assert len(result.errors) == 2
+        assert "'success'" in result.errors[0]
+        assert "'typo'" in result.errors[1]
+        assert len(result.warnings) == 1
+        assert "'custom'" in result.warnings[0]

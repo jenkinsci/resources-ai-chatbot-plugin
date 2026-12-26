@@ -272,17 +272,89 @@ def _directive_blocks(
             yield token.value, body.children
 
 
-def _literal_stage_name(args: _Token | None) -> str | None:
-    if args and len(args.children) == 1 and args.children[0].kind == "string":
-        return args.children[0].value
+def _stage_name(args: _Token | None) -> _Token | None:
+    """Keep GStrings opaque. Only literal names can be listed without running Groovy."""
+    if not args or len(args.children) != 1:
+        return None
+    name = args.children[0]
+    if name.kind == "interpolated" or (name.kind == "string" and name.value.strip()):
+        return name
     return None
+
+
+def _matches(tokens: list[_Token], index: int, kind: str, value: str | None = None) -> bool:
+    """Match syntax by token kind as well as value so quoted keywords stay opaque."""
+    return index < len(tokens) and tokens[index].kind == kind and (
+        value is None or tokens[index].value == value
+    )
+
+
+def _import_end(tokens: list[_Token], index: int) -> int | None:
+    """Read one import path, including optional static, wildcard, or alias syntax."""
+    if _matches(tokens, index, "identifier", "static"):
+        index += 1
+    if not _matches(tokens, index, "identifier"):
+        return None
+    index += 1
+    while _matches(tokens, index, "symbol", "."):
+        if _matches(tokens, index + 1, "symbol", "*"):
+            return index + 2
+        if not _matches(tokens, index + 1, "identifier"):
+            return None
+        index += 2
+    if _matches(tokens, index, "identifier", "as"):
+        return index + 2 if _matches(tokens, index + 1, "identifier") else None
+    return index
+
+
+def _valid_headers(tokens: list[_Token]) -> bool:
+    """Consume only import declarations and shared-library annotations before pipeline."""
+    index = 0
+    while index < len(tokens):
+        if _is_separator(tokens[index]):
+            index += 1
+        elif _matches(tokens, index, "identifier", "import"):
+            end = _import_end(tokens, index + 1)
+            if end is None:
+                return False
+            index = end
+        elif _matches(tokens, index, "symbol", "@") and _matches(
+            tokens, index + 1, "identifier", "Library"
+        ):
+            args = _following_group(tokens, index + 2, "(")
+            if not args or not args.children:
+                return False
+            index += 3
+            if _matches(tokens, index, "identifier", "_"):
+                index += 1
+        else:
+            return False
+    return True
 
 
 def _check_post(tokens: list[_Token], result: PipelineValidationResult) -> bool:
     found = False
     for _, conditions in _directive_blocks(tokens, {"post"}):
         found = True
-        for name, _ in _directive_blocks(conditions):
+        if all(_is_separator(token) for token in conditions):
+            result.errors.append("A post block requires at least one condition with a body.")
+        index = 0
+        while index < len(conditions):
+            condition = conditions[index]
+            index += 1
+            if _is_separator(condition):
+                continue
+            name = condition.value
+            if condition.kind != "identifier":
+                result.errors.append("Expected a post-condition name followed by a body.")
+                break
+            args = _following_group(conditions, index, "(")
+            if args and not args.children:
+                index += 1
+            if not _following_group(conditions, index, "{"):
+                result.errors.append(f"Expected a body for post-condition '{name}'.")
+                continue
+            index += 1
             if name not in POST_CONDITIONS:
                 supported = ", ".join(sorted(POST_CONDITIONS))
                 result.warnings.append(
@@ -291,8 +363,19 @@ def _check_post(tokens: list[_Token], result: PipelineValidationResult) -> bool:
     return found
 
 
+def _fail_fast_value(tokens: list[_Token], index: int) -> bool:
+    """Accept a boolean directive, never a quoted boolean or a closure."""
+    args = _following_group(tokens, index, "(")
+    if args:
+        if len(args.children) != 1:
+            return False
+        tokens, index = args.children, 0
+    return _matches(tokens, index, "identifier") and tokens[index].value in {"true", "false"}
+
+
 def _check_sections(
     tokens: list[_Token], label: str, allowed: frozenset[str], result: PipelineValidationResult,
+    *, concurrent: bool = False,
 ) -> None:
     """Consume only direct directives, leaving steps and plugin-specific contents opaque."""
     seen = set()
@@ -305,27 +388,31 @@ def _check_sections(
         if token.kind == "identifier" and token.value == "agent":
             index += 1 + bool(_agent_argument(tokens, index + 1))
             continue
-        if (
+        if concurrent and _matches(tokens, index, "identifier", "failFast"):
+            if not _fail_fast_value(tokens, index + 1):
+                result.errors.append(f"{label} requires 'failFast true' or 'failFast false'.")
+                break
+        elif not (
             token.kind == "identifier" and token.value in allowed
             and _following_group(tokens, index + 1, "{")
         ):
-            if token.value in seen:
-                result.errors.append(f"{label} contains duplicate '{token.value}' sections.")
-            seen.add(token.value)
-            index += 2
-            continue
-        result.errors.append(
-            f"{label} has an unexpected section '{token.value}'. Put build steps in 'steps'."
-        )
-        break
+            result.errors.append(
+                f"{label} has an unexpected section '{token.value}'. Put build steps in 'steps'."
+            )
+            break
+        if token.value in seen:
+            result.errors.append(f"{label} contains duplicate '{token.value}' sections.")
+        seen.add(token.value)
+        index += 2
 
 
 def _check_stage_sections(
     tokens: list[_Token], label: str, result: PipelineValidationResult,
 ) -> list[list[_Token]]:
     _check_agents(tokens, label, result)
-    _check_sections(tokens, label, _STAGE_BLOCKS, result)
     sections = list(_directive_blocks(tokens, STAGE_SECTIONS))
+    concurrent = any(name in {"parallel", "matrix"} for name, _ in sections)
+    _check_sections(tokens, label, _STAGE_BLOCKS, result, concurrent=concurrent)
     if not sections:
         result.errors.append(
             f"{label} is missing a 'steps {{ ... }}', stages, parallel, or matrix block."
@@ -342,7 +429,7 @@ def _check_stage_sections(
             nested.append(contents)
         elif section == "matrix":
             _check_agents(contents, "Matrix", result)
-            _check_sections(contents, "Matrix", _MATRIX_BLOCKS, result)
+            _check_sections(contents, "Matrix", _MATRIX_BLOCKS, result, concurrent=True)
             _check_post(contents, result)
             matrix_stages = list(_directive_blocks(contents, {"stages"}))
             if not matrix_stages:
@@ -390,7 +477,7 @@ def _check_agents(
 
 def _read_stages(
     tokens: list[_Token], result: PipelineValidationResult,
-) -> Iterator[tuple[_Token, str, _Token]]:
+) -> Iterator[tuple[_Token, str | None, _Token]]:
     index = 0
     if not any(not _is_separator(token) for token in tokens):
         result.errors.append("The stages section must contain at least one stage with a body.")
@@ -408,13 +495,13 @@ def _read_stages(
         body = _following_group(tokens, index, "{")
         if body is not None:
             index += 1
-        name = _literal_stage_name(args)
-        if name is None or not name.strip():
-            result.errors.append("A stage requires exactly one nonempty literal string name.")
+        name = _stage_name(args)
+        if name is None:
+            result.errors.append("A stage requires exactly one nonempty string name.")
         if body is None:
             result.errors.append("A stage requires a body.")
-        if name and name.strip() and body is not None:
-            yield stage, name, body
+        elif name is not None:
+            yield stage, name.value if name.kind == "string" else None, body
 
 
 def _check_declarative(tokens: list[_Token], result: PipelineValidationResult) -> None:
@@ -433,8 +520,10 @@ def _check_declarative(tokens: list[_Token], result: PipelineValidationResult) -
     stage_names = []
     while stage_groups:
         for stage, name, body in _read_stages(stage_groups.pop(), result):
-            stage_names.append((stage.offset, name))
-            stage_groups.extend(_check_stage_sections(body.children, f"Stage '{name}'", result))
+            if name is not None:
+                stage_names.append((stage.offset, name))
+            label = f"Stage '{name}'" if name is not None else "Stage"
+            stage_groups.extend(_check_stage_sections(body.children, label, result))
 
     result.stages = [name for _, name in sorted(stage_names)]
 
@@ -448,8 +537,8 @@ def _find_scripted(tokens: list[_Token]) -> tuple[bool, list[str]]:
         for token, args, body in _calls(scope, {"node", "stage"}):
             if token.value == "node":
                 has_node = has_node or body is not None
-            elif (name := _literal_stage_name(args)) is not None:
-                stages.append((token.offset, name))
+            elif (name := _stage_name(args)) is not None and name.kind == "string":
+                stages.append((token.offset, name.value))
         scopes.extend(token.children for token in scope if token.children)
     return has_node, [name for _, name in sorted(stages)]
 
@@ -469,9 +558,9 @@ def validate_pipeline_syntax(pipeline_script: str) -> PipelineValidationResult:
         result = PipelineValidationResult(error is None, "declarative")
         if error is None:
             header, body = declarative
-            if any(
-                token is not header and token is not body and not _is_separator(token)
-                for token in tokens
+            index = tokens.index(header)
+            if not _valid_headers(tokens[:index]) or any(
+                not _is_separator(token) for token in tokens[index + 2:]
             ):
                 result.errors.append(
                     "Expected a single 'pipeline' block with no other top-level code."
