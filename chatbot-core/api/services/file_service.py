@@ -316,7 +316,8 @@ def process_text_file(content: bytes, filename: str) -> str:
         FileProcessingError: If the file cannot be decoded.
     """
     # UTF-16 only with a BOM; otherwise any even-length bytes decode as it.
-    encodings = ["utf-8", "cp1252", "latin-1"]
+    # utf-8-sig drops a leading UTF-8 BOM.
+    encodings = ["utf-8-sig", "cp1252", "latin-1"]
     if content.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
         encodings.insert(1, "utf-16")
 

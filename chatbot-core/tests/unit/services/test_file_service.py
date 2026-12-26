@@ -254,6 +254,11 @@ class TestProcessTextFile:
         content = bom + "Hello, 世界".encode(codec)
         assert process_text_file(content, "test.txt") == "Hello, 世界"
 
+    def test_strips_utf8_bom(self):
+        """Test that a leading UTF-8 BOM is not kept in the text."""
+        content = codecs.BOM_UTF8 + "echo hi".encode("utf-8")
+        assert process_text_file(content, "test.bat") == "echo hi"
+
     def test_truncates_long_content(self):
         """Test that long content is truncated."""
         content = ("x" * (MAX_TEXT_CONTENT_LENGTH + 100)).encode("utf-8")
