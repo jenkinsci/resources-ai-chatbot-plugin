@@ -129,3 +129,32 @@ def test_is_pasted_build_log_ignores_one_line_question():
 def test_is_pasted_build_log_ignores_text_without_markers():
     """Multi-line text with no failure marker is not a log."""
     assert not is_pasted_build_log("How do I\nconfigure a\nmultibranch pipeline?")
+
+
+def test_colored_maven_marker_is_detected_without_changing_the_log():
+    """Maven colors the text inside the square brackets."""
+    error = "[\x1b[1;31mERROR\x1b[0m] Compilation failure"
+    log = "\n".join(["building", error, "cleanup"])
+    assert is_pasted_build_log(log)
+    assert extract_relevant_log_lines(log, context_before=0, context_after=0) == f"2: {error}"
+
+
+def test_colored_failure_footer_is_detected():
+    """Color codes surrounding the failure footer should not hide it."""
+    assert is_pasted_build_log("building\ncleanup\n\x1b[31mFinished: FAILURE\x1b[0m")
+
+
+def test_colored_footer_is_kept_after_omitted_lines():
+    """Keep the original wrapper and footer even outside the error context."""
+    wrapper = "\x1b[31mERROR: script returned exit code 1\x1b[0m"
+    footer = "\x1b[31mFinished: FAILURE\x1b[0m"
+    log = "\n".join(["[ERROR] failed", "cleanup", wrapper, footer])
+
+    assert extract_relevant_log_lines(log, context_before=0, context_after=0) == "\n".join(
+        [
+            "1: [ERROR] failed",
+            "[... unrelated log lines omitted ...]",
+            f"3: {wrapper}",
+            f"4: {footer}",
+        ]
+    )
