@@ -340,7 +340,10 @@ def process_text_file(content: bytes, filename: str) -> str:
             "File '%s' content truncated from %d to %d characters",
             filename, len(text_content), MAX_TEXT_CONTENT_LENGTH
         )
-        text_content = text_content[:MAX_TEXT_CONTENT_LENGTH] + "\n... [truncated]"
+        if get_file_extension(filename) == ".log":
+            text_content = "[truncated] ...\n" + text_content[-MAX_TEXT_CONTENT_LENGTH:]
+        else:
+            text_content = text_content[:MAX_TEXT_CONTENT_LENGTH] + "\n... [truncated]"
 
     return text_content
 
