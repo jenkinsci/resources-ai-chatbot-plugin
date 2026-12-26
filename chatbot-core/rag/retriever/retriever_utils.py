@@ -24,7 +24,7 @@ def load_vector_index(logger, source_name):
         logger.warning("No source name provided. Returning empty results.")
         return [], []
     index_path = os.path.join(VECTOR_STORE_DIR, f"{source_name}_index.idx")
-    metadata_path = os.path.join(VECTOR_STORE_DIR, f"{source_name}_metadata.pkl")
+    metadata_path = os.path.join(VECTOR_STORE_DIR, f"{source_name}_metadata.json")
 
     index = load_faiss_index(index_path, logger)
     metadata = load_metadata(metadata_path, logger)
@@ -66,7 +66,10 @@ def search_index(query_vector, index, metadata, logger, top_k):
 
     for i in range(len(indices[0])):
         idx = indices[0][i]
-        if idx < len(metadata):
+        if idx == -1:
+            # FAISS pads the result when fewer than top_k neighbors exist.
+            continue
+        if 0 <= idx < len(metadata):
             results.append({
                 "metadata": metadata[idx],
                 "score": float(distances[0][i])
