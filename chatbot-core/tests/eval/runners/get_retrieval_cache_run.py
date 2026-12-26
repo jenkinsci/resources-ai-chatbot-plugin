@@ -16,10 +16,14 @@ def default_artifact_name() -> str:
     """
     Build the default cache artifact name.
 
+    The suffix identifies the metadata format. Change it here and in
+    build-retrieval-cache.yml whenever the stored layout changes, so branches
+    never reuse a cache their retriever cannot read.
+
     Returns:
         str: Stable retrieval cache artifact name.
     """
-    return "retrieval-vector-database"
+    return "retrieval-vector-database-json"
 
 
 def github_api_get(path: str, token: str) -> dict[str, Any]:
