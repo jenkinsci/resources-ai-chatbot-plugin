@@ -12,7 +12,8 @@ OUTPUT_JSON_PATH = os.path.join(SCRIPT_DIR, "..", "..", "raw", "stack_overflow_t
 
 def convert_stack_threads():
     """Read CSV thread data and export it as a structured JSON file."""
-    df = pd.read_csv(THREADS_CSV_PATH)
+    # The chunker skips empty bodies. Preserve literal text such as "NA" too.
+    df = pd.read_csv(THREADS_CSV_PATH, keep_default_na=False)
 
     data = df.to_dict(orient="records")
 
