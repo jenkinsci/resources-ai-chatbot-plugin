@@ -2,6 +2,9 @@ import { type ChatSession, isChatSession } from "../model/ChatSession";
 
 const REMEMBERED_CHATS_KEY = "chatbot-remembered-chats";
 
+/** Each remembered chat is fetched when the chats are restored. */
+export const MAX_REMEMBERED_CHATS = 20;
+
 /**
  * What is kept of a chat after the tab is closed. The messages are not stored
  * in the browser, they are loaded from the backend.
@@ -40,9 +43,15 @@ const saveRememberedChats = (chats: RememberedChat[]) => {
 
 /**
  * Remembers a chat, so that it can be restored after the tab is closed.
+ * Only the most recent chats are kept.
  */
 export const rememberChat = ({ id, createdAt }: RememberedChat) =>
-  saveRememberedChats([{ id, createdAt }, ...loadRememberedChats()]);
+  saveRememberedChats(
+    [
+      { id, createdAt },
+      ...loadRememberedChats().filter((chat) => chat.id !== id),
+    ].slice(0, MAX_REMEMBERED_CHATS),
+  );
 
 /**
  * Forgets a chat that was deleted or that the backend no longer has.

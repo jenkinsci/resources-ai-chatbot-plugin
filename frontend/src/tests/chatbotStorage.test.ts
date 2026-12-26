@@ -3,6 +3,7 @@ import {
   loadChatbotLastSessionId,
   forgetChat,
   loadRememberedChats,
+  MAX_REMEMBERED_CHATS,
   rememberChat,
 } from "../utils/chatbotStorage";
 import { type ChatSession } from "../model/ChatSession";
@@ -139,6 +140,28 @@ describe("storageUtils", () => {
       expect(loadRememberedChats()).toEqual([
         { id: "session-2", createdAt: mockSessions[1].createdAt },
         { id: "session-1", createdAt: mockSessions[0].createdAt },
+      ]);
+    });
+
+    it("drops the oldest chats beyond the limit", () => {
+      for (let i = 1; i <= MAX_REMEMBERED_CHATS + 2; i++) {
+        rememberChat({ id: `chat-${i}`, createdAt: "2024-01-01T00:00:00Z" });
+      }
+
+      const ids = loadRememberedChats().map(({ id }) => id);
+      expect(ids).toHaveLength(MAX_REMEMBERED_CHATS);
+      expect(ids[0]).toBe(`chat-${MAX_REMEMBERED_CHATS + 2}`);
+      expect(ids[ids.length - 1]).toBe("chat-3");
+    });
+
+    it("remembers a chat only once, as the newest", () => {
+      rememberChat(mockSessions[0]);
+      rememberChat(mockSessions[1]);
+      rememberChat(mockSessions[0]);
+
+      expect(loadRememberedChats().map(({ id }) => id)).toEqual([
+        "session-1",
+        "session-2",
       ]);
     });
 
