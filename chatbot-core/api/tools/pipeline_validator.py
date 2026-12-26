@@ -10,10 +10,19 @@ POST_CONDITIONS = frozenset({
     "unstable", "unsuccessful", "cleanup",
 })
 STAGE_SECTIONS = frozenset({"steps", "stages", "parallel", "matrix"})
+_STAGE_BLOCKS = STAGE_SECTIONS | {"environment", "input", "options", "post", "tools", "when"}
+_PIPELINE_BLOCKS = frozenset({
+    "stages", "post", "environment", "options", "parameters", "triggers", "tools", "libraries",
+})
+_MATRIX_BLOCKS = (_STAGE_BLOCKS - STAGE_SECTIONS) | {"axes", "excludes", "stages"}
+_SIMPLE_AGENTS = frozenset({"any", "none"})
 
 _OPENERS = {"{": "}", "(": ")", "[": "]", "${": "}"}
 _CLOSERS = frozenset(_OPENERS.values())
-_EXPRESSION_PREFIXES = frozenset({"=", "~", ",", ":", "?", ";", "return"})
+_EXPRESSION_PREFIXES = frozenset("=~,:?;+-*/%&|^!<>") | {"return", "throw", "case", "in"}
+_SLASHY_COMMANDS = frozenset({
+    "echo", "sh", "bat", "powershell", "pwsh", "error", "print", "println",
+})
 _IDENTIFIER = re.compile(r"[^\W\d][\w$]*|\$[\w$]*")
 _NUMBER = re.compile(r"\d[\w.]*")
 _NEWLINE = re.compile(r"\r\n|\r|\n")
@@ -164,15 +173,32 @@ class _Tokenizer:  # pylint: disable=too-few-public-methods
         if self.source.startswith("$/", self.offset):
             return "$/"
         if char == "/" and not self.source.startswith("/=", self.offset):
-            # A division operator follows a value. Treat slash as a string
-            # opener only where the surrounding tokens clearly expect a value.
             previous = frame.tokens[-1] if frame.tokens else None
             if previous is None or (
                 previous.kind in ("symbol", "identifier")
                 and previous.value in _EXPRESSION_PREFIXES
-            ):
+            ) or self._starts_slashy_command_argument(frame.tokens):
                 return "/"
         return None
+
+    def _starts_slashy_command_argument(self, tokens: list[_Token]) -> bool:
+        """Recognize common Jenkins and Groovy commands at statement boundaries."""
+        command = tokens[-1] if tokens else None
+        if (
+            not command or command.kind != "identifier" or command.value not in _SLASHY_COMMANDS
+            or command.offset + len(command.value) == self.offset
+            or _NEWLINE.search(self.source, command.offset, self.offset)
+        ):
+            return False
+        if len(tokens) == 1:
+            return True
+        before = tokens[-2]
+        if before.kind == "group" and before.value == "(" and len(tokens) >= 3:
+            if tokens[-3].value in {"if", "while", "for"}:
+                return True
+        return _is_separator(before) or before.value == "else" or bool(
+            _NEWLINE.search(self.source, before.offset, command.offset)
+        )
 
     def _read_string(self, frame: _String) -> str | None:
         start = self.offset
@@ -192,7 +218,8 @@ class _Tokenizer:  # pylint: disable=too-few-public-methods
         elif frame.opener == "$/" and char == "$" and next_char in ("$", "/"):
             self.offset += 2
         elif char == "\\" and (
-            frame.opener not in ("/", "$/") or (frame.opener == "/" and next_char == "/")
+            frame.opener not in ("/", "$/")
+            or (frame.opener == "/" and next_char == "/")
         ):
             self.offset += 3 if self.source.startswith("\r\n", start + 1) else 2
         elif frame.opener in _INTERPOLATING and char == "$" and next_char == "{":
@@ -215,6 +242,10 @@ def _following_group(tokens: list[_Token], index: int, opener: str) -> _Token | 
         if token.kind == "group" and token.value == opener:
             return token
     return None
+
+
+def _is_separator(token: _Token) -> bool:
+    return token.kind == "symbol" and token.value == ";"
 
 
 def _calls(
@@ -260,9 +291,40 @@ def _check_post(tokens: list[_Token], result: PipelineValidationResult) -> bool:
     return found
 
 
+def _check_sections(
+    tokens: list[_Token], label: str, allowed: frozenset[str], result: PipelineValidationResult,
+) -> None:
+    """Consume only direct directives, leaving steps and plugin-specific contents opaque."""
+    seen = set()
+    index = 0
+    while index < len(tokens):
+        token = tokens[index]
+        if _is_separator(token):
+            index += 1
+            continue
+        if token.kind == "identifier" and token.value == "agent":
+            index += 1 + bool(_agent_argument(tokens, index + 1))
+            continue
+        if (
+            token.kind == "identifier" and token.value in allowed
+            and _following_group(tokens, index + 1, "{")
+        ):
+            if token.value in seen:
+                result.errors.append(f"{label} contains duplicate '{token.value}' sections.")
+            seen.add(token.value)
+            index += 2
+            continue
+        result.errors.append(
+            f"{label} has an unexpected section '{token.value}'. Put build steps in 'steps'."
+        )
+        break
+
+
 def _check_stage_sections(
     tokens: list[_Token], label: str, result: PipelineValidationResult,
 ) -> list[list[_Token]]:
+    _check_agents(tokens, label, result)
+    _check_sections(tokens, label, _STAGE_BLOCKS, result)
     sections = list(_directive_blocks(tokens, STAGE_SECTIONS))
     if not sections:
         result.errors.append(
@@ -279,6 +341,8 @@ def _check_stage_sections(
         if section in ("stages", "parallel"):
             nested.append(contents)
         elif section == "matrix":
+            _check_agents(contents, "Matrix", result)
+            _check_sections(contents, "Matrix", _MATRIX_BLOCKS, result)
             _check_post(contents, result)
             matrix_stages = list(_directive_blocks(contents, {"stages"}))
             if not matrix_stages:
@@ -287,21 +351,76 @@ def _check_stage_sections(
     return nested
 
 
-def _has_agent(tokens: list[_Token]) -> bool:
-    return any(
-        directive.kind == "identifier" and directive.value == "agent" and (
-            value.kind == "identifier" or (value.kind == "group" and value.value == "{")
-        )
-        for directive, value in zip(tokens, tokens[1:])
-    )
+def _agent_argument(tokens: list[_Token], index: int) -> _Token | None:
+    block = _following_group(tokens, index, "{")
+    if block is not None:
+        return block
+    if index < len(tokens):
+        value = tokens[index]
+        if value.kind == "identifier" and value.value in _SIMPLE_AGENTS:
+            return value
+    return None
 
 
-def _check_declarative(tokens: list[_Token], result: PipelineValidationResult) -> None:
-    if not _has_agent(tokens):
+def _check_agents(
+    tokens: list[_Token], label: str, result: PipelineValidationResult, *, required: bool = False,
+) -> None:
+    agents = [
+        _agent_argument(tokens, index + 1)
+        for index, token in enumerate(tokens)
+        if token.kind == "identifier" and token.value == "agent"
+    ]
+    if required and not agents:
         result.errors.append(
             "Missing required 'agent' directive (e.g. 'agent any' or 'agent none')."
         )
+    if len(agents) > 1:
+        result.errors.append(f"{label} contains duplicate 'agent' directives.")
+    if any(
+        agent is None or (
+            agent.kind == "group"
+            and not any(child.kind == "identifier" for child in agent.children)
+        )
+        for agent in agents
+    ):
+        result.errors.append(
+            f"{label} has an invalid 'agent' directive. Use 'any', 'none', or a nonempty block."
+        )
 
+
+def _read_stages(
+    tokens: list[_Token], result: PipelineValidationResult,
+) -> Iterator[tuple[_Token, str, _Token]]:
+    index = 0
+    if not any(not _is_separator(token) for token in tokens):
+        result.errors.append("The stages section must contain at least one stage with a body.")
+    while index < len(tokens):
+        stage = tokens[index]
+        index += 1
+        if _is_separator(stage):
+            continue
+        if stage.kind != "identifier" or stage.value != "stage":
+            result.errors.append("Expected a stage declaration inside stages or parallel.")
+            break
+        args = _following_group(tokens, index, "(")
+        if args is not None:
+            index += 1
+        body = _following_group(tokens, index, "{")
+        if body is not None:
+            index += 1
+        name = _literal_stage_name(args)
+        if name is None or not name.strip():
+            result.errors.append("A stage requires exactly one nonempty literal string name.")
+        if body is None:
+            result.errors.append("A stage requires a body.")
+        if name and name.strip() and body is not None:
+            yield stage, name, body
+
+
+def _check_declarative(tokens: list[_Token], result: PipelineValidationResult) -> None:
+    _check_agents(tokens, "Pipeline", result, required=True)
+
+    _check_sections(tokens, "Pipeline", _PIPELINE_BLOCKS, result)
     stage_groups = [body for _, body in _directive_blocks(tokens, {"stages"})]
     if not stage_groups:
         result.errors.append("Missing required 'stages' block.")
@@ -313,19 +432,9 @@ def _check_declarative(tokens: list[_Token], result: PipelineValidationResult) -
 
     stage_names = []
     while stage_groups:
-        real_stages = [
-            (stage, args, body)
-            for stage, args, body in _calls(stage_groups.pop(), {"stage"})
-            if args and body
-        ]
-        if not real_stages:
-            result.errors.append("The stages section must contain at least one stage with a body.")
-        for stage, args, body in real_stages:
-            name = _literal_stage_name(args)
-            if name is not None:
-                stage_names.append((stage.offset, name))
-            label = f"Stage '{name}'" if name is not None else "Stage"
-            stage_groups.extend(_check_stage_sections(body.children, label, result))
+        for stage, name, body in _read_stages(stage_groups.pop(), result):
+            stage_names.append((stage.offset, name))
+            stage_groups.extend(_check_stage_sections(body.children, f"Stage '{name}'", result))
 
     result.stages = [name for _, name in sorted(stage_names)]
 
@@ -351,11 +460,23 @@ def validate_pipeline_syntax(pipeline_script: str) -> PipelineValidationResult:
         return PipelineValidationResult(False, "unknown", errors=["Pipeline script is empty."])
 
     tokens, error = _Tokenizer(pipeline_script).scan()
-    declarative = next(_directive_blocks(tokens, {"pipeline"}), None)
+    declarative = next(
+        ((token, body) for token, args, body in _calls(tokens, {"pipeline"})
+         if args is None and body is not None),
+        None,
+    )
     if declarative is not None:
         result = PipelineValidationResult(error is None, "declarative")
         if error is None:
-            _check_declarative(declarative[1], result)
+            header, body = declarative
+            if any(
+                token is not header and token is not body and not _is_separator(token)
+                for token in tokens
+            ):
+                result.errors.append(
+                    "Expected a single 'pipeline' block with no other top-level code."
+                )
+            _check_declarative(body.children, result)
     else:
         scripted, stages = _find_scripted(tokens)
         if scripted:

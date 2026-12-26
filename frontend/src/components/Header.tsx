@@ -7,14 +7,8 @@ import {
 } from "../utils/exportchat";
 import type { Message } from "../model/Message";
 import { type Ref, useEffect, useRef, useState } from "react";
-import {
-  Download,
-  Trash2,
-  FileText,
-  FileCode,
-  PanelLeft,
-  X,
-} from "lucide-react";
+import { Download, Trash2, FileText, FileCode } from "lucide-react";
+import { AssistantIcon } from "./AssistantIcon";
 
 const exportFormats = [
   {
@@ -40,6 +34,8 @@ export interface HeaderProps {
   openSideBar: () => void;
   isSidebarOpen?: boolean;
   onClose?: () => void;
+  theme?: "light" | "dark";
+  onToggleTheme?: () => void;
   sidebarButtonRef?: Ref<HTMLButtonElement>;
   messages: Message[];
 }
@@ -59,6 +55,8 @@ export const Header = ({
   sidebarButtonRef,
   isSidebarOpen = false,
   onClose,
+  theme = "light",
+  onToggleTheme,
   messages,
 }: HeaderProps) => {
   const [showExportMenu, setShowExportMenu] = useState(false);
@@ -126,9 +124,9 @@ export const Header = ({
         aria-controls={isSidebarOpen ? "chatbot-history" : undefined}
         title="Chat history"
       >
-        <PanelLeft size={17} aria-hidden="true" />
+        <AssistantIcon name="menu" />
       </button>
-      <h2 className="chatbot-heading">{getChatbotText("title")}</h2>
+      <h2 className="chatbot-sr-only">{getChatbotText("title")}</h2>
       <span
         className="chatbot-connection"
         onMouseEnter={() => setShowBackendStatusTooltip(true)}
@@ -233,6 +231,18 @@ export const Header = ({
             </button>
           </div>
         )}
+        {onToggleTheme && (
+          <button
+            type="button"
+            className="chatbot-icon-button chatbot-theme-button"
+            onClick={onToggleTheme}
+            aria-label="Toggle theme"
+            aria-pressed={theme === "dark"}
+            title="Toggle theme"
+          >
+            <AssistantIcon name={theme === "dark" ? "moon" : "sun"} />
+          </button>
+        )}
         {onClose && (
           <button
             type="button"
@@ -241,7 +251,7 @@ export const Header = ({
             aria-label="Close assistant"
             title="Close assistant"
           >
-            <X size={17} aria-hidden="true" />
+            <AssistantIcon name="close" />
           </button>
         )}
       </div>

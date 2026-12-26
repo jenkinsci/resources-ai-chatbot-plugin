@@ -11,7 +11,7 @@ export const chatbotStyles = {
   popupTitle: {
     fontSize: "1.125rem",
     fontWeight: "bold",
-    color: "var(--text-color, #1f2937)",
+    color: "var(--chatbot-text)",
     margin: "0 0 8px 0",
     textAlign: "center",
   } as CSSProperties,
@@ -19,7 +19,7 @@ export const chatbotStyles = {
   popupMessage: {
     fontSize: "0.875rem",
     textAlign: "center",
-    color: "var(--text-color, #4b5563)",
+    color: "var(--chatbot-muted)",
     lineHeight: "1.4",
     margin: "0 0 1.25rem 0",
   } as CSSProperties,
@@ -121,7 +121,6 @@ export const chatbotStyles = {
   providerOptionModel: {
     overflow: "hidden",
     color: "var(--chatbot-provider-model)",
-    opacity: 0.56,
     fontSize: "11px",
     fontFamily:
       "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
@@ -181,26 +180,27 @@ export const chatbotStyles = {
   // Code block and pipeline validation styles
   codeBlockContent: {
     margin: 0,
-    padding: "10px 12px",
+    padding: "12px",
     overflowX: "auto",
-    lineHeight: "1.45",
+    lineHeight: "1.5",
     whiteSpace: "pre",
     overflowWrap: "normal",
     backgroundColor: "var(--chatbot-surface)",
     color: "var(--chatbot-text)",
-    fontFamily:
-      'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace',
-    fontSize: "0.825rem",
+    fontFamily: "monospace",
+    fontSize: "0.8rem",
     overflowY: "auto",
     boxSizing: "border-box",
   } as CSSProperties,
 
-  validationBanner: (isValid: boolean): CSSProperties => ({
+  validationBanner: (isValid: boolean, hasWarnings = false): CSSProperties => ({
     padding: "8px 12px",
     borderTop: "1px solid var(--chatbot-border)",
-    borderInlineStart: isValid
-      ? "3px solid var(--success-color, #15803d)"
-      : "3px solid var(--error-color, #b91c1c)",
+    borderInlineStart: !isValid
+      ? "3px solid var(--error-color, #b91c1c)"
+      : hasWarnings
+        ? "3px solid var(--warning-color, #a15c00)"
+        : "3px solid var(--success-color, #15803d)",
     backgroundColor: "var(--chatbot-subtle)",
     color: "var(--chatbot-text)",
     fontSize: "0.8rem",
@@ -218,8 +218,8 @@ export const chatbotStyles = {
     boxSizing: "border-box",
     width:
       "min(320px, calc(100vw - var(--chatbot-edge-left) - var(--chatbot-edge-right)))",
-    backgroundColor: "var(--card-background)",
-    border: "1px solid var(--border-color)",
+    backgroundColor: "var(--chatbot-surface)",
+    border: "1px solid var(--chatbot-border)",
     borderRadius: "0.75rem",
     boxShadow: "0 3px 8px rgba(0, 0, 0, 0.12)",
     padding: "12px",
@@ -236,7 +236,7 @@ export const chatbotStyles = {
     gap: "0.5rem",
     fontWeight: "bold",
     fontSize: "0.9rem",
-    color: "var(--text-color)",
+    color: "var(--chatbot-text)",
   } as CSSProperties,
 
   toastContent: {
@@ -244,11 +244,11 @@ export const chatbotStyles = {
     flexDirection: "column",
     gap: "5px",
     fontSize: "0.85rem",
-    color: "#344054",
+    color: "var(--chatbot-muted)",
   } as CSSProperties,
 
   toastFailureText: {
-    color: "#a4262c",
+    color: "var(--chatbot-text)",
     fontSize: "0.9rem",
     fontWeight: 700,
   } as CSSProperties,
@@ -267,7 +267,7 @@ export const chatbotStyles = {
     gap: "6px",
     minHeight: "36px",
     padding: "8px 14px",
-    backgroundColor: "#0b66d4",
+    backgroundColor: "var(--chatbot-primary)",
     color: "#ffffff",
     border: "1px solid #0958b6",
     borderRadius: "6px",
@@ -278,7 +278,7 @@ export const chatbotStyles = {
 
   toastCancelButton: {
     backgroundColor: "transparent",
-    color: "#667085",
+    color: "var(--chatbot-muted)",
     border: "none",
     borderRadius: "6px",
     padding: "8px 10px",

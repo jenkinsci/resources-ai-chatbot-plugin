@@ -138,4 +138,18 @@ describe("Sidebar component", () => {
 
     expect(screen.getByText(expectedTruncated)).toBeInTheDocument();
   });
+
+  it("renames the chosen session and rejects blank names", () => {
+    const rename = jest.fn();
+    render(
+      <Sidebar {...baseProps} chatList={[exampleChats[1]]} onRename={rename} />,
+    );
+    fireEvent.click(screen.getByTitle("Rename chat"));
+    const title = screen.getByLabelText("Chat title");
+    fireEvent.change(title, { target: { value: "   " } });
+    expect(screen.getByTitle("Save title")).toBeDisabled();
+    fireEvent.change(title, { target: { value: " Build help " } });
+    fireEvent.click(screen.getByTitle("Save title"));
+    expect(rename).toHaveBeenCalledWith("chat-2", "Build help");
+  });
 });

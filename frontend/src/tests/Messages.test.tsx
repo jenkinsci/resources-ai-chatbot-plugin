@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, fireEvent } from "@testing-library/react";
 import { Messages } from "../components/Messages";
 import { type Message } from "../model/Message";
 import { getChatbotText } from "../data/chatbotTexts";
@@ -105,6 +105,58 @@ describe("Messages component", () => {
     ).toEqual(["P", "DIV", "P"]);
   });
 
+  it.each(["c++", "c#", "typescript {1,3} title=example"])(
+    "uses the first token of the fence info string %s",
+    (info) => {
+      render(
+        <Messages
+          messages={[
+            {
+              id: "info-string",
+              sender: "jenkins-bot",
+              text: `Before\n\n\`\`\`${info}\n  example();\n\`\`\`\n\nAfter`,
+            },
+          ]}
+          isLoading={false}
+          loadingStatus={null}
+        />,
+      );
+      expect(screen.getByText(info.split(" ")[0])).toBeInTheDocument();
+      const code = screen.getByLabelText("Code sample");
+      expect(code.textContent).toBe("  example();\n");
+      expect(code).not.toContainElement(screen.getByText("After"));
+    },
+  );
+
+  it.each([
+    ["~~~sh\r\n  echo ok\r\n~~~~", "  echo ok\r\n"],
+    ["> > ```js\n> >   test()\n> > ```", "  test()\n"],
+    ["1. ~~~py\n     print(1)\n   ~~~", "  print(1)\n"],
+    ["```txt\n~~~\n```", "~~~\n"],
+  ])("renders the code in %s without Markdown containers", (text, code) => {
+    render(
+      <Messages
+        messages={[{ id: "sample", sender: "jenkins-bot", text }]}
+        isLoading={false}
+        loadingStatus={null}
+      />,
+    );
+    expect(screen.getByLabelText("Code sample").textContent).toBe(code);
+  });
+
+  it("keeps unfinished tilde fences intact when a different marker arrives", () => {
+    const text = "~~~~sh\necho ok\n~~~\n```";
+    render(
+      <Messages
+        messages={[{ id: "sample", sender: "jenkins-bot", text }]}
+        isLoading
+        loadingStatus={null}
+      />,
+    );
+    expect(screen.queryByLabelText("Code sample")).toBeNull();
+    expect(screen.getByText(/~~~~sh/).textContent).toBe(text);
+  });
+
   it("renders incomplete streamed fences as text until the matching closer arrives", () => {
     const text = "````\n  echo 'hi'\n```\n";
     const message = { id: "stream", sender: "jenkins-bot", text } as const;
@@ -145,6 +197,32 @@ describe("Messages component", () => {
     expect(screen.getByText(/here\./)).toBeInTheDocument();
   });
 
+  it("jumps directly to saved history and animates new messages", () => {
+    const { rerender } = render(
+      <Messages
+        messages={exampleMessages}
+        isLoading={false}
+        loadingStatus={null}
+      />,
+    );
+    expect(
+      window.HTMLElement.prototype.scrollIntoView,
+    ).toHaveBeenLastCalledWith({ behavior: "instant" });
+    rerender(
+      <Messages
+        messages={[
+          ...exampleMessages,
+          { id: "3", sender: "user", text: "Next" },
+        ]}
+        isLoading={false}
+        loadingStatus={null}
+      />,
+    );
+    expect(
+      window.HTMLElement.prototype.scrollIntoView,
+    ).toHaveBeenLastCalledWith({ behavior: "smooth" });
+  });
+
   it("calls scrollIntoView when messages change", () => {
     const { rerender } = render(
       <Messages messages={[]} isLoading={false} loadingStatus={null} />,
@@ -162,5 +240,110 @@ describe("Messages component", () => {
     );
 
     expect(scrollMock).toHaveBeenCalledWith({ behavior: "smooth" });
+  });
+
+  it("edits and retries the corresponding user prompt without changing history", () => {
+    const send = jest.fn();
+    render(
+      <Messages
+        messages={exampleMessages}
+        isLoading={false}
+        loadingStatus={null}
+        onSendPrompt={send}
+      />,
+    );
+    fireEvent.click(screen.getByTitle("Retry"));
+    expect(send).toHaveBeenCalledWith("Hello");
+    fireEvent.click(screen.getByTitle("Edit message"));
+    fireEvent.change(screen.getByLabelText("Edit message"), {
+      target: { value: "  Revised  " },
+    });
+    expect(screen.queryByText("Hello")).toBeNull();
+    expect(screen.getByLabelText("Edit message")).toHaveFocus();
+    fireEvent.click(screen.getByText("Confirm"));
+    expect(send).toHaveBeenLastCalledWith("Revised");
+    expect(screen.getByText("Hello")).toBeInTheDocument();
+  });
+
+  it("does not retry attachments from metadata alone", () => {
+    const file = {
+      filename: "test.log",
+      type: "text" as const,
+      mimeType: "text/plain",
+      size: 2,
+    };
+    render(
+      <Messages
+        messages={[
+          { ...exampleMessages[0], files: [file] },
+          exampleMessages[1],
+        ]}
+        isLoading={false}
+        loadingStatus={null}
+        onSendPrompt={jest.fn()}
+      />,
+    );
+    expect(screen.queryByTitle("Retry")).toBeNull();
+    expect(screen.queryByTitle("Edit message")).toBeNull();
+  });
+
+  it("copies the original response and announces a rejected clipboard write", async () => {
+    const writeText = jest
+      .fn()
+      .mockRejectedValueOnce(new Error("denied"))
+      .mockResolvedValueOnce(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+    render(
+      <Messages
+        messages={[exampleMessages[1]]}
+        isLoading={false}
+        loadingStatus={null}
+      />,
+    );
+    fireEvent.click(screen.getByTitle("Copy message"));
+    expect(
+      await screen.findByText("Could not copy message."),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByTitle("Copy message"));
+    expect(await screen.findByText("Message copied.")).toBeInTheDocument();
+    expect(writeText).toHaveBeenCalledWith("Hi there!");
+  });
+
+  it("renders readable reply text and keeps the raw message available for copying", async () => {
+    const text = "**Build** with `mvn test`";
+    const writeText = jest.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+    render(
+      <Messages
+        messages={[{ ...exampleMessages[1], text }]}
+        isLoading={false}
+        loadingStatus={null}
+      />,
+    );
+    expect(screen.getByText("Build with mvn test")).toBeInTheDocument();
+    fireEvent.click(screen.getByTitle("Copy message"));
+    await screen.findByText("Message copied.");
+    expect(writeText).toHaveBeenCalledWith(text);
+  });
+  it("cancels edits on Escape and submits on Enter without sending during composition", () => {
+    const send = jest.fn();
+    render(
+      <Messages
+        messages={exampleMessages}
+        isLoading={false}
+        loadingStatus={null}
+        onSendPrompt={send}
+      />,
+    );
+    fireEvent.click(screen.getByTitle("Edit message"));
+    const draft = screen.getByLabelText("Edit message");
+    fireEvent.keyDown(draft, { key: "Enter", isComposing: true });
+    fireEvent.keyDown(draft, { key: "Enter", shiftKey: true });
+    fireEvent.keyDown(draft, { key: "Escape" });
+    expect(send).not.toHaveBeenCalled();
+    expect(screen.getByText("Hello")).toBeInTheDocument();
+    fireEvent.click(screen.getByTitle("Edit message"));
+    fireEvent.keyDown(screen.getByLabelText("Edit message"), { key: "Enter" });
+    expect(send).toHaveBeenCalledWith("Hello");
   });
 });

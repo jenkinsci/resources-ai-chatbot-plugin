@@ -5,11 +5,11 @@ import {
   Paperclip,
   Image as ImageIcon,
   File,
-  ArrowUp,
   Square,
   Wrench,
   X,
 } from "lucide-react";
+import { AssistantIcon } from "./AssistantIcon";
 
 /**
  * Props for the Input component.
@@ -31,6 +31,7 @@ export interface InputProps {
   validateFile?: (file: File) => { isValid: boolean; error?: string };
   /** Optional: whether a message is currently being sent */
   isLoading?: boolean;
+  isCreatingChat?: boolean;
   /** Optional: cancel the in-flight message */
   onCancel?: () => void;
   /** Optional: show the build-failure analysis action above the composer */
@@ -55,16 +56,20 @@ export const Input = ({
   enableFileUpload = true,
   validateFile,
   isLoading = false,
+  isCreatingChat = false,
   onCancel,
   showBuildFailureAction = false,
   onAnalyzeBuild,
 }: InputProps) => {
+  const pageName = document.title.replace(/\s+[-–—]\s+Jenkins$/, "");
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const canSend =
+    !isCreatingChat && !isLoading && (input.trim() || attachedFiles.length > 0);
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === "Enter" && !e.shiftKey) {
+    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
-      onSend();
+      if (canSend) onSend();
     }
   };
 
@@ -120,8 +125,6 @@ export const Input = ({
     if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
     return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   };
-
-  const canSend = input.trim() || attachedFiles.length > 0;
 
   return (
     <div className="chatbot-composer-footer">
@@ -202,16 +205,12 @@ export const Input = ({
           />
         )}
 
-        <textarea
-          className="chatbot-composer-textarea"
-          rows={1}
-          value={input}
-          placeholder={getChatbotText("placeholder")}
-          onChange={(e) => setInput(e.target.value)}
-          onKeyDown={handleKeyDown}
-          aria-label="Chat message"
-        />
         <div className="chatbot-composer-actions">
+          {pageName && (
+            <span className="chatbot-page-name" title={pageName}>
+              Page: <strong>{pageName}</strong>
+            </span>
+          )}
           {enableFileUpload && onFilesAttached && (
             <button
               type="button"
@@ -224,6 +223,17 @@ export const Input = ({
             </button>
           )}
           {modelPicker}
+        </div>
+        <div className="chatbot-composer-line">
+          <textarea
+            className="chatbot-composer-textarea"
+            rows={1}
+            value={input}
+            placeholder={getChatbotText("placeholder")}
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={handleKeyDown}
+            aria-label="Chat message"
+          />
           {isLoading && onCancel ? (
             <button
               type="button"
@@ -243,7 +253,7 @@ export const Input = ({
               aria-label="Send"
               title="Send"
             >
-              <ArrowUp size={19} strokeWidth={2.5} />
+              <AssistantIcon name="send" />
             </button>
           )}
         </div>

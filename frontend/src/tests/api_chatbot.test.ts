@@ -135,6 +135,16 @@ describe("chatbotApi", () => {
       });
     });
 
+    it.each(["  \n", null, {}])(
+      "provides visible feedback for an unusable reply %j",
+      async (reply) => {
+        (callChatbotApi as jest.Mock).mockResolvedValueOnce({ reply });
+        expect((await fetchChatbotReply("session-xyz", "Hi")).text).toBe(
+          "Fallback error message",
+        );
+      },
+    );
+
     it("includes the selected hosted provider in the request", async () => {
       (callChatbotApi as jest.Mock).mockResolvedValueOnce({
         reply: "Hosted reply",
@@ -453,6 +463,7 @@ describe("chatbotApi", () => {
         },
         null,
         expect.any(Number),
+        expect.any(Function),
       );
     });
 
@@ -465,7 +476,31 @@ describe("chatbotApi", () => {
         expect.objectContaining({ signal }),
         null,
         expect.any(Number),
+        expect.any(Function),
       );
+    });
+
+    it("recognizes an oversized pipeline from the field-specific 422 response", async () => {
+      jest
+        .mocked(callChatbotApi)
+        .mockImplementationOnce(
+          async (_path, _request, _fallback, _timeout, onHttpError) =>
+            onHttpError?.({
+              status: 422,
+              json: async () => ({
+                detail: [
+                  {
+                    type: "string_too_long",
+                    loc: ["body", "pipeline_content"],
+                    ctx: { max_length: 100_000 },
+                  },
+                ],
+              }),
+            } as Response),
+        );
+      await expect(validatePipeline("node {}")).resolves.toEqual({
+        maxLength: 100_000,
+      });
     });
   });
 });

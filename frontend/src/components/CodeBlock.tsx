@@ -1,5 +1,7 @@
+import { useClipboard } from "./useClipboard";
 import { useEffect, useRef, useState } from "react";
-import { Check, Copy, Download, PlayCircle } from "lucide-react";
+import { AssistantIcon } from "./AssistantIcon";
+import { Download, PlayCircle } from "lucide-react";
 import {
   validatePipeline,
   type PipelineValidationResponse,
@@ -13,6 +15,7 @@ interface CodeBlockProps {
 
 type ValidationState =
   | { status: "checking" | "unavailable" }
+  | { status: "too-large"; maxLength: number }
   | { status: "done"; report: PipelineValidationResponse };
 
 export const CodeBlock = ({ language, code }: CodeBlockProps) => (
@@ -24,13 +27,9 @@ export const CodeBlock = ({ language, code }: CodeBlockProps) => (
 );
 
 const CodeBlockContent = ({ language, code }: CodeBlockProps) => {
-  const [copyStatus, setCopyStatus] = useState<"copied" | "failed" | null>(
-    null,
-  );
+  const { copyStatus, handleCopy } = useClipboard(code);
   const [downloadFailed, setDownloadFailed] = useState(false);
   const [validation, setValidation] = useState<ValidationState | null>(null);
-  const copyTimer = useRef<number | undefined>(undefined);
-  const copyAttempt = useRef(0);
   const validationRequest = useRef<AbortController | null>(null);
 
   const isJenkinsPipeline =
@@ -41,29 +40,9 @@ const CodeBlockContent = ({ language, code }: CodeBlockProps) => {
 
   useEffect(() => {
     return () => {
-      copyAttempt.current += 1;
-      window.clearTimeout(copyTimer.current);
       validationRequest.current?.abort();
     };
   }, []);
-
-  const handleCopy = async () => {
-    const attempt = ++copyAttempt.current;
-    window.clearTimeout(copyTimer.current);
-    setCopyStatus(null);
-
-    try {
-      await navigator.clipboard.writeText(code);
-      if (attempt === copyAttempt.current) {
-        setCopyStatus("copied");
-        copyTimer.current = window.setTimeout(() => setCopyStatus(null), 2000);
-      }
-    } catch {
-      if (attempt === copyAttempt.current) {
-        setCopyStatus("failed");
-      }
-    }
-  };
 
   const handleDownload = () => {
     const link = document.createElement("a");
@@ -101,11 +80,11 @@ const CodeBlockContent = ({ language, code }: CodeBlockProps) => {
 
     try {
       const report = await validatePipeline(code, controller.signal);
-      if (!controller.signal.aborted) {
-        setValidation(
-          report ? { status: "done", report } : { status: "unavailable" },
-        );
-      }
+      if (controller.signal.aborted) return;
+      if (!report) setValidation({ status: "unavailable" });
+      else if ("maxLength" in report)
+        setValidation({ status: "too-large", maxLength: report.maxLength });
+      else setValidation({ status: "done", report });
     } catch {
       if (!controller.signal.aborted) {
         setValidation({ status: "unavailable" });
@@ -131,7 +110,7 @@ const CodeBlockContent = ({ language, code }: CodeBlockProps) => {
                 aria-label="Check Pipeline Structure"
                 title="Check pipeline structure"
               >
-                <PlayCircle size={13} aria-hidden="true" />
+                <PlayCircle size={15} aria-hidden="true" />
                 <span>{validating ? "Checking…" : "Check"}</span>
               </button>
               <button
@@ -154,12 +133,12 @@ const CodeBlockContent = ({ language, code }: CodeBlockProps) => {
           >
             {copyStatus === "copied" ? (
               <>
-                <Check size={15} aria-hidden="true" />
+                <AssistantIcon name="check" size={15} />
                 <span>Copied!</span>
               </>
             ) : (
               <>
-                <Copy size={15} aria-hidden="true" />
+                <AssistantIcon name="copy" size={15} />
                 <span>Copy</span>
               </>
             )}
@@ -197,6 +176,13 @@ const CodeBlockContent = ({ language, code }: CodeBlockProps) => {
             Validation service unavailable. Try again.
           </div>
         )}
+        {validation?.status === "too-large" && (
+          <div style={chatbotStyles.validationBanner(false)}>
+            Jenkinsfile exceeds the{" "}
+            {validation.maxLength.toLocaleString("en-US")}-character limit for
+            structural checks.
+          </div>
+        )}
         {validation?.status === "done" && (
           <ValidationReport report={validation.report} />
         )}
@@ -211,14 +197,19 @@ const ValidationReport = ({
   report: PipelineValidationResponse;
 }) => (
   <div
-    style={chatbotStyles.validationBanner(report.is_valid)}
+    style={chatbotStyles.validationBanner(
+      report.is_valid,
+      report.warnings.length > 0,
+    )}
     data-testid="validation-result"
   >
     <div>
       <strong>
-        {report.is_valid
-          ? "No structural issues found"
-          : "Pipeline structural issues found"}
+        {!report.is_valid
+          ? "Pipeline structural issues found"
+          : report.warnings.length > 0
+            ? "Pipeline structural warnings found"
+            : "No structural issues found"}
       </strong>
     </div>
     <div>

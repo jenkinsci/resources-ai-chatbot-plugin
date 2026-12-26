@@ -13,6 +13,25 @@ describe("Header Component", () => {
     mockClearMessages.mockReset();
   });
 
+  it("reports the current theme and requests a change", () => {
+    const toggle = jest.fn();
+    render(
+      <Header
+        currentSessionId={null}
+        isBackendConnected={false}
+        openSideBar={mockOpenSideBar}
+        clearMessages={mockClearMessages}
+        messages={mockMessages}
+        theme="dark"
+        onToggleTheme={toggle}
+      />,
+    );
+    const button = screen.getByRole("button", { name: "Toggle theme" });
+    expect(button).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(button);
+    expect(toggle).toHaveBeenCalledTimes(1);
+  });
+
   it("always renders the sidebar toggle button", () => {
     render(
       <Header

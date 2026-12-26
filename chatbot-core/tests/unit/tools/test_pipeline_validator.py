@@ -224,6 +224,93 @@ class TestValidatePipelineSyntax:
         assert result.is_valid
         assert result.stages == ["Real"]
 
+    def test_slashy_commands_operators_and_escaped_backslash(self):
+        result = validate_pipeline_syntax(r"""
+        node {
+            echo /stage('Command') {/
+            def value = 'prefix' + /stage('Operator') }/
+            def quotient = value / 2 / 3
+            echo /escaped backslash ${'\\'}/
+            echo /escaped slash\/ with stage('Escaped') {/
+            stage('Real') { echo value }
+        }
+        """)
+        assert result.is_valid, result.errors
+        assert result.stages == ["Real"]
+
+    def test_slashy_backslash_escapes_the_closing_slash(self):
+        result = validate_pipeline_syntax(r"node { echo /backslash\\/ }")
+        assert not result.is_valid
+        assert "Unterminated string" in result.errors[0]
+
+
+class TestPipelineStructure:
+    """Check which declarations are recognized at each pipeline level."""
+
+    @pytest.mark.parametrize("invalid_stage", [
+        "stage { steps { echo 'unnamed' } }",
+        "stage('No body')",
+        "stage('') { steps { echo 'empty' } }",
+        "stage('   ') { steps { echo 'blank' } }",
+        "stage(42) { steps { echo 'numeric' } }",
+        "stage('Name', 'Extra') { steps { echo 'extra' } }",
+        """stage("${params.STAGE}") { steps { echo 'computed' } }""",
+    ])
+    def test_malformed_stage_is_rejected_beside_a_valid_stage(self, invalid_stage):
+        result = validate_pipeline_syntax(f"""
+        pipeline {{
+            agent any
+            stages {{
+                {invalid_stage}
+                stage('Real') {{ steps {{ echo 'ok' }} }}
+            }}
+        }}
+        """)
+        assert not result.is_valid
+        assert any("stage requires" in error for error in result.errors)
+        assert result.stages == ["Real"]
+
+    def test_direct_step_is_rejected_even_with_a_steps_block(self):
+        result = validate_pipeline_syntax("""
+        pipeline {
+            agent any
+            stages {
+                stage('Build') {
+                    steps { echo 'valid' }
+                    sh 'make'
+                }
+            }
+        }
+        """)
+        assert not result.is_valid
+        assert any("unexpected section 'sh'" in error for error in result.errors)
+
+    @pytest.mark.parametrize(("agent", "message"), [
+        ("agent bogus", "invalid 'agent'"),
+        ("agent { }", "invalid 'agent'"),
+        ("agent any; agent none", "duplicate 'agent'"),
+    ])
+    def test_invalid_declarative_agent_directive(self, agent, message):
+        result = validate_pipeline_syntax(f"""
+        pipeline {{
+            {agent}
+            stages {{ stage('Build') {{ steps {{ echo 'ok' }} }} }}
+        }}
+        """)
+        assert not result.is_valid
+        assert any(message in error for error in result.errors)
+
+    @pytest.mark.parametrize("other_content", ["pipeline {}", "echo 'outside'"])
+    def test_rejects_content_outside_the_declarative_pipeline(self, other_content):
+        result = validate_pipeline_syntax("""
+        pipeline {
+            agent any
+            stages { stage('Build') { steps { echo 'ok' } } }
+        }
+        """ + other_content)
+        assert not result.is_valid
+        assert any("single 'pipeline' block" in error for error in result.errors)
+
     def test_fake_pipeline_headers_do_not_classify_a_script(self):
         script = r"""
         // pipeline { }
@@ -317,3 +404,36 @@ class TestValidatePipelineSyntax:
         assert result.pipeline_type == "scripted"
         assert not result.is_valid
         assert result.errors == [message + "."]
+
+    @pytest.mark.parametrize("extra", [
+        "stages { stage('Duplicate') { steps { echo 'ok' } } }",
+        "sh 'unexpected'",
+        "post { success {} } post { failure {} }",
+        "agent { label 'other' }",
+    ])
+    def test_invalid_pipeline_siblings(self, extra):
+        script = "pipeline { agent any stages { stage('Build') { steps { echo 'ok' } } } "
+        assert not validate_pipeline_syntax(script + extra + " }").is_valid
+
+    def test_matrix_rejects_direct_steps(self):
+        result = validate_pipeline_syntax("""
+        pipeline { agent none stages { stage('Build') { matrix {
+            axes { axis { name 'OS'; values 'linux' } }
+            sh 'unexpected'
+            stages { stage('Run') { steps { echo 'hello' } } }
+        } } } }
+        """)
+        assert not result.is_valid
+        assert any("unexpected section 'sh'" in error for error in result.errors)
+
+    def test_slashy_with_comment_and_unbraced_control_flow(self):
+        result = validate_pipeline_syntax("""
+        node {
+            if (ready) echo /* label */ /stage('Fake') {/
+            else echo /stage('Ghost') }/
+            def fraction = count / total
+            stage('Real') { echo 'ok' }
+        }
+        """)
+        assert result.is_valid
+        assert result.stages == ["Real"]

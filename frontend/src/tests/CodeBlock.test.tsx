@@ -197,6 +197,40 @@ describe("CodeBlock", () => {
     expect(screen.queryByTestId("validation-result")).not.toBeInTheDocument();
   });
 
+  it("shows structural warnings separately from a clean result", async () => {
+    validate.mockResolvedValueOnce({
+      ...passingReport,
+      warnings: ["Unknown post-condition 'on_error'."],
+    });
+    render(<CodeBlock language="groovy" code={pipeline} />);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Check Pipeline Structure" }),
+    );
+
+    expect(
+      await screen.findByText("Pipeline structural warnings found"),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/Unknown post-condition/)).toBeInTheDocument();
+    expect(
+      screen.queryByText("No structural issues found"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows the size limit when the server rejects an oversized Jenkinsfile", async () => {
+    validate.mockResolvedValueOnce({ maxLength: 100_000 });
+    render(<CodeBlock language="groovy" code={pipeline} />);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Check Pipeline Structure" }),
+    );
+
+    expect(
+      await screen.findByText(/exceeds the 100,000-character limit/),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(/Validation service unavailable/),
+    ).not.toBeInTheDocument();
+  });
+
   it("aborts validation and discards late results across code changes and unmount", async () => {
     let finishCheck!: (report: typeof passingReport) => void;
     validate.mockImplementation(

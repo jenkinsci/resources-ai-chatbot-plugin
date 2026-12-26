@@ -30,8 +30,11 @@ export interface PipelineValidationResponse {
   stages: string[];
 }
 
+type PipelineValidationResult =
+  PipelineValidationResponse | { maxLength: number } | null;
+
 /**
- * Check Jenkinsfile structure. Return null if the service is unavailable.
+ * Check Jenkinsfile structure and report the API's input limit when exceeded.
  *
  * @param pipelineContent - Full Jenkinsfile or pipeline code snippet
  * @returns Structured validation outcome
@@ -39,8 +42,8 @@ export interface PipelineValidationResponse {
 export const validatePipeline = async (
   pipelineContent: string,
   signal?: AbortSignal,
-): Promise<PipelineValidationResponse | null> => {
-  return await callChatbotApi<PipelineValidationResponse | null>(
+): Promise<PipelineValidationResult> => {
+  return await callChatbotApi<PipelineValidationResult>(
     "pipeline/validate",
     {
       method: "POST",
@@ -50,6 +53,22 @@ export const validatePipeline = async (
     },
     null,
     CHATBOT_API_TIMEOUTS_MS.CREATE_SESSION,
+    async (response) => {
+      if (response.status !== 422) return null;
+
+      const { detail } = await response.json();
+      if (!Array.isArray(detail)) return null;
+      const error = detail.find(
+        (entry) =>
+          entry?.type === "string_too_long" &&
+          entry.loc?.[0] === "body" &&
+          entry.loc?.[1] === "pipeline_content",
+      );
+      const maxLength = error?.ctx?.max_length;
+      return Number.isSafeInteger(maxLength) && maxLength > 0
+        ? { maxLength }
+        : null;
+    },
   );
 };
 
@@ -141,6 +160,14 @@ export const createChatSession = async (): Promise<string> => {
 
   return data.session_id;
 };
+function messageFromReply(reply: unknown): Message {
+  return createBotMessage(
+    typeof reply === "string" && reply.trim()
+      ? reply
+      : getChatbotText("errorMessage"),
+  );
+}
+
 /**
  * Sends the user's message to the backend chatbot API and returns the bot's response.
  * If the API call fails or returns an invalid response, a fallback error message is used.
@@ -171,8 +198,7 @@ export const fetchChatbotReply = async (
     CHATBOT_API_TIMEOUTS_MS.GENERATE_MESSAGE,
   );
 
-  const botReply = data.reply || getChatbotText("errorMessage");
-  return createBotMessage(botReply);
+  return messageFromReply(data?.reply);
 };
 
 /**
@@ -226,8 +252,7 @@ export const fetchChatbotReplyWithFiles = async (
     }
 
     const data = await response.json();
-    const botReply = data.reply || getChatbotText("errorMessage");
-    return createBotMessage(botReply);
+    return messageFromReply(data?.reply);
   } catch (error: unknown) {
     if (error instanceof DOMException && error.name === "AbortError") {
       if (signal.aborted) {

@@ -109,6 +109,8 @@ jest.mock("../components/Input", () => ({
     setInput,
     onSend,
     modelPicker,
+    attachedFiles = [],
+    onFilesAttached,
     showBuildFailureAction,
     onAnalyzeBuild,
   }: InputProps) => (
@@ -122,6 +124,16 @@ jest.mock("../components/Input", () => ({
         onChange={(event) => setInput(event.target.value)}
       />
       <button onClick={() => setInput("Hello bot")}>Set Input</button>
+      <input
+        type="file"
+        aria-label="Attach test file"
+        onChange={(event) =>
+          onFilesAttached?.(Array.from(event.target.files ?? []))
+        }
+      />
+      {attachedFiles.map((file) => (
+        <span key={file.name}>{file.name}</span>
+      ))}
       {modelPicker}
       <button onClick={onSend}>Send Message</button>
     </div>
@@ -222,7 +234,7 @@ describe("Chatbot component", () => {
       screen.getByText(getChatbotText("welcomeMessage")),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "New chat" }),
+      screen.getByRole("textbox", { name: "chat-input" }),
     ).toBeInTheDocument();
     expect(screen.queryByText("Assistant service unavailable")).toBeNull();
     expect(screen.queryByText("make api")).toBeNull();
@@ -266,12 +278,29 @@ describe("Chatbot component", () => {
     fireEvent.click(
       screen.getByRole("button", { name: getChatbotText("toggleButtonLabel") }),
     );
-    fireEvent.click(
-      screen.getByRole("button", { name: getChatbotText("createNewChat") }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Open Sidebar" }));
+    fireEvent.click(screen.getByText("New Chat"));
 
     await waitFor(() =>
       expect(screen.getByTestId("messages")).toBeInTheDocument(),
+    );
+  });
+
+  it("opens a new chat and sends the selected suggestion", async () => {
+    render(<Chatbot />);
+    fireEvent.click(
+      screen.getByRole("button", { name: getChatbotText("toggleButtonLabel") }),
+    );
+    expect(screen.getByRole("img", { name: "Jenkins" })).toBeInTheDocument();
+    const prompt = getChatbotText("suggestPipelinePrompt");
+    fireEvent.click(screen.getByRole("button", { name: prompt }));
+
+    await waitFor(() =>
+      expect(chatbotApi.fetchChatbotReply).toHaveBeenCalledWith(
+        "new-session-id",
+        prompt,
+        expect.any(AbortSignal),
+      ),
     );
   });
 
@@ -354,6 +383,57 @@ describe("Chatbot component", () => {
       getChatbotText("localModelUnavailableMessage"),
     );
     expect(chatbotApi.fetchChatbotReply).not.toHaveBeenCalled();
+  });
+
+  it("preserves the message and attachments when retrying with another provider", async () => {
+    loadSession();
+    jest.mocked(chatbotApi.checkBackendHealth).mockResolvedValueOnce({
+      connected: true,
+      localModelAvailable: false,
+    });
+    jest.mocked(chatbotApi.fetchProviders).mockResolvedValueOnce([
+      { id: "local", label: "Local", model: "llama.cpp", configured: true },
+      { id: "groq", label: "Groq API", model: "llama", configured: true },
+    ]);
+    render(<Chatbot />);
+    await act(async () =>
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: getChatbotText("toggleButtonLabel"),
+        }),
+      ),
+    );
+    const composer = within(screen.getByTestId("input"));
+    const input = composer.getByRole("textbox", { name: "chat-input" });
+    const file = new File(["output"], "build.log", { type: "text/plain" });
+    fireEvent.change(input, { target: { value: "Analyze this output" } });
+    fireEvent.change(composer.getByLabelText("Attach test file"), {
+      target: { files: [file] },
+    });
+    fireEvent.click(composer.getByRole("button", { name: "Send Message" }));
+
+    expect(input).toHaveValue("Analyze this output");
+    expect(composer.getByText("build.log")).toBeInTheDocument();
+    expect(chatbotApi.fetchChatbotReplyWithFiles).not.toHaveBeenCalled();
+    expect(screen.getByTestId("messages")).toHaveTextContent(
+      getChatbotText("localModelUnavailableMessage"),
+    );
+
+    fireEvent.click(
+      composer.getByRole("button", { name: "Select model provider" }),
+    );
+    fireEvent.click(composer.getByRole("option", { name: "Groq API" }));
+    await act(async () =>
+      fireEvent.click(composer.getByRole("button", { name: "Send Message" })),
+    );
+    expect(chatbotApi.fetchChatbotReplyWithFiles).toHaveBeenCalledWith(
+      "session-1",
+      "Analyze this output",
+      [file],
+      expect.any(AbortSignal),
+      "groq",
+    );
+    expect(composer.queryByText("build.log")).not.toBeInTheDocument();
   });
 
   it("sends a message and shows bot reply", async () => {
@@ -472,7 +552,9 @@ describe("Chatbot component", () => {
     fireEvent.click(
       screen.getByRole("button", { name: getChatbotText("toggleButtonLabel") }),
     );
-    const newChat = screen.getByRole("button", { name: "New chat" });
+    const newChat = screen.getByRole("button", {
+      name: getChatbotText("suggestPipelinePrompt"),
+    });
     fireEvent.click(newChat);
 
     expect(newChat).toBeDisabled();
@@ -482,7 +564,7 @@ describe("Chatbot component", () => {
     expect(newChat).toBeEnabled();
 
     fireEvent.click(newChat);
-    expect(await screen.findByTestId("input")).toBeInTheDocument();
+    expect(await screen.findByTestId("messages")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
