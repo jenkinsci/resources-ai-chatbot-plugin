@@ -82,6 +82,7 @@ All three metrics use this threshold:
 The final quality gate is enforced in [`chatbot-core/tests/eval/runners/aggregate_evaluations.py`](../../../chatbot-core/tests/eval/runners/aggregate_evaluations.py). The workflow fails if any metric average is below `0.85`, or if metric coverage is below `0.9`.
 
 ---
+
 ## 3. Dataset
 
 ### Golden Dataset
@@ -110,6 +111,32 @@ The questions are organized into the following categories:
 | `build_failure`        | Build, agent, container, dependency, and job failures with troubleshooting-oriented answers.      |
 
 Categories are used only to organize and analyze the dataset. All questions contribute to the same overall evaluation metrics. The stable `id` should be used when investigating an individual failed case.
+
+### Plugin-specific retrieval
+
+Set `additional_metadata.plugin_name` to a plugin ID such as `git` to pass it to
+`search_plugin_docs`. Omitting the field keeps the default unfiltered search.
+The other search tools still receive the original question.
+
+The separate [retrieval cases](../../../chatbot-core/tests/eval/datasets/plugin_retrieval.json)
+cover Git, Git Client, and an unfiltered control. The integration test disables
+the GraphRAG shortcut and supplies fixed FAISS and BM25 candidates. It checks
+the order of the plugin chunks returned by the production search tool. These
+cases run independently of the 50 scored questions and require no Ollama judge.
+
+Run from `chatbot-core` with the backend dependencies installed.
+
+```bash
+python -m pytest -v tests/integration/test_plugin_retrieval_eval.py
+```
+
+To inspect results with local indexes, run the retrieval stage on the same inputs.
+
+```bash
+python tests/eval/runners/generate_responses.py --retrieval-only \
+  --golden-dataset tests/eval/datasets/plugin_retrieval.json \
+  --responses artifacts/plugin-retrieval/responses.json
+```
 
 ### Generated Response Schema
 
@@ -212,6 +239,7 @@ Other parameters, such as thresholds, context windows, retry settings, timeouts,
 | File | Responsibility |
 | --- | --- |
 | [`chatbot-core/tests/eval/runners/get_retrieval_cache_run.py`](../../../chatbot-core/tests/eval/runners/get_retrieval_cache_run.py) | Finds an existing successful retrieval-cache artifact. |
+| [`chatbot-core/tests/eval/runners/verify_retrieval_cache.py`](../../../chatbot-core/tests/eval/runners/verify_retrieval_cache.py) | Checks that each source has a loadable index with matching metadata. |
 | [`chatbot-core/tests/eval/runners/build_shard_matrix.py`](../../../chatbot-core/tests/eval/runners/build_shard_matrix.py) | Splits the dataset into GitHub Actions matrix shards. |
 | [`chatbot-core/tests/eval/runners/generate_responses.py`](../../../chatbot-core/tests/eval/runners/generate_responses.py) | Fills `retrieval_context` and generates chatbot answers for each shard. |
 | [`chatbot-core/tests/eval/runners/validate_responses.py`](../../../chatbot-core/tests/eval/runners/validate_responses.py) | Validates response files before later pipeline stages use them. |
@@ -239,19 +267,24 @@ Other parameters, such as thresholds, context windows, retry settings, timeouts,
 
 - Ollama startup is checked before model pulls and generation.
 - Ollama server logs are saved under each shard artifact.
-- Missing metric values can be retried with configurable retry attempts and concurrency.
+- Cases with missing or errored metrics are retried with configurable attempts and concurrency.
+- For each question and metric, the runner keeps the first numeric score returned without an error. A score below the quality threshold still counts as a completed evaluation.
 
 ### Retrieval Edge Cases
 
 - If a retrieval vector cache is unavailable, the workflow builds one during the run.
-- Retrieval artifact files are checked before upload.
+- Each source's index and metadata must load and have matching sizes. This is checked before a cache is uploaded and again before it is used.
+- The run stops before generation if no question retrieves any document content.
 - Retrieval-context files are validated before the response-generation matrix starts.
 
 ### Evaluation Edge Cases
 
 - Missing metric coverage is checked against `minimum_metric_coverage`.
 - Any metric average below `metric_threshold` fails the aggregate job.
-- Aggregate reports are still written when scores are below the threshold.
+- When a gate fails or the judge leaves gaps, the report lists missing scores and up to five of the lowest-scoring questions and answers per metric. Use the case ID to find the full response and retrieved passages in the combined artifact.
+- If aggregation cannot produce a report, the summary and comment direct contributors to the workflow and shard logs.
+- The commit shown in the PR comment is the pull request head SHA at the time of the run. GitHub Actions still checks out the merge result for evaluation.
+- The PR comment includes the full report and a link to the workflow run. If the comment exceeds 60,000 bytes, it includes the first 20 lines and a link to the run with the full report artifact.
 
 ### CI Edge Cases
 
@@ -269,7 +302,7 @@ The evaluation workflow runs when:
 - A mentor or maintainer adds the `eval` label to a pull request.
 - A contributor updates a pull request that already has the `eval` label.
 
-The retrieval vector cache workflow runs on the 1st and 15th of each month, keeps artifacts for 28 days, and uploads the stable `retrieval-vector-database` artifact for eval workflow reuse.
+The retrieval vector cache workflow runs on the 1st and 15th of each month, keeps artifacts for 28 days, and uploads the stable `retrieval-vector-database-json` artifact for eval workflow reuse. The suffix names the metadata format: change it whenever the stored layout changes, so an evaluation never reuses a cache its branch cannot read.
 
 ### Contributor Workflow
 
@@ -291,7 +324,7 @@ The evaluation results are available in multiple places:
 - Pull request comment: [`.github/workflows/eval-comment.yml`](../../../.github/workflows/eval-comment.yml) posts or updates one report comment on the pull request.
 - Combined evaluation artifact: `generated-responses-${{ github.run_id }}` contains combined responses and aggregate reports.
 - Shard artifacts: `response-shard-*` contains per-shard responses, DeepEval output, summaries, and logs.
-- Retrieval artifact: `retrieval-responses-${{ github.run_id }}` contains responses after `retrieval_context` is filled.
+- Retrieval artifact: `retrieval-responses-${{ github.run_id }}` contains the 50 scored inputs in `responses.json` and the three plugin retrieval examples in `plugin-retrieval.json`. Only `responses.json` goes to the judge.
 
 ---
 
@@ -307,7 +340,7 @@ Open the relevant `response-shard-*` artifact and check `ollama-server.log`, `re
 
 ### Scores Are Unexpectedly Low
 
-Download the `generated-responses-*` artifact and compare the question, `expected_output`, `retrieval_context`, and `actual_output`. For shard-level details, inspect `evaluation-summary.json`, `evaluation-report.md`, and `deepeval.log`.
+Download the `generated-responses-*` artifact and compare the question, `retrieval_context`, and `actual_output` with the matching `expected_output` in `golden_dataset.json`. For shard-level details, inspect `evaluation-summary.json`, `evaluation-report.md`, and `deepeval.log`.
 
 ### Workflow Times Out
 

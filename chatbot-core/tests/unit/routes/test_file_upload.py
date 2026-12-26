@@ -3,6 +3,8 @@
 from io import BytesIO
 from unittest.mock import patch
 
+from api.config.loader import get_max_message_length
+
 
 def test_get_supported_extensions(client, mock_session_exists):  # pylint: disable=unused-argument
     """Test GET /files/supported-extensions endpoint."""
@@ -252,3 +254,59 @@ def test_chatbot_reply_text_truncation(
     assert args[2][0].filename == "large_text.txt"
     # Content should be truncated to MAX_TEXT_CONTENT_LENGTH (10000)
     assert len(args[2][0].content) <= 10000 + 50  # Allow for truncation message
+
+
+def test_chatbot_reply_upload_accepts_message_at_max_length(
+    client, mock_session_exists, mock_get_chatbot_reply
+):
+    """Test that upload endpoint accepts a message exactly at the limit."""
+    mock_session_exists.return_value = True
+    mock_get_chatbot_reply.return_value = {"reply": "I analyzed the file."}
+
+    response = client.post(
+        "/sessions/test-session-id/message/upload",
+        data={"message": "a" * get_max_message_length()},
+    )
+
+    assert response.status_code == 200
+    mock_get_chatbot_reply.assert_called_once()
+
+
+def test_chatbot_reply_upload_rejects_message_over_max_length(
+    client, mock_session_exists, mock_get_chatbot_reply
+):
+    """Test that upload endpoint rejects a message one character over the limit."""
+    mock_session_exists.return_value = True
+    max_length = get_max_message_length()
+
+    response = client.post(
+        "/sessions/test-session-id/message/upload",
+        data={"message": "a" * (max_length + 1)},
+    )
+
+    assert response.status_code == 422
+    expected = f"Message cannot exceed {max_length} characters."
+    assert response.json()["detail"] == expected
+    mock_get_chatbot_reply.assert_not_called()
+
+
+def test_chatbot_reply_upload_rejects_over_max_length_message_with_files(
+    client, mock_session_exists, mock_get_chatbot_reply
+):
+    """Test that attaching files does not bypass the message length limit."""
+    mock_session_exists.return_value = True
+    max_length = get_max_message_length()
+    files = [
+        ("files", ("test.txt", BytesIO(b"content"), "text/plain"))
+    ]
+
+    response = client.post(
+        "/sessions/test-session-id/message/upload",
+        data={"message": "a" * (max_length + 1)},
+        files=files,
+    )
+
+    assert response.status_code == 422
+    expected = f"Message cannot exceed {max_length} characters."
+    assert response.json()["detail"] == expected
+    mock_get_chatbot_reply.assert_not_called()
