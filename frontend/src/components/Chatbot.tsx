@@ -291,10 +291,12 @@ export const Chatbot = () => {
       setSessions((current) =>
         current.filter((session) => session.id !== sessionId),
       );
-      const nextSessionId =
-        sessions.find((session) => session.id !== sessionId)?.id ?? null;
-      setCurrentSessionId(nextSessionId);
-      setPendingLogContext(null);
+      if (sessionId === currentSessionId) {
+        const nextSessionId =
+          sessions.find((session) => session.id !== sessionId)?.id ?? null;
+        setCurrentSessionId(nextSessionId);
+        setPendingLogContext(null);
+      }
       setDeleteTarget(null);
     } catch {
       setDeleteFailed(true);
