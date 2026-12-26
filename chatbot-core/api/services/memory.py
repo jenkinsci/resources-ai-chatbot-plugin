@@ -73,7 +73,7 @@ def init_session() -> str:
 
 def _restore_persisted_message(memory: ChatMemory, message: object) -> None:
     """
-    Restore one persisted message into LangChain memory.
+    Restore one persisted message into the chat memory.
 
     Persisted snapshots are dicts with {"role": ..., "content": ...}.
     We convert them back to message objects so downstream code can safely
