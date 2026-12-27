@@ -91,6 +91,17 @@ export const Header = ({
   const providerMenuRef = useRef<HTMLDivElement | null>(null);
   const [showProviderMenu, setShowProviderMenu] = useState(false);
 
+  const exportOnDemand = async (
+    exportChat: (messages: Message[]) => Promise<void>,
+  ) => {
+    try {
+      await exportChat(messages);
+    } catch (error) {
+      console.error("Chat export failed:", error);
+      alert("Could not export the chat. Reload the page and try again.");
+    }
+  };
+
   const selectedProvider =
     providers.find((provider) => provider.id === selectedProviderId) ||
     providers[0];
@@ -368,7 +379,7 @@ export const Header = ({
                 <button
                   style={chatbotStyles.exportMenuItem}
                   onClick={() => {
-                    exportAsDocx(messages);
+                    void exportOnDemand(exportAsDocx);
                     setShowExportMenu(false);
                   }}
                 >
@@ -378,7 +389,7 @@ export const Header = ({
                 <button
                   style={chatbotStyles.exportMenuItem}
                   onClick={() => {
-                    exportAsPdf(messages);
+                    void exportOnDemand(exportAsPdf);
                     setShowExportMenu(false);
                   }}
                 >
