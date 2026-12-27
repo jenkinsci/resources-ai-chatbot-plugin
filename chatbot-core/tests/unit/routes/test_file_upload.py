@@ -14,6 +14,7 @@ def test_get_supported_extensions(client, mock_session_exists):  # pylint: disab
     data = response.json()
 
     assert "text" in data
+    assert "makefile" in data["text_filenames"]
     assert "image" in data
     assert "max_text_size_mb" in data
     assert "max_image_size_mb" in data

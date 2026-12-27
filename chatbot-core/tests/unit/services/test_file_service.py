@@ -473,6 +473,14 @@ class TestGetSupportedExtensions:
         assert ".py" in result["text"]
         assert ".log" in result["text"]
 
+    def test_returns_text_filenames_accepted_by_is_text_file(self):
+        """Test that the known text file names are returned and accepted."""
+        result = get_supported_extensions()
+        assert "makefile" in result["text_filenames"]
+        assert "readme" in result["text_filenames"]
+        for name in result["text_filenames"]:
+            assert is_text_file(name) is True
+
     def test_returns_image_extensions(self):
         """Test that image extensions are returned."""
         result = get_supported_extensions()

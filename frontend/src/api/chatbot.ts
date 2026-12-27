@@ -9,6 +9,7 @@ import { callChatbotApi } from "../utils/callChatbotApi";
  */
 export interface SupportedExtensions {
   text: string[];
+  text_filenames?: string[];
   image: string[];
   max_text_size_mb: number;
   max_image_size_mb: number;
@@ -281,14 +282,44 @@ export const fileToAttachment = (file: File): FileAttachment => {
   };
 };
 
-// Mirrors is_text_file in chatbot-core/api/services/file_service.py.
-const EXTENSIONLESS_TEXT_FILENAMES = new Set([
+// Used when an older backend does not send text_filenames.
+const DEFAULT_TEXT_FILENAMES = [
   "jenkinsfile",
   "dockerfile",
   "makefile",
   "readme",
   "license",
-]);
+];
+
+/**
+ * Checks if a file name is a supported text file, like is_text_file in
+ * chatbot-core/api/services/file_service.py.
+ *
+ * @param name - The file name
+ * @param supportedExtensions - The supported extensions config
+ * @returns True if the backend accepts the file as text
+ */
+export const isTextFileName = (
+  name: string,
+  supportedExtensions: SupportedExtensions,
+): boolean => {
+  const filename = name.toLowerCase();
+  const dotIndex = filename.lastIndexOf(".");
+  const extension =
+    dotIndex > 0 && dotIndex < filename.length - 1
+      ? filename.slice(dotIndex)
+      : "";
+
+  if (extension && supportedExtensions.text.indexOf(extension) !== -1) {
+    return true;
+  }
+  if (filename.startsWith(".") && !extension) {
+    return true;
+  }
+  const textFilenames =
+    supportedExtensions.text_filenames ?? DEFAULT_TEXT_FILENAMES;
+  return textFilenames.indexOf(filename) !== -1;
+};
 
 /**
  * Validates if a file is supported for upload.
@@ -310,14 +341,8 @@ export const validateFile = (
     return { isValid: true };
   }
 
-  const filename = file.name.toLowerCase();
-  const extension = "." + filename.split(".").pop();
-  const isHiddenFile =
-    filename.startsWith(".") && filename.lastIndexOf(".") === 0;
-  const isTextFile =
-    EXTENSIONLESS_TEXT_FILENAMES.has(filename) ||
-    isHiddenFile ||
-    supportedExtensions.text.indexOf(extension) !== -1;
+  const extension = "." + file.name.split(".").pop()?.toLowerCase();
+  const isTextFile = isTextFileName(file.name, supportedExtensions);
   const isImageFile = supportedExtensions.image.indexOf(extension) !== -1;
 
   if (!isTextFile && !isImageFile) {

@@ -5,6 +5,7 @@ import {
   deleteChatSession,
   fetchChatbotReplyWithFiles,
   fetchProviders,
+  isTextFileName,
   validateFile,
 } from "../api/chatbot";
 
@@ -28,14 +29,57 @@ jest.mock("../data/chatbotTexts", () => ({
 globalThis.fetch = jest.fn();
 
 describe("chatbotApi", () => {
-  describe("validateFile", () => {
-    const supportedExtensions = {
-      text: [".txt", ".log"],
-      image: [".png"],
-      max_text_size_mb: 5,
-      max_image_size_mb: 10,
-    };
+  const supportedExtensions = {
+    text: [".txt", ".log"],
+    text_filenames: [
+      "dockerfile",
+      "jenkinsfile",
+      "license",
+      "makefile",
+      "readme",
+    ],
+    image: [".png"],
+    max_text_size_mb: 5,
+    max_image_size_mb: 10,
+  };
 
+  describe("isTextFileName", () => {
+    it.each(["build.LOG", "Makefile", "MAKEFILE", ".babelrc", ".env"])(
+      "accepts %s",
+      (filename) => {
+        expect(isTextFileName(filename, supportedExtensions)).toBe(true);
+      },
+    );
+
+    it.each(["notes", "other.makefile", "makefile.", "image.png"])(
+      "rejects %s",
+      (filename) => {
+        expect(isTextFileName(filename, supportedExtensions)).toBe(false);
+      },
+    );
+
+    it("uses the file names sent by the backend", () => {
+      const withNames = { ...supportedExtensions, text_filenames: ["notes"] };
+
+      expect(isTextFileName("notes", withNames)).toBe(true);
+      expect(isTextFileName("Makefile", withNames)).toBe(false);
+    });
+
+    it.each(["Makefile", "README", "LICENSE", "Jenkinsfile", "Dockerfile"])(
+      "falls back to known names for %s when the backend sends none",
+      (filename) => {
+        const withoutNames = {
+          ...supportedExtensions,
+          text_filenames: undefined,
+        };
+
+        expect(isTextFileName(filename, withoutNames)).toBe(true);
+        expect(isTextFileName("notes", withoutNames)).toBe(false);
+      },
+    );
+  });
+
+  describe("validateFile", () => {
     it.each([
       "Makefile",
       "README",

@@ -46,6 +46,13 @@ TEXT_EXTENSIONS = {
     ".dockerignore", ".editorconfig", ".eslintrc", ".prettierrc"
 }
 
+# Known text files without extension
+TEXT_FILENAMES = {
+    "jenkinsfile", "dockerfile", "makefile", "readme", "license",
+    ".env", ".gitignore", ".dockerignore", ".editorconfig",
+    ".eslintrc", ".prettierrc", ".babelrc", ".npmrc"
+}
+
 # Supported image extensions
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"}
 
@@ -129,13 +136,6 @@ def is_text_file(filename: str) -> bool:
     ext = get_file_extension(filename)
     base_name = Path(filename).name.lower()
 
-    # Known text files without extension
-    known_text_files = {
-        "jenkinsfile", "dockerfile", "makefile", "readme", "license",
-        ".env", ".gitignore", ".dockerignore", ".editorconfig",
-        ".eslintrc", ".prettierrc", ".babelrc", ".npmrc"
-    }
-
     # Check if extension is supported or if it's a known text file
     if ext in TEXT_EXTENSIONS:
         return True
@@ -144,7 +144,7 @@ def is_text_file(filename: str) -> bool:
     if base_name.startswith(".") and not ext:
         return True
 
-    return base_name in known_text_files
+    return base_name in TEXT_FILENAMES
 
 
 def is_image_file(filename: str) -> bool:
@@ -492,6 +492,7 @@ def get_supported_extensions() -> dict:
     """
     return {
         "text": sorted(TEXT_EXTENSIONS),
+        "text_filenames": sorted(TEXT_FILENAMES),
         "image": sorted(IMAGE_EXTENSIONS),
         "max_text_size_mb": MAX_TEXT_FILE_SIZE / (1024 * 1024),
         "max_image_size_mb": MAX_IMAGE_FILE_SIZE / (1024 * 1024)

@@ -163,11 +163,13 @@ class SupportedExtensionsResponse(BaseModel):
 
     Fields:
         text (List[str]): List of supported text file extensions.
+        text_filenames (List[str]): Text file names supported without an extension.
         image (List[str]): List of supported image file extensions.
         max_text_size_mb (float): Maximum text file size in MB.
         max_image_size_mb (float): Maximum image file size in MB.
     """
     text: List[str]
+    text_filenames: List[str]
     image: List[str]
     max_text_size_mb: float
     max_image_size_mb: float
