@@ -299,6 +299,10 @@ def test_skips_negated_relations(text):
     [
         "Blue Ocean does not need a server but requires the Git plugin.",
         "Blue Ocean not only requires the Git plugin but also Java.",
+        "Blue Ocean not merely requires the Git plugin but also Java.",
+        "Blue Ocean not simply requires the Git plugin but also Java.",
+        "Blue Ocean not solely requires the Git plugin but also Java.",
+        "Blue Ocean not just requires the Git plugin but also Java.",
         "Blue Ocean does not require the JUnit plugin but depends on the Git plugin.",
     ],
 )

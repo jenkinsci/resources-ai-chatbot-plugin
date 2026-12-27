@@ -26,10 +26,10 @@ KNOWN_HEADING_PATTERN = re.compile(
 )
 UNRESOLVED_SUBJECT_PATTERN = re.compile(r"^(?:it|they)\b", re.IGNORECASE)
 # Matches a negation right before a relation, as in "does not directly require".
-# "not only" is excluded because "not only requires X" is still a requirement.
+# Emphasis such as "not only requires X" is excluded because X is still required.
 NEGATED_RELATION_PREFIX_PATTERN = re.compile(
     r"(?:\b(?:not|never|cannot|no longer)|n['\u2019]t)"
-    r"(?:\s+(?!only\b)(?:an?|\w+ly)){0,2}\s+$",
+    r"(?:\s+(?!(?:only|merely|simply|solely)\b)(?:an?|\w+ly)){0,2}\s+$",
     re.IGNORECASE,
 )
 CHANGELOG_HEADING_PATTERN = re.compile(
