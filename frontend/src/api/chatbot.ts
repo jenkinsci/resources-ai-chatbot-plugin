@@ -38,7 +38,7 @@ export const fetchLogPreview = async (logText: string): Promise<string> => {
       body: JSON.stringify({ log_text: logText }),
     },
     { preview: "" },
-    CHATBOT_API_TIMEOUTS_MS.CREATE_SESSION,
+    CHATBOT_API_TIMEOUTS_MS.PREVIEW_LOG,
   );
 
   return data.preview;

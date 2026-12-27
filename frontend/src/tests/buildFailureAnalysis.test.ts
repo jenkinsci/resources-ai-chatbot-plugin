@@ -1,6 +1,9 @@
+import fetchMock from "jest-fetch-mock";
 import {
   ANALYZE_BUILD_MESSAGE,
   ANALYZE_BUILD_INPUT_PREFIX,
+  fetchBuildLog,
+  getBuildUrl,
   getConsoleLogContext,
   removeLogContext,
   buildDisplayedMessage,
@@ -43,6 +46,74 @@ describe("buildFailureAnalysis utils", () => {
       document.body.appendChild(pre);
 
       expect(getConsoleLogContext()).toBe("");
+    });
+  });
+
+  describe("fetchBuildLog", () => {
+    const LOG_URL =
+      "http://localhost/job/shop/job/main/42/logText/progressiveText";
+
+    /** Answers like Jenkins, which sends a log from the given byte on. */
+    const mockLog = (log: string) =>
+      fetchMock.mockResponse(async ({ url }) => ({
+        body: log.slice(Number(new URL(url).searchParams.get("start"))),
+        headers: { "X-Text-Size": String(log.length) },
+      }));
+
+    beforeEach(() => {
+      fetchMock.resetMocks();
+      window.history.pushState({}, "", "/job/shop/job/main/42/console");
+      document.body.innerHTML = `<pre class="console-output">end of the log</pre>`;
+    });
+
+    afterEach(() => {
+      document.body.innerHTML = "";
+      window.history.pushState({}, "", "/");
+    });
+
+    it("reads the whole log, with an early error that is not on the console page", async () => {
+      const log = `[ERROR] early\n${"x".repeat(200_000)}\nend of the log`;
+      mockLog(log);
+
+      await expect(fetchBuildLog()).resolves.toBe(log);
+      expect(fetchMock.mock.calls).toEqual([
+        [`${LOG_URL}?start=0`, { method: "HEAD", credentials: "same-origin" }],
+        [`${LOG_URL}?start=0`, { credentials: "same-origin" }],
+      ]);
+    });
+
+    it.each([
+      ["a log of exactly 5 MB", 0, "first line\n"],
+      ["a log that is one byte longer, without the line that is cut", 1, ""],
+    ])("reads %s", async (_, extraBytes, firstLine) => {
+      const size = 5 * 1024 * 1024 + extraBytes;
+      const rest = "y".repeat(size - "first line\n".length);
+      mockLog(`first line\n${rest}`);
+
+      const log = await fetchBuildLog();
+
+      expect(log === firstLine + rest).toBe(true);
+      expect(fetchMock.mock.calls[1][0]).toBe(`${LOG_URL}?start=${extraBytes}`);
+    });
+
+    it.each([
+      ["has no access", () => fetchMock.mockResponse("", { status: 403 })],
+      ["gets no answer", () => fetchMock.mockReject(new Error("offline"))],
+      ["gets an empty log", () => mockLog("")],
+    ])("uses the console page if the browser %s", async (_, mock) => {
+      mock();
+
+      await expect(fetchBuildLog()).resolves.toBe("end of the log");
+    });
+
+    it.each([
+      "/jenkins/job/shop/42/console",
+      "/jenkins/job/shop/42/console/",
+      "/jenkins/job/shop/42/consoleFull",
+    ])("knows the build of %s", (path) => {
+      window.history.pushState({}, "", path);
+
+      expect(getBuildUrl()).toBe("http://localhost/jenkins/job/shop/42");
     });
   });
 

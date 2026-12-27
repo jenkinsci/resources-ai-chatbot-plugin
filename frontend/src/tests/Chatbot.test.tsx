@@ -5,6 +5,7 @@ import {
   fireEvent,
   waitFor,
 } from "@testing-library/react";
+import fetchMock from "jest-fetch-mock";
 import { Chatbot } from "../components/Chatbot";
 import * as chatbotApi from "../api/chatbot";
 import { HISTORY_ERROR } from "../model/SessionHistory";
@@ -343,6 +344,28 @@ describe("Chatbot component", () => {
       expect(screen.getByTestId("messages").textContent).toBe("Hello bot");
     },
   );
+
+  it("previews the log that Jenkins sends, not only the end of it on the page", async () => {
+    fetchMock.mockResponseOnce("", { headers: { "X-Text-Size": "20" } });
+    fetchMock.mockResponseOnce("complete Jenkins log");
+    (contextObserver.useContextObserver as jest.Mock).mockReturnValue({
+      buildFailed: true,
+      buildContext: null,
+      showToast: true,
+      setShowToast: jest.fn(),
+    });
+
+    render(<Chatbot />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Analyze" }));
+    });
+
+    await waitFor(() =>
+      expect(chatbotApi.fetchLogPreview).toHaveBeenCalledWith(
+        "complete Jenkins log",
+      ),
+    );
+  });
 
   it("does not send deleted build logs from pending context", async () => {
     jest.useFakeTimers();
