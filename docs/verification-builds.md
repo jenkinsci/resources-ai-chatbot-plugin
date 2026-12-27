@@ -29,16 +29,22 @@ job URL, parameter or credential is an input to the scheduling decision.
 Send `id` as a form field on every operation after `propose`. Jenkins returns the snapshot
 under `data`. Only the original user on the same source build can use the ID.
 A proposal expires after two minutes. Once submitted, repeat approvals return the current
-state without scheduling again. A refused or already queued request returns `REJECTED`.
+state without scheduling again. After acquiring the queue lock, the plugin rechecks
+permissions, job identity, eligibility, opt-in, saved configuration and expiry before submission.
+A refused or already queued request returns `REJECTED`.
 
 A new queue item supplies `queueId`. Once that item starts, the snapshot includes
 `build` and a controller-relative `url`. A completed run adds its Jenkins `result`.
 Queue cancellation yields `CANCELLED`. If submission is uncertain, polling checks the
-queue and recently departed items for the proposal marker. Never resubmit automatically.
+queue and recently departed items, then up to the 50 most recent runs of the same job.
+Recovery requires the exact correlation ID recorded on the queue item or run. This ID is
+independent of the proposal ID and cannot approve a build. Never resubmit automatically.
 If the outcome stays unknown, check Jenkins directly before requesting another build.
 
-Tracking advances when polled and times out after one hour. Proposal state is bounded,
-in memory and local to the controller. A restart invalidates all IDs without cancelling
+Tracking advances when polled and times out after one hour. The controller retains up to
+25 proposals per user and 1,000 overall, including completed proposals. Records expire
+67 minutes after creation and are pruned on the next proposal request. Requests over
+either limit return HTTP 429. A controller restart invalidates in-memory proposals without cancelling
 scheduled builds. Controller logs record the actor, target and state changes without build logs.
 
 ## Test locally

@@ -1,6 +1,7 @@
 package io.jenkins.plugins.chatbot.verification;
 
 import hudson.model.Action;
+import hudson.model.Actionable;
 import hudson.model.Cause;
 import hudson.model.CauseAction;
 import hudson.model.InvisibleAction;
@@ -34,6 +35,8 @@ final class VerificationService {
     private static final Duration APPROVAL_WINDOW = Duration.ofMinutes(2);
     private static final Duration OBSERVATION_WINDOW = Duration.ofHours(1);
     private static final int CAPACITY = 1000;
+    static final int PER_ACTOR_CAPACITY = 25;
+    private static final int RECENT_BUILD_LIMIT = 50;
 
     enum Command {
         APPROVE,
@@ -58,6 +61,10 @@ final class VerificationService {
 
     interface Scheduler {
         ScheduleResult schedule(ParameterizedJob<?, ?> job, Action... actions);
+
+        default void withQueueLock(Runnable submit) {
+            Queue.withLock(submit);
+        }
     }
 
     private final Clock clock;
@@ -94,8 +101,12 @@ final class VerificationService {
         }
         Proposal proposal = new Proposal(source, user, clock.instant());
         synchronized (proposals) {
-            proposals.values().removeIf(p -> !clock.instant().isBefore(p.retainUntil));
-            if (proposals.size() >= CAPACITY) {
+            Instant now = clock.instant();
+            proposals.values().removeIf(p -> !now.isBefore(p.retainUntil));
+            long actorCount = proposals.values().stream()
+                    .filter(p -> p.actor.equals(user))
+                    .count();
+            if (proposals.size() >= CAPACITY || actorCount >= PER_ACTOR_CAPACITY) {
                 throw HttpResponses.errorWithoutStack(429, "Too many verification requests.");
             }
             proposals.put(proposal.id, proposal);
@@ -149,17 +160,19 @@ final class VerificationService {
         }
     }
 
-    /** A correlation key only. It grants no approval and contains no chat data or credentials. */
+    /** Jenkins persists this marker on the run. Keep it independent of the user-facing proposal ID. */
     static final class VerificationMarker extends InvisibleAction {
-        private final String key;
+        private final UUID correlationId = UUID.randomUUID();
 
-        VerificationMarker(String key) {
-            this.key = key;
+        boolean matches(Actionable candidate) {
+            VerificationMarker recorded = candidate.getAction(VerificationMarker.class);
+            return recorded != null && correlationId.equals(recorded.correlationId);
         }
     }
 
     private static final class Proposal {
         final String id = UUID.randomUUID().toString();
+        final VerificationMarker marker = new VerificationMarker();
         final String actor;
         final Job<?, ?> job;
         final String target;
@@ -183,23 +196,34 @@ final class VerificationService {
             retainUntil = expires.plus(OBSERVATION_WINDOW).plus(Duration.ofMinutes(5));
         }
 
-        void approve(Scheduler scheduler, Clock clock) throws IOException {
-            if (!eligible(job)
-                    || !target.equals(job.getFullName())
-                    || Jenkins.get().getItemByFullName(target) != job
-                    || !configDigest.equals(
-                            DigestUtils.sha256Hex(job.getConfigFile().asString()))) {
+        private boolean stillEligible() {
+            try {
+                return job.hasPermission(Item.READ)
+                        && eligible(job)
+                        && target.equals(job.getFullName())
+                        && Jenkins.get().getItemByFullName(target) == job
+                        && configDigest.equals(
+                                DigestUtils.sha256Hex(job.getConfigFile().asString()));
+            } catch (IOException e) {
+                // An unreadable configuration cannot be matched to the reviewed one.
+                return false;
+            }
+        }
+
+        void approve(Scheduler scheduler, Clock clock) {
+            if (!stillEligible()) {
                 transition(State.REJECTED);
                 return;
             }
-            Queue.withLock(() -> submit(scheduler, clock));
+            scheduler.withQueueLock(() -> submit(scheduler, clock));
         }
 
         private void submit(Scheduler scheduler, Clock clock) {
             // Jenkins can merge a submission into another user's queued build and shorten its quiet period.
             // Check and schedule under the same queue lock so we leave that item untouched.
             var task = (ParameterizedJob<?, ?>) job;
-            if (Jenkins.get().getQueue().getItem(task) != null) {
+            // Permissions, opt-in or configuration may have changed while waiting for the lock.
+            if (Jenkins.get().getQueue().getItem(task) != null || !stillEligible()) {
                 transition(State.REJECTED);
                 return;
             }
@@ -213,7 +237,7 @@ final class VerificationService {
             state = State.UNCERTAIN;
             ScheduleResult result;
             try {
-                result = scheduler.schedule(task, new CauseAction(new Cause.UserIdCause()), new VerificationMarker(id));
+                result = scheduler.schedule(task, new CauseAction(new Cause.UserIdCause()), marker);
             } catch (RuntimeException e) {
                 audit();
                 return;
@@ -227,22 +251,38 @@ final class VerificationService {
             transition(State.QUEUED);
         }
 
-        void observe() {
-            if (state == State.UNCERTAIN) {
-                Queue queue = Jenkins.get().getQueue();
-                Queue.Task task = (Queue.Task) job;
-                item = Stream.concat(queue.getItems(task).stream(), queue.getLeftItems().stream())
-                        .filter(candidate -> candidate.getTask() == task)
-                        .filter(candidate -> {
-                            VerificationMarker marker = candidate.getAction(VerificationMarker.class);
-                            return marker != null && marker.key.equals(id);
-                        })
-                        .findFirst()
-                        .orElse(null);
-                if (item == null) {
+        private void reconcile() {
+            Queue queue = Jenkins.get().getQueue();
+            Queue.Task task = (Queue.Task) job;
+            var match = Stream.concat(queue.getItems(task).stream(), queue.getLeftItems().stream())
+                    .filter(candidate -> candidate.getTask() == task)
+                    .filter(marker::matches)
+                    .findFirst()
+                    .orElse(null);
+            if (match != null) {
+                item = match;
+                transition(State.QUEUED);
+                return;
+            }
+
+            // Queue history is short-lived. Only a run carrying this exact marker is evidence.
+            for (Run<?, ?> candidate : job.getBuilds().limit(RECENT_BUILD_LIMIT)) {
+                if (candidate.getParent() == job
+                        && candidate.getQueueId() != Run.QUEUE_ID_UNKNOWN
+                        && (item == null || candidate.getQueueId() == item.getId())
+                        && marker.matches(candidate)) {
+                    run = candidate;
                     return;
                 }
-                transition(State.QUEUED);
+            }
+        }
+
+        void observe() {
+            if (state == State.UNCERTAIN) {
+                reconcile();
+                if (state == State.UNCERTAIN && run == null) {
+                    return;
+                }
             }
             if (run == null) {
                 var start = item.getFuture().getStartCondition();
@@ -284,6 +324,13 @@ final class VerificationService {
             }
         }
 
+        private Long queueId() {
+            if (run != null) {
+                return run.getQueueId();
+            }
+            return item == null ? null : item.getId();
+        }
+
         void audit() {
             LOGGER.log(
                     Level.INFO,
@@ -293,7 +340,7 @@ final class VerificationService {
                         target,
                         sourceNumber,
                         state,
-                        item == null ? null : item.getId(),
+                        queueId(),
                         run == null ? null : run.getNumber(),
                         completedResult
                     });
@@ -307,8 +354,9 @@ final class VerificationService {
             data.put("source", sourceNumber);
             data.put("expires", expires.toString());
             data.put("state", state.name());
-            if (item != null) {
-                data.put("queueId", item.getId());
+            Long queueId = queueId();
+            if (queueId != null) {
+                data.put("queueId", queueId);
             }
             if (run != null) {
                 data.put("build", run.getNumber());

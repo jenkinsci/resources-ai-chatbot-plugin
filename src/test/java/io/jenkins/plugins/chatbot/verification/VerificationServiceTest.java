@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import hudson.model.Action;
 import hudson.model.FreeStyleBuild;
 import hudson.model.FreeStyleProject;
 import hudson.model.Item;
@@ -18,6 +19,7 @@ import hudson.model.Queue;
 import hudson.model.Result;
 import hudson.model.StringParameterDefinition;
 import hudson.model.User;
+import hudson.model.queue.ScheduleResult;
 import hudson.security.ACL;
 import java.net.URI;
 import java.time.Clock;
@@ -32,7 +34,9 @@ import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import jenkins.model.Jenkins;
+import jenkins.model.ParameterizedJobMixIn.ParameterizedJob;
 import net.sf.json.JSONObject;
 import org.htmlunit.HttpMethod;
 import org.htmlunit.WebRequest;
@@ -151,6 +155,84 @@ class VerificationServiceTest {
     }
 
     @Test
+    void rechecksOptInConfigurationAndPermissionsAfterWaitingForQueueLock() throws Exception {
+        allow("verify");
+        j.jenkins.setSecurityRealm(j.createDummySecurityRealm());
+        j.jenkins.setAuthorizationStrategy(new MockAuthorizationStrategy()
+                .grant(Jenkins.READ)
+                .onRoot()
+                .toAuthenticated()
+                .grant(Item.READ, Item.BUILD)
+                .onItems(job)
+                .toAuthenticated());
+        var alice = User.getById("alice", true).impersonate2();
+        var change = new AtomicReference<Runnable>();
+        service = new VerificationService(clock, new VerificationService.Scheduler() {
+            @Override
+            public void withQueueLock(Runnable submit) {
+                // Simulate an administrator change after preflight, immediately before taking the real lock.
+                try (var ignored = ACL.as2(ACL.SYSTEM2)) {
+                    change.get().run();
+                }
+                Queue.withLock(submit);
+            }
+
+            @Override
+            public ScheduleResult schedule(ParameterizedJob<?, ?> task, Action... actions) {
+                attempts.incrementAndGet();
+                return ScheduleResult.refused();
+            }
+        });
+        change.set(() -> allow(""));
+        try (var ignored = ACL.as2(alice)) {
+            assertEquals("REJECTED", state(propose(), APPROVE));
+        }
+        allow("verify");
+        change.set(() -> {
+            try {
+                job.setDescription("Edited during approval");
+            } catch (java.io.IOException e) {
+                throw new AssertionError(e);
+            }
+        });
+        try (var ignored = ACL.as2(alice)) {
+            assertEquals("REJECTED", state(propose(), APPROVE));
+        }
+        change.set(() -> j.jenkins.setAuthorizationStrategy(new MockAuthorizationStrategy()
+                .grant(Jenkins.READ)
+                .onRoot()
+                .toAuthenticated()
+                .grant(Item.READ)
+                .onItems(job)
+                .toAuthenticated()));
+        try (var ignored = ACL.as2(alice)) {
+            assertEquals("REJECTED", state(propose(), APPROVE));
+        }
+        assertEquals(0, attempts.get());
+    }
+
+    @Test
+    void oneActorCannotExhaustCapacityForOthers() throws Exception {
+        allow("verify");
+        j.jenkins.setSecurityRealm(j.createDummySecurityRealm());
+        var alice = User.getById("alice", true).impersonate2();
+        try (var ignored = ACL.as2(alice)) {
+            for (int i = 0; i < VerificationService.PER_ACTOR_CAPACITY; i++) {
+                propose();
+            }
+            assertThrows(HttpResponses.HttpResponseException.class, this::propose);
+        }
+        try (var ignored = ACL.as2(User.getById("bob", true).impersonate2())) {
+            assertEquals("PENDING", state(propose(), STATUS));
+        }
+        clock.advance(Duration.ofHours(2));
+        try (var ignored = ACL.as2(alice)) {
+            assertEquals("PENDING", state(propose(), STATUS));
+        }
+        assertEquals(0, attempts.get());
+    }
+
+    @Test
     void simultaneousApprovalsFollowOnlyTheReturnedQueueItem() throws Exception {
         allow("verify");
         String id = propose();
@@ -198,6 +280,39 @@ class VerificationServiceTest {
         assertEquals("QUEUED", state(id, APPROVE));
         assertTrue(queue.cancel(job));
         assertEquals("CANCELLED", state(id, STATUS));
+        assertEquals(1, attempts.get());
+    }
+
+    @Test
+    void recoversOnlyTheMarkedRunAfterQueueHistoryExpires() throws Exception {
+        allow("verify");
+        var submitted = new AtomicReference<Action[]>();
+        service = new VerificationService(clock, (task, actions) -> {
+            attempts.incrementAndGet();
+            submitted.set(actions);
+            throw new IllegalStateException("No queue response yet");
+        });
+        String id = propose();
+        assertEquals("UNCERTAIN", state(id, APPROVE));
+
+        // A different verification of the same job is insufficient, even if it is the only recent run.
+        job.scheduleBuild2(0, new VerificationService.VerificationMarker()).get(30, TimeUnit.SECONDS);
+        queue.clearLeftItems();
+        assertEquals("UNCERTAIN", state(id, STATUS));
+
+        // Make the original submission visible only after the first reconciliation attempt.
+        var item = queue.schedule2(job, 0, submitted.get()).getItem();
+        var verified = (FreeStyleBuild) item.getFuture().get(30, TimeUnit.SECONDS);
+        assertNotNull(verified.getAction(VerificationService.VerificationMarker.class));
+        job.scheduleBuild2(0, new VerificationService.VerificationMarker()).get(30, TimeUnit.SECONDS);
+        queue.clearLeftItems();
+
+        var result = service.update(source, id, STATUS);
+        assertEquals("COMPLETED", result.get("state"));
+        assertEquals(verified.getNumber(), result.get("build"));
+        assertEquals(item.getId(), result.get("queueId"));
+        assertEquals("SUCCESS", result.get("result"));
+        assertEquals(result, service.update(source, id, APPROVE));
         assertEquals(1, attempts.get());
     }
 
