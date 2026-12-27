@@ -125,23 +125,47 @@ ASSIGNMENT_NAME_PATTERN = re.compile(
 )
 ASSIGNMENT_VALUE_PATTERN = re.compile(
     r"""
-    "(?:\\.|[^"\\\r\n])*"
+    # A quoted string before a colon is a label, so it is not the whole value.
+    "(?:\\.|[^"\\\r\n])*"(?![ \t]*:)
     |
-    '(?:\\.|[^'\\\r\n])*'
+    '(?:\\.|[^'\\\r\n])*'(?![ \t]*:)
     |
     \${[^}\r\n]*}
     |
     (?:
-        # A quoted part, such as -p "a,b", may contain the characters that end the value.
+        # A quoted part or ${...}, such as -p "a,b", may contain characters that end the value.
         (?<=[\s:=])(?:"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*')
+        |
+        \${[^{}\r\n]*}
         |
         [^\r\n,;&}\]\[]
     )+
     """,
     re.IGNORECASE | re.VERBOSE,
 )
-# Start of a line with its own label, such as "system:", "- id:" or "Jenkins Assistant:".
-LABEL_LINE_PATTERN = re.compile(r"""(?:-[ \t]+)?["']?[A-Za-z_][\w .-]*["']?:(?=\s|\Z)""")
+# Known labels that may follow a secret name on a later line and must stay readable. Any
+# other label there is redacted, because it can be a secret, e.g. "admin: hunter2".
+KNOWN_LABEL_PATTERN = re.compile(
+    r"""
+    # Labels with nothing after them: JCasC blocks and the sections of build_prompt().
+    (?:-[ \t]+)?
+    (?P<block_quote>["']?)
+    (?:
+        system|domain|credentials|domainCredentials|usernamePassword|
+        basicSSHUserPrivateKey|string|file|aws|certificate|directEntry|
+        Context[ ]\(Documentation[ ]&[ ]Knowledge[ ]Base\)|
+        User-Provided[ ]Log[ ]Data|User[ ]Question|Answer
+    )
+    (?P=block_quote):[ \t]*(?:[\r\n]|\Z)
+    |
+    # JCasC fields. "password" is a secret name itself, so its value is still redacted.
+    (?:-[ \t]+)?(?P<field_quote>["']?)(?:id|scope|password)(?P=field_quote):(?=\s|\Z)
+    |
+    # Chat turns in build_prompt() start at the beginning of the line.
+    (?<=\n)(?:User|Jenkins[ ]Assistant):(?=\s|\Z)
+    """,
+    re.VERBOSE,
+)
 
 REDACTION_PATTERNS = (
     # HTTP authentication, API key headers, Jenkins crumbs, and cookies.
@@ -234,13 +258,13 @@ def _redact_assignments(text: str) -> str:
         if not _is_secret_assignment_name(name_match.group("name")):
             continue
 
-        # A label on a later line is not the value, e.g. "credentials:" above "system:".
+        # A known label on a later line is not the value, e.g. "credentials:" above "system:".
         on_later_line = "\n" in text[position:name_match.end()]
-        if on_later_line and LABEL_LINE_PATTERN.match(text, name_match.end()):
+        if on_later_line and KNOWN_LABEL_PATTERN.match(text, name_match.end()):
             continue
 
         value_match = ASSIGNMENT_VALUE_PATTERN.match(text, name_match.end())
-        if not value_match:
+        if not value_match or value_match.start() < copied_until:
             continue
 
         value = value_match.group()
@@ -248,6 +272,10 @@ def _redact_assignments(text: str) -> str:
         parts.append(text[copied_until:value_match.start()])
         parts.append(f"{quote}[REDACTED]{quote}")
         copied_until = position = value_match.end()
+        # The value can end with a name that has its own value below, e.g. "db_token:".
+        if value.rstrip().endswith(":"):
+            last_word = value.split()[-1]
+            position = value_match.start() + len(value.rstrip()) - len(last_word) - 1
 
     parts.append(text[copied_until:])
     return "".join(parts)

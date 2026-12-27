@@ -1,6 +1,7 @@
 """Focused tests for Jenkins log sanitization."""
 
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -85,6 +86,32 @@ def test_keeps_labels_below_a_secret_name():
     assert sanitize_logs(raw) == raw.replace("hunter2", "[REDACTED]")
 
 
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("credentials:\n  admin: hunter2", "credentials:\n  [REDACTED]"),
+        ("password:\n  hunter2: value", "password:\n  [REDACTED]"),
+        ("password:\n  some-secret-value: value", "password:\n  [REDACTED]"),
+        ("credentials:\n  system: hunter2", "credentials:\n  [REDACTED]"),
+        ("password:\n  User: hunter2", "password:\n  [REDACTED]"),
+        (
+            "password:\n  db_token:\n    admin: hunter2",
+            "password:\n  [REDACTED]\n    [REDACTED]",
+        ),
+        ('credentials:\n  "admin": "hunter2"', 'credentials:\n  "[REDACTED]"'),
+        (
+            "a:\n  credentials:\n    'api_key': 'hunter2'",
+            "a:\n  credentials:\n    '[REDACTED]'",
+        ),
+        ("password:\n  db_token: ${x, hunter2}", "password:\n  [REDACTED]"),
+        ("password: x secret=hunter2:", "password: [REDACTED]"),
+    ],
+)
+def test_redacts_unknown_label_below_a_secret_name(raw, expected):
+    """Redact the line below a secret name unless it starts with a known label."""
+    assert sanitize_logs(raw) == expected
+
+
 def test_redacts_secret_in_prompt_and_keeps_prompt_labels():
     """Redact a secret in the user message without changing the prompt around it."""
     prompt = build_prompt("DB_PASSWORD=hunter2", "", None)
@@ -94,16 +121,28 @@ def test_redacts_secret_in_prompt_and_keeps_prompt_labels():
     assert sanitize_logs(prompt) == prompt
 
 
+def test_keeps_prompt_sections_after_a_secret_name():
+    """Leave each prompt section label unchanged when the text above ends with a secret name."""
+    memory = SimpleNamespace(
+        chat_memory=SimpleNamespace(
+            messages=[SimpleNamespace(type="human", content="Invalid password:")]
+        )
+    )
+    prompt = build_prompt("Reset my password:", "Set the token:", memory, "Enter password:")
+    assert sanitize_logs(prompt) == prompt
+
+
 def test_keeps_chat_history_labels_after_a_secret_name():
     """Leave the next chat turn unchanged when a turn ends with a secret name."""
     raw = "User: I get Invalid password:\nJenkins Assistant: Check the ID, then retry."
     assert sanitize_logs(raw) == raw
 
 
-def test_assignment_redaction_stays_fast_on_long_lines():
+@pytest.mark.parametrize("label", ["a: ", "token:\t"])
+def test_assignment_redaction_stays_fast_on_long_lines(label):
     """Keep assignment redaction linear on long lines of repeated labels."""
     start = time.perf_counter()
-    sanitize_logs("a: " * 60000)
+    sanitize_logs(label * 60000)
     assert time.perf_counter() - start < 2
 
 
