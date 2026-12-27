@@ -268,6 +268,50 @@ def test_redacts_url_credentials():
     )
 
 
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (
+            "https://user:pass@host",
+            "https://user:[REDACTED]@host",
+        ),
+        (
+            "https://user:p@ss@host/x",
+            "https://user:[REDACTED]@host/x",
+        ),
+        (
+            "https://u:a@b@c@host",
+            "https://u:[REDACTED]@host",
+        ),
+        (
+            "git clone https://a:p@ss@h1/x then https://b:pw@h2/y",
+            "git clone https://a:[REDACTED]@h1/x then https://b:[REDACTED]@h2/y",
+        ),
+        (
+            "https://user:pass@host/x contact me@x.com",
+            "https://user:[REDACTED]@host/x contact me@x.com",
+        ),
+        (
+            "https://user:p@ss@host contact me@x.com",
+            "https://user:[REDACTED]@host contact me@x.com",
+        ),
+        (
+            "https://user:p@ss@host?mail=a@b.com",
+            "https://user:[REDACTED]@host?mail=a@b.com",
+        ),
+    ],
+)
+def test_redacts_url_passwords_containing_at_sign(raw, expected):
+    """Redact the whole URL password up to the last @ before the host."""
+    assert sanitize_logs(raw) == expected
+
+
+def test_keeps_user_at_host_without_password():
+    """Leave user@host text with no URL password unchanged."""
+    raw = "+ ssh user@host and mail me@x.com"
+    assert sanitize_logs(raw) == raw
+
+
 def test_redacts_secret_query_parameters():
     """Redact secret query values without removing other parameters."""
     assert sanitize_logs("https://example.com/api?token=secret&debug=true") == (
