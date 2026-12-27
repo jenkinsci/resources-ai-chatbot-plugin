@@ -4,6 +4,7 @@ import time
 
 import pytest
 
+from api.prompts.prompt_builder import build_prompt
 from api.tools.sanitizer import sanitize_logs
 
 
@@ -36,6 +37,74 @@ from api.tools.sanitizer import sanitize_logs
 def test_redacts_secret_assignments(raw, expected):
     """Redact assignment-shaped secrets while preserving surrounding syntax."""
     assert sanitize_logs(raw) == expected
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("ERROR: password=hunter2", "ERROR: password=[REDACTED]"),
+        ("mysql:\n  password: hunter2", "mysql:\n  password: [REDACTED]"),
+        (
+            '{"db": {"password": "hunter2"}}',
+            '{"db": {"password": "[REDACTED]"}}',
+        ),
+        (
+            "User Question:\nDB_PASSWORD=hunter2",
+            "User Question:\nDB_PASSWORD=[REDACTED]",
+        ),
+        (
+            'mysql:\n  credentials:\n    password: "abc,123"',
+            'mysql:\n  credentials:\n    password: "[REDACTED]"',
+        ),
+        (
+            'ERROR: secret: docker login -p "abc,123"',
+            "ERROR: secret: [REDACTED]",
+        ),
+        ("ERROR: password:\n  hunter2", "ERROR: password:\n  [REDACTED]"),
+    ],
+)
+def test_redacts_secret_assignments_after_another_label(raw, expected):
+    """Redact a secret when a non-secret label comes right before it."""
+    assert sanitize_logs(raw) == expected
+
+
+def test_keeps_labels_below_a_secret_name():
+    """Redact only the secret in a JCasC block, not the labels below credentials."""
+    raw = "\n".join(
+        [
+            "jenkins:",
+            "  credentials:",
+            "    system:",
+            "      domainCredentials:",
+            "      - credentials:",
+            "        - usernamePassword:",
+            '            id: "github"',
+            '            password: "hunter2"',
+        ]
+    )
+    assert sanitize_logs(raw) == raw.replace("hunter2", "[REDACTED]")
+
+
+def test_redacts_secret_in_prompt_and_keeps_prompt_labels():
+    """Redact a secret in the user message without changing the prompt around it."""
+    prompt = build_prompt("DB_PASSWORD=hunter2", "", None)
+    assert sanitize_logs(prompt) == prompt.replace("hunter2", "[REDACTED]")
+
+    prompt = build_prompt("What is wrong with my password:", "", None)
+    assert sanitize_logs(prompt) == prompt
+
+
+def test_keeps_chat_history_labels_after_a_secret_name():
+    """Leave the next chat turn unchanged when a turn ends with a secret name."""
+    raw = "User: I get Invalid password:\nJenkins Assistant: Check the ID, then retry."
+    assert sanitize_logs(raw) == raw
+
+
+def test_assignment_redaction_stays_fast_on_long_lines():
+    """Keep assignment redaction linear on long lines of repeated labels."""
+    start = time.perf_counter()
+    sanitize_logs("a: " * 60000)
+    assert time.perf_counter() - start < 2
 
 
 @pytest.mark.parametrize(
@@ -377,7 +446,14 @@ def test_redacts_truncated_private_key_block():
 def test_preserves_normal_non_secret_log_lines():
     """Leave ordinary diagnostic lines unchanged."""
     raw = "\n".join(
-        ["status=failed", "HTTP_STATUS=401", "BUILD_NUMBER=123", "[ERROR] failed"]
+        [
+            "status=failed",
+            "HTTP_STATUS=401",
+            "BUILD_NUMBER=123",
+            "[ERROR] failed",
+            "ERROR: stage: status=failed",
+            "User Question:\nwhy did my password fail?",
+        ]
     )
 
     assert sanitize_logs(raw) == raw
@@ -388,6 +464,7 @@ def test_is_idempotent():
     raw = "\n".join(
         [
             "TOKEN=abc123",
+            "password: abc123",
             "Authorization: Bearer secret-token",
             "https://user:password@example.com/repository",
         ]

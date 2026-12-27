@@ -108,31 +108,40 @@ CLI_CREDENTIAL_OPTION_PATTERN = re.compile(
     re.VERBOSE,
 )
 
-# Assignments in shell, Jenkins echo, JSON-like, and config-like output.
-SECRET_ASSIGNMENT_PATTERN = re.compile(
+# Assignments in shell, Jenkins echo, JSON-like, and config-like output. The name and the
+# value are matched separately, so a secret inside the value of another label is still found.
+ASSIGNMENT_NAME_PATTERN = re.compile(
     r"""
-    (?P<prefix>
-        (?:^|[\s{,])
-        (?:\+\s*)?
-        (?:export\s+)?
-        (?:\d+:\s*)?
-        (?P<name_quote>["']?)
-        (?P<name>[A-Za-z_][A-Za-z0-9_.-]*)
-        (?P=name_quote)
-        \s*[:=]\s*
-    )
-    (?P<value>
-        "(?:\\.|[^"\\\r\n])*"
-        |
-        '(?:\\.|[^'\\\r\n])*'
-        |
-        \${[^}\r\n]*}
-        |
-        [^\r\n,;&}\]\[]+
-    )
+    (?:^|[\s{,])
+    (?:\+\s*)?
+    (?:export\s+)?
+    (?:\d+:\s*)?
+    (?P<name_quote>["']?)
+    (?P<name>[A-Za-z_][A-Za-z0-9_.-]*)
+    (?P=name_quote)
+    \s*[:=]\s*
     """,
     re.IGNORECASE | re.VERBOSE,
 )
+ASSIGNMENT_VALUE_PATTERN = re.compile(
+    r"""
+    "(?:\\.|[^"\\\r\n])*"
+    |
+    '(?:\\.|[^'\\\r\n])*'
+    |
+    \${[^}\r\n]*}
+    |
+    (?:
+        # A quoted part, such as -p "a,b", may contain the characters that end the value.
+        (?<=[\s:=])(?:"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*')
+        |
+        [^\r\n,;&}\]\[]
+    )+
+    """,
+    re.IGNORECASE | re.VERBOSE,
+)
+# Start of a line with its own label, such as "system:", "- id:" or "Jenkins Assistant:".
+LABEL_LINE_PATTERN = re.compile(r"""(?:-[ \t]+)?["']?[A-Za-z_][\w .-]*["']?:(?=\s|\Z)""")
 
 REDACTION_PATTERNS = (
     # HTTP authentication, API key headers, Jenkins crumbs, and cookies.
@@ -206,27 +215,42 @@ def _is_secret_assignment_name(name: str) -> bool:
     return bool(SECRET_NAME_RE.search(_normalize_assignment_name(name)))
 
 
-def _redact_assignment(match: re.Match[str]) -> str:
+def _redact_assignments(text: str) -> str:
     """
-    Redact a secret assignment while preserving simple quote style.
+    Redact secret assignments while preserving simple quote style.
 
     Args:
-        match (re.Match[str]): Regex match for a secret assignment.
+        text (str): Text that may contain ``name=value`` or ``name: value`` pairs.
 
     Returns:
-        str: Assignment with its value redacted.
+        str: Text with the values of secret-related names redacted.
     """
-    prefix = match.group("prefix")
-    value = match.group("value")
-    if not _is_secret_assignment_name(match.group("name")):
-        return match.group(0)
+    parts = []
+    copied_until = 0
+    position = 0
+    while name_match := ASSIGNMENT_NAME_PATTERN.search(text, position):
+        # Continue right after the name: the next name needs the space after the separator.
+        position = name_match.end("name")
+        if not _is_secret_assignment_name(name_match.group("name")):
+            continue
 
-    if value.startswith('"') and value.endswith('"'):
-        return f'{prefix}"[REDACTED]"'
-    if value.startswith("'") and value.endswith("'"):
-        return f"{prefix}'[REDACTED]'"
+        # A label on a later line is not the value, e.g. "credentials:" above "system:".
+        on_later_line = "\n" in text[position:name_match.end()]
+        if on_later_line and LABEL_LINE_PATTERN.match(text, name_match.end()):
+            continue
 
-    return f"{prefix}[REDACTED]"
+        value_match = ASSIGNMENT_VALUE_PATTERN.match(text, name_match.end())
+        if not value_match:
+            continue
+
+        value = value_match.group()
+        quote = value[0] if value[0] in "\"'" and value.endswith(value[0]) else ""
+        parts.append(text[copied_until:value_match.start()])
+        parts.append(f"{quote}[REDACTED]{quote}")
+        copied_until = position = value_match.end()
+
+    parts.append(text[copied_until:])
+    return "".join(parts)
 
 
 def _redact_docker_password(match: re.Match[str]) -> str:
@@ -337,10 +361,7 @@ def sanitize_logs(log_text: str) -> str:
         return ""
 
     sanitized_text = PRIVATE_KEY_PATTERN.sub("[REDACTED_PRIVATE_KEY]", log_text)
-    sanitized_text = SECRET_ASSIGNMENT_PATTERN.sub(
-        _redact_assignment,
-        sanitized_text,
-    )
+    sanitized_text = _redact_assignments(sanitized_text)
     sanitized_text = DOCKER_PASSWORD_PATTERN.sub(
         _redact_docker_password,
         sanitized_text,
