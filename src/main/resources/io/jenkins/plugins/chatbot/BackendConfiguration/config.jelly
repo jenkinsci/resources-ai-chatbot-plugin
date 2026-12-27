@@ -1,15 +1,25 @@
 <?jelly escape-by-default='true'?>
 <j:jelly xmlns:j="jelly:core" xmlns:f="/lib/form">
   <f:section title="Resources AI Chatbot Plugin">
-    <f:entry title="FastAPI backend URL" field="backendUrl">
-      <f:textbox />
-    </f:entry>
-    <f:entry field="autoStartBackend">
-      <f:checkbox title="Start the backend automatically" />
-    </f:entry>
-    <f:entry title="Backend directory" field="backendDirectory"
-             description="Path to the chatbot-core folder on this Jenkins machine. Run make setup-backend there first.">
-      <f:textbox />
-    </f:entry>
+    <f:radioBlock name="backendLocation" value="local" title="Run on this Jenkins machine"
+                  checked="${instance.autoStartBackend}">
+      <f:entry title="Backend directory" field="backendDirectory"
+               description="Path to the chatbot-core folder on this Jenkins machine. Run make setup-backend there first.">
+        <f:textbox />
+      </f:entry>
+      <f:entry title="FastAPI backend URL" field="backendUrl"
+               description="Jenkins starts the backend at this address after you save. This can take a few minutes.">
+        <f:textbox value="${instance.localBackendUrl}" />
+      </f:entry>
+      <f:validateButton title="Test connection" progress="Testing..." method="testConnection" with="backendUrl" />
+    </f:radioBlock>
+    <f:radioBlock name="backendLocation" value="external" title="Use an external backend"
+                  checked="${!instance.autoStartBackend}">
+      <f:entry title="FastAPI backend URL" field="backendUrl"
+               description="Address of a backend that you start yourself. The browsers of your users must be able to reach it too.">
+        <f:textbox />
+      </f:entry>
+      <f:validateButton title="Test connection" progress="Testing..." method="testConnection" with="backendUrl" />
+    </f:radioBlock>
   </f:section>
 </j:jelly>
