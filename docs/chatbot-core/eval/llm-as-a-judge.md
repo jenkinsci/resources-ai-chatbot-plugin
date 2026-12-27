@@ -239,6 +239,7 @@ Other parameters, such as thresholds, context windows, retry settings, timeouts,
 | File | Responsibility |
 | --- | --- |
 | [`chatbot-core/tests/eval/runners/get_retrieval_cache_run.py`](../../../chatbot-core/tests/eval/runners/get_retrieval_cache_run.py) | Finds an existing successful retrieval-cache artifact. |
+| [`chatbot-core/tests/eval/runners/verify_retrieval_cache.py`](../../../chatbot-core/tests/eval/runners/verify_retrieval_cache.py) | Checks that each source has a loadable index with matching metadata. |
 | [`chatbot-core/tests/eval/runners/build_shard_matrix.py`](../../../chatbot-core/tests/eval/runners/build_shard_matrix.py) | Splits the dataset into GitHub Actions matrix shards. |
 | [`chatbot-core/tests/eval/runners/generate_responses.py`](../../../chatbot-core/tests/eval/runners/generate_responses.py) | Fills `retrieval_context` and generates chatbot answers for each shard. |
 | [`chatbot-core/tests/eval/runners/validate_responses.py`](../../../chatbot-core/tests/eval/runners/validate_responses.py) | Validates response files before later pipeline stages use them. |
@@ -272,7 +273,8 @@ Other parameters, such as thresholds, context windows, retry settings, timeouts,
 ### Retrieval Edge Cases
 
 - If a retrieval vector cache is unavailable, the workflow builds one during the run.
-- Retrieval artifact files are checked before upload.
+- Each source's index and metadata must load and have matching sizes. This is checked before a cache is uploaded and again before it is used.
+- The run stops before generation if no question retrieves any document content.
 - Retrieval-context files are validated before the response-generation matrix starts.
 
 ### Evaluation Edge Cases
@@ -300,7 +302,7 @@ The evaluation workflow runs when:
 - A mentor or maintainer adds the `eval` label to a pull request.
 - A contributor updates a pull request that already has the `eval` label.
 
-The retrieval vector cache workflow runs on the 1st and 15th of each month, keeps artifacts for 28 days, and uploads the stable `retrieval-vector-database` artifact for eval workflow reuse.
+The retrieval vector cache workflow runs on the 1st and 15th of each month, keeps artifacts for 28 days, and uploads the stable `retrieval-vector-database-json` artifact for eval workflow reuse. The suffix names the metadata format: change it whenever the stored layout changes, so an evaluation never reuses a cache its branch cannot read.
 
 ### Contributor Workflow
 

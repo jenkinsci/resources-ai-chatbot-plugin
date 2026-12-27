@@ -22,15 +22,14 @@ def parse_websocket_message(raw: str) -> Optional[ChatRequest]:
     if not isinstance(data, dict):
         raise ChatMessageError("Invalid message payload. Expected JSON object.")
 
-    message = data.get("message", "")
-    if not message:
-        return None
-
-    provider = data.get("provider", "local")
-    if not isinstance(provider, str):
-        raise ChatMessageError("Provider ID must be a string.")
-
     try:
-        return ChatRequest(message=message, provider=provider)
+        return ChatRequest.model_validate(data)
     except ValidationError as exc:
+        # WebSocket clients may send empty messages that should be skipped.
+        if data.get("message") in (None, ""):
+            return None
+
+        if any(error["loc"] == ("provider",) for error in exc.errors()):
+            raise ChatMessageError("Provider ID must be a string.") from exc
+
         raise ChatMessageError("Invalid message. Expected a non-empty string.") from exc
