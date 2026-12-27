@@ -12,12 +12,12 @@ This plugin was developed as part of a Google Summer of Code 2025 and 2026 proje
 
 - **Python**: 3.12+
 - **Build tools**: `make`, `cmake` (≥3.14), C/C++ compiler (`gcc`/`clang`/MSVC)
-- **Java**: JDK 11+ and Maven 3.6+ (for plugin development)
+- **Java**: JDK 17+ and Maven 3.9.6+ (for plugin development)
 
 ### Example system package installation
 
 ```bash
-# Ubuntu/Debian/WSL
+# Ubuntu 24.04 (including WSL)
 sudo apt install -y make cmake gcc g++ python3.12 python3.12-venv python3.12-dev
 
 # macOS

@@ -15,10 +15,11 @@ https://learn.microsoft.com/en-us/windows/wsl/install
 
 Open PowerShell as Administrator and run:
 ```powershell
-wsl --install
+wsl --install -d Ubuntu-24.04
 ```
 
-This command installs WSL2 along with the default Ubuntu distribution.
+This command installs WSL2 with Ubuntu 24.04, which provides the Python 3.12
+packages used in Step 3.
 
 **Restart your PC** after this completes.
 
@@ -33,16 +34,16 @@ wsl --list --verbose
 Expected output:
 NAME      STATE           VERSION
 
-Ubuntu    Running         2
+Ubuntu-24.04    Running         2
 
 
 Make sure `VERSION` shows `2`. If it shows `1`, use the exact
 distribution name listed in the `NAME` column of `wsl --list --verbose`.
 
-For example, if your distribution is named `Ubuntu-26.04`, run:
+For example, if your distribution is named `Ubuntu-24.04`, run:
 
 ```powershell
-wsl --set-version Ubuntu-26.04 2
+wsl --set-version Ubuntu-24.04 2
 ```
 
 If your distribution is named `Ubuntu`, use `wsl --set-version Ubuntu 2` instead.
@@ -106,7 +107,7 @@ MAVEN_VERSION=3.9.9
 
 Download Maven:
 ```bash
-wget https://downloads.apache.org/maven/maven-3/${MAVEN_VERSION}/binaries/apache-maven-${MAVEN_VERSION}-bin.tar.gz
+wget https://archive.apache.org/dist/maven/maven-3/${MAVEN_VERSION}/binaries/apache-maven-${MAVEN_VERSION}-bin.tar.gz
 ```
 
 Extract the archive:
