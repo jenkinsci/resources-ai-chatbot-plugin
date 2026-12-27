@@ -118,7 +118,12 @@ def merge_shards(
 
     merged_entries = deepcopy(source_entries)
     for entry in merged_entries:
-        entry["actual_output"] = outputs_by_id.get(entry.get("id"), "")
+        if not isinstance(entry, dict):
+            continue
+        entry_id = entry.get("id")
+        entry["actual_output"] = (
+            outputs_by_id.get(entry_id, "") if isinstance(entry_id, str) else ""
+        )
 
     errors.extend(validate_entries(merged_entries, question_count))
     output_file.parent.mkdir(parents=True, exist_ok=True)
