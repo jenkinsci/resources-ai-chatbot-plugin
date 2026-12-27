@@ -1,4 +1,4 @@
-"""Verify that every retrieval source has a loadable, matching index and metadata pair."""
+"""Verify that every retrieval source has FAISS and BM25 indexes that match its metadata."""
 
 import logging
 import os
@@ -20,12 +20,13 @@ logger = logging.getLogger("eval-verify-retrieval-cache")
 
 def find_cache_errors() -> list[str]:
     """
-    Load each source through the production retriever and check the pair matches.
+    Load each source through the production retrievers and check they match.
 
     Returns:
         list[str]: One message per unusable source, or an empty list.
     """
     load_vector_index = import_module("rag.retriever.retriever_utils").load_vector_index
+    bm25_indexer = import_module("rag.embedding.bm25_indexer").indexer
 
     errors: list[str] = []
     for source in SOURCES:
@@ -43,6 +44,15 @@ def find_cache_errors() -> list[str]:
                 f"{source}: index has {index.ntotal} vectors "
                 f"but metadata has {len(metadata)} entries"
             )
+        else:
+            bm25_index = bm25_indexer.get(source)
+            if bm25_index is None:
+                errors.append(f"{source}: BM25 index could not be loaded")
+            elif bm25_index.doc_count != len(metadata):
+                errors.append(
+                    f"{source}: BM25 index has {bm25_index.doc_count} chunks "
+                    f"but metadata has {len(metadata)} entries"
+                )
     return errors
 
 

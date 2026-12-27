@@ -145,21 +145,25 @@ run-data-graph: run-data-graph-plugins
 # One FAISS index per source — file naming ({source}_index.idx / {source}_metadata.json)
 # matches what rag/retriever/retriever_utils.load_vector_index expects and the
 # tool_names values in api/config/config.yml.
+# The BM25 index of a source is built from its metadata file, so it runs second.
 
 run-data-storage-plugins: setup-backend
 	@$(BACKEND_SHELL) && \
 	echo "### EMBEDDING AND STORING PLUGIN CHUNKS ###" && \
-	python3 rag/vectorstore/store_embeddings.py --source plugins
+	python3 rag/vectorstore/store_embeddings.py --source plugins && \
+	python3 rag/embedding/bm25_indexer.py --source plugins
 
 run-data-storage-docs: setup-backend
 	@$(BACKEND_SHELL) && \
 	echo "### EMBEDDING AND STORING JENKINS DOCS CHUNKS ###" && \
-	python3 rag/vectorstore/store_embeddings.py --source docs
+	python3 rag/vectorstore/store_embeddings.py --source docs && \
+	python3 rag/embedding/bm25_indexer.py --source docs
 
 run-data-storage-discourse: setup-backend
 	@$(BACKEND_SHELL) && \
 	echo "### EMBEDDING AND STORING DISCOURSE CHUNKS ###" && \
-	python3 rag/vectorstore/store_embeddings.py --source discourse
+	python3 rag/vectorstore/store_embeddings.py --source discourse && \
+	python3 rag/embedding/bm25_indexer.py --source discourse
 
 run-data-storage: run-data-storage-plugins run-data-storage-docs run-data-storage-discourse
 

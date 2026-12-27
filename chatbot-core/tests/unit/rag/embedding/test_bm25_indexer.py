@@ -1,9 +1,13 @@
 """Unit tests for rag.embedding.bm25_indexer.BM25Indexer."""
 
+import json
+import os
+
 import pytest
 
 from rag.embedding import bm25_indexer
 from rag.embedding.bm25_indexer import BM25Indexer
+from rag.vectorstore.vectorstore_utils import VECTOR_STORE_DIR
 
 SPARSE_RETRIEVER = "rag.embedding.bm25_indexer.SparseRetriever"
 
@@ -21,8 +25,19 @@ BM25_SETTINGS = {
 }
 
 
-def _config(index_name="plugins", file_path="data/chunks.jsonl"):
-    """Build one indexer config mapping a name to a chunk file."""
+CHUNKS = [{"id": "chunk-1", "chunk_text": "Jenkins agent", "metadata": {}, "code_blocks": []}]
+
+
+@pytest.fixture(name="metadata_file")
+def saved_metadata(tmp_path):
+    """Write the metadata file that is saved together with a FAISS index."""
+    path = tmp_path / "docs_metadata.json"
+    path.write_text(json.dumps(CHUNKS), encoding="utf-8")
+    return str(path)
+
+
+def _config(index_name="plugins", file_path="data/plugins_metadata.json"):
+    """Build one indexer config mapping a name to a metadata file."""
     return {"index_name": index_name, "file_path": file_path}
 
 
@@ -34,7 +49,7 @@ def _make_indexer(mocker, configs=None):
 def test_init_stores_configs_logger_and_empty_cache(mocker):
     """__init__ keeps the supplied configs and logger and starts with no retrievers."""
     logger = mocker.Mock()
-    configs = [_config("plugins"), _config("docs", "docs.jsonl")]
+    configs = [_config("plugins"), _config("docs", "docs_metadata.json")]
 
     indexer = BM25Indexer(configs, logger)
 
@@ -74,7 +89,7 @@ def test_build_skips_config_when_index_config_returns_none(mocker):
 
 def test_build_keeps_successful_indexes_when_another_returns_none(mocker):
     """A failed config does not drop indexes that were built successfully."""
-    configs = [_config("plugins", "plugins.jsonl"), _config("docs", "docs.jsonl")]
+    configs = [_config("plugins"), _config("docs", "docs_metadata.json")]
     indexer = _make_indexer(mocker, configs)
     plugins = mocker.Mock()
     mocker.patch.object(indexer, "_index_config", side_effect=[plugins, None])
@@ -97,7 +112,7 @@ def test_build_with_empty_configs_does_not_touch_sparse_retriever(mocker):
 
 def test_build_overwrites_duplicate_index_names(mocker):
     """Later configs with the same index name replace the retriever stored earlier."""
-    configs = [_config("plugins", "first.jsonl"), _config("plugins", "second.jsonl")]
+    configs = [_config("plugins", "first.json"), _config("plugins", "second.json")]
     indexer = _make_indexer(mocker, configs)
     first = mocker.Mock()
     second = mocker.Mock()
@@ -119,74 +134,92 @@ def test_index_config_returns_none_when_sparse_retriever_unavailable(mocker):
     indexer.logger.error.assert_not_called()
 
 
-def test_index_config_logs_and_returns_none_when_indexing_fails(mocker):
+def test_index_config_logs_and_returns_none_when_indexing_fails(mocker, metadata_file):
     """Indexing errors are logged and turned into a None retriever."""
     indexer = _make_indexer(mocker)
     instance = mocker.Mock()
-    instance.index_file.side_effect = OSError("file not found")
+    instance.index.side_effect = OSError("disk full")
     sparse_cls = mocker.patch(SPARSE_RETRIEVER, return_value=instance)
+    config = _config("docs", metadata_file)
 
-    result = indexer._index_config(_config())  # pylint: disable=protected-access
+    result = indexer._index_config(config)  # pylint: disable=protected-access
 
     assert result is None
-    sparse_cls.assert_called_once_with(index_name="plugins", **BM25_SETTINGS)
+    sparse_cls.assert_called_once_with(index_name="docs", **BM25_SETTINGS)
     indexer.logger.error.assert_called_once_with(
         "Error in creating the index for %s. Error: %s",
-        "plugins",
-        "file not found",
+        "docs",
+        "disk full",
     )
 
 
-def test_index_config_returns_indexed_retriever(mocker):
-    """A successful index_file result is the retriever _index_config returns."""
+@pytest.mark.parametrize("content", [None, "[]", "{broken"])
+def test_index_config_skips_missing_or_empty_metadata(mocker, tmp_path, content):
+    """Without chunks no index is built, so an older one is not overwritten."""
+    path = tmp_path / "docs_metadata.json"
+    if content is not None:
+        path.write_text(content, encoding="utf-8")
+    sparse_cls = mocker.patch(SPARSE_RETRIEVER)
+    indexer = _make_indexer(mocker)
+
+    result = indexer._index_config(  # pylint: disable=protected-access
+        _config("docs", str(path))
+    )
+
+    assert result is None
+    sparse_cls.assert_not_called()
+    indexer.logger.error.assert_called_with("No chunks to index for %s.", "docs")
+
+
+def test_index_config_returns_indexed_retriever(mocker, metadata_file):
+    """A successful index result is the retriever _index_config returns."""
     indexer = _make_indexer(mocker)
     constructed = mocker.Mock()
     indexed = mocker.Mock()
-    constructed.index_file.return_value = indexed
+    constructed.index.return_value = indexed
     mocker.patch(SPARSE_RETRIEVER, return_value=constructed)
+    config = _config("docs", metadata_file)
 
-    result = indexer._index_config(_config())  # pylint: disable=protected-access
+    result = indexer._index_config(config)  # pylint: disable=protected-access
 
     assert result is indexed
 
 
-def test_index_config_passes_bm25_settings_and_document_callback(mocker):
+def test_index_config_passes_bm25_settings_and_document_callback(mocker, metadata_file):
     """Indexing uses BM25 settings and maps each chunk id and text into the index."""
     indexer = _make_indexer(mocker)
     constructed = mocker.Mock()
     indexed = mocker.Mock()
     captured = {}
 
-    def index_file(path, show_progress, callback):
-        captured["path"] = path
+    def index(collection, show_progress, callback):
         captured["show_progress"] = show_progress
-        captured["document"] = callback(
-            {"id": "chunk-1", "chunk_text": "Jenkins agent"}
-        )
+        captured["documents"] = [callback(chunk) for chunk in collection]
         return indexed
 
-    constructed.index_file.side_effect = index_file
+    constructed.index.side_effect = index
     sparse_cls = mocker.patch(SPARSE_RETRIEVER, return_value=constructed)
-    config = _config("docs", "data/processed/chunks_docs.jsonl")
+    config = _config("docs", metadata_file)
 
     result = indexer._index_config(config)  # pylint: disable=protected-access
 
     assert result is indexed
     sparse_cls.assert_called_once_with(index_name="docs", **BM25_SETTINGS)
     assert captured == {
-        "path": "data/processed/chunks_docs.jsonl",
         "show_progress": True,
-        "document": {"id": "chunk-1", "text": "Jenkins agent"},
+        "documents": [{"id": "chunk-1", "text": "Jenkins agent"}],
     }
 
 
-def test_index_config_propagates_constructor_errors(mocker):
+def test_index_config_propagates_constructor_errors(mocker, metadata_file):
     """SparseRetriever construction sits outside the indexing try block."""
     mocker.patch(SPARSE_RETRIEVER, side_effect=RuntimeError("retriever init failed"))
     indexer = _make_indexer(mocker)
 
     with pytest.raises(RuntimeError, match="retriever init failed"):
-        indexer._index_config(_config())  # pylint: disable=protected-access
+        indexer._index_config(  # pylint: disable=protected-access
+            _config("docs", metadata_file)
+        )
 
     indexer.logger.error.assert_not_called()
 
@@ -271,7 +304,7 @@ def test_get_empty_index_name_is_forwarded_to_load(mocker):
 
 
 def test_module_indexer_registers_default_sources():
-    """The module indexer is wired to the plugins, docs, and discourse chunk files."""
+    """The module indexer reads the metadata saved with each source's FAISS index."""
     configs = bm25_indexer.indexer.index_configs
 
     assert [config["index_name"] for config in configs] == [
@@ -280,7 +313,13 @@ def test_module_indexer_registers_default_sources():
         "discourse",
     ]
     assert [config["file_path"] for config in configs] == [
-        "data/processed/chunks_plugin_docs.jsonl",
-        "data/processed/chunks_docs.jsonl",
-        "data/processed/chunks_discourse_docs.jsonl",
+        os.path.join(VECTOR_STORE_DIR, "plugins_metadata.json"),
+        os.path.join(VECTOR_STORE_DIR, "docs_metadata.json"),
+        os.path.join(VECTOR_STORE_DIR, "discourse_metadata.json"),
     ]
+
+
+@pytest.mark.skipif(bm25_indexer.SparseRetriever is None, reason="retriv is not installed")
+def test_indexes_are_stored_next_to_the_faiss_ones():
+    """retriv must not use ~/.retriv, which the retrieval cache does not keep."""
+    assert os.environ["RETRIV_BASE_PATH"] == os.path.join(VECTOR_STORE_DIR, "bm25")

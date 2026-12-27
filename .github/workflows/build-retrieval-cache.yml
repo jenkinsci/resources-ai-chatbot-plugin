@@ -58,7 +58,7 @@ jobs:
           artifact_name="${RETRIEVAL_CACHE_ARTIFACT}"
           if [[ -z "$artifact_name" ]]; then
             # Keep in sync with default_artifact_name() in get_retrieval_cache_run.py.
-            artifact_name="retrieval-vector-database-json"
+            artifact_name="retrieval-vector-database-json-bm25"
           fi
           echo "artifact_name=$artifact_name" >> "$GITHUB_OUTPUT"
 

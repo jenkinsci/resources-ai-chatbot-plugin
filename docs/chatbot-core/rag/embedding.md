@@ -47,9 +47,17 @@ Builds and loads the keyword-based (BM25) indexes used by hybrid search, using t
 #### Key Methods
 
 - **`BM25Indexer.build()`**  
-  Indexes each configured chunk file and caches the resulting retrievers by index name.
+  Indexes the chunks in each source's `{source}_metadata.json` and caches the resulting retrievers by index name.
 
 - **`BM25Indexer.get(index_name)`**  
   Returns the cached retriever for an index, or loads it from disk if it was built earlier.
+
+The indexes are saved in `data/embeddings/bm25/`, next to the FAISS ones. `make run-data-storage` builds both. To build only the BM25 indexes from existing metadata files, run this from `chatbot-core/`:
+
+```bash
+PYTHONPATH=$(pwd) python rag/embedding/bm25_indexer.py
+```
+
+Pass `--source` to build a single one (`plugins`, `docs` or `discourse`).
 
 If `retriv` is not installed, the indexer is disabled and keyword search returns no results.
