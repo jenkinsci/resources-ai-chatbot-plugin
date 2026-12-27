@@ -25,6 +25,13 @@ KNOWN_HEADING_PATTERN = re.compile(
     re.IGNORECASE,
 )
 UNRESOLVED_SUBJECT_PATTERN = re.compile(r"^(?:it|they)\b", re.IGNORECASE)
+# Matches a negation right before a relation, as in "does not directly require".
+# "not only" is excluded because "not only requires X" is still a requirement.
+NEGATED_RELATION_PREFIX_PATTERN = re.compile(
+    r"(?:\b(?:not|never|cannot|no longer)|n['\u2019]t)"
+    r"(?:\s+(?!only\b)(?:an?|\w+ly)){0,2}\s+$",
+    re.IGNORECASE,
+)
 CHANGELOG_HEADING_PATTERN = re.compile(
     r"^(?:changelog|release notes?|version history)\b",
     re.IGNORECASE,
@@ -390,6 +397,20 @@ def has_valid_relation_subject(sentence: str, relation_start: int) -> bool:
     return not UNRESOLVED_SUBJECT_PATTERN.match(subject)
 
 
+def is_negated_relation(sentence: str, relation_start: int) -> bool:
+    """
+    Check whether a relation phrase is directly negated.
+
+    Args:
+        sentence (str): Sentence containing the relation phrase.
+        relation_start (int): Start offset of the relation phrase.
+
+    Returns:
+        bool: True for wording such as "does not require".
+    """
+    return bool(NEGATED_RELATION_PREFIX_PATTERN.search(sentence[:relation_start]))
+
+
 def is_changelog_span(text: str) -> bool:
     """
     Identify spans that describe historical release changes.
@@ -439,6 +460,8 @@ def extract_triples_from_sentence(
     for relation, pattern in RELATION_PATTERNS:
         for match in pattern.finditer(sentence):
             if not has_valid_relation_subject(sentence, match.start()):
+                continue
+            if is_negated_relation(sentence, match.start()):
                 continue
 
             evidence_text = sentence
