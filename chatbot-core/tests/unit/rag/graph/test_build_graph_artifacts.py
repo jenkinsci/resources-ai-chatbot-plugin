@@ -320,6 +320,68 @@ def test_run_graph_build_merges_update_center_into_one_graph(tmp_path):
     assert "1.2.3" in edge["evidence"]
 
 
+@pytest.mark.parametrize(
+    ("text", "dependencies", "expected"),
+    [
+        (
+            "This feature requires Target Plugin.",
+            [{"name": "target-plugin", "optional": True}],
+            [("OPTIONAL_DEPENDS_ON", "jenkins_update_center")],
+        ),
+        (
+            "This plugin optionally depends on Target Plugin.",
+            [{"name": "target-plugin", "optional": False}],
+            [("DEPENDS_ON", "jenkins_update_center")],
+        ),
+        (
+            "This feature requires Target Plugin.",
+            [{"name": "other-plugin", "optional": False}],
+            [("DEPENDS_ON", "jenkins_plugins_documentation")],
+        ),
+    ],
+    ids=["required-in-docs", "optional-in-docs", "only-in-docs"],
+)
+def test_run_graph_build_uses_update_center_dependency_type(
+    tmp_path, text, dependencies, expected
+):
+    """Verify docs cannot change a dependency type the Update Center declares."""
+    mock_logger = Mock()
+    plugin_names_path = tmp_path / "plugin_names.json"
+    chunks_path = tmp_path / "chunks_plugin_docs.json"
+    update_center_path = tmp_path / "update-center.actual.json"
+    paths = GraphArtifactPaths(
+        graph_path=tmp_path / "graph" / "plugin_graph.json",
+        triples_path=tmp_path / "graph" / "triples.jsonl",
+        report_path=tmp_path / "graph" / "extraction_report.json",
+    )
+    plugin_names_path.write_text(
+        json.dumps(["source-plugin", "target-plugin", "other-plugin"]),
+        encoding="utf-8",
+    )
+    chunks_path.write_text(
+        json.dumps([build_chunk("source-plugin", text)]),
+        encoding="utf-8",
+    )
+    update_center_path.write_text(
+        json.dumps({"plugins": {"source-plugin": {"dependencies": dependencies}}}),
+        encoding="utf-8",
+    )
+
+    run_graph_build(
+        plugin_names_path=plugin_names_path,
+        chunks_path=chunks_path,
+        artifact_paths=paths,
+        logger=mock_logger,
+        update_center_path=update_center_path,
+    )
+    graph = load_graph(str(paths.graph_path), mock_logger)
+
+    edges = graph.get_edge_data("source-plugin", "target-plugin")
+    assert [
+        (edge["relation"], edge["source_data_source"]) for edge in edges.values()
+    ] == expected
+
+
 def test_run_graph_build_keeps_documentation_conflicts(tmp_path):
     """Verify dependency precedence does not remove other relation types."""
     mock_logger = Mock()

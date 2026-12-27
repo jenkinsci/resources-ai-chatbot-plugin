@@ -35,6 +35,12 @@ DEFAULT_UPDATE_CENTER_PATH = GRAPH_ROOT / "data" / "raw" / "update-center.actual
 DEFAULT_UPDATE_CENTER_URL = "https://updates.jenkins.io/update-center.actual.json"
 UPDATE_CENTER_DATA_SOURCE = "jenkins_update_center"
 DEFAULT_GRAPH_REFRESH_INTERVAL_SECONDS = 24 * 60 * 60
+DEPENDENCY_RELATIONS = frozenset(
+    {
+        GraphRelationType.DEPENDS_ON.value,
+        GraphRelationType.OPTIONAL_DEPENDS_ON.value,
+    }
+)
 
 
 def load_plugin_ids(path: Path) -> list[str]:
@@ -320,23 +326,18 @@ def run_graph_build(
             for dependency in plugin.get("dependencies", [])
         ]
 
-    update_center_keys = {
-        (
-            triple.source.entity_id,
-            triple.relation,
-            triple.target.entity_id,
-        )
+    # The Update Center decides whether a dependency is required or optional, so
+    # documentation wording must not add the other type for the same plugins.
+    update_center_pairs = {
+        (triple.source.entity_id, triple.target.entity_id)
         for triple in update_center_triples
     }
     triples = [
         triple
         for triple in documentation_triples
-        if (
-            triple.source.entity_id,
-            triple.relation,
-            triple.target.entity_id,
-        )
-        not in update_center_keys
+        if triple.relation not in DEPENDENCY_RELATIONS
+        or (triple.source.entity_id, triple.target.entity_id)
+        not in update_center_pairs
     ]
     triples.extend(update_center_triples)
     triples = deduplicate_triples(triples)
