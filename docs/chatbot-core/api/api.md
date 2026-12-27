@@ -112,9 +112,12 @@ Retrieves the conversation history for a session. Restores persisted sessions fr
       "role": "ai",
       "content": "string"
     }
-  ]
+  ],
+  "generating": false
 }
 ```
+
+`generating` is `true` while a reply is still being generated. The reply is added to `messages` once it is completed.
 
 **Error responses:**
 - `404 Not Found`: Session does not exist.
