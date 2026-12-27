@@ -1,4 +1,9 @@
 import { type Message, type FileAttachment } from "../model/Message";
+import {
+  HISTORY_ERROR,
+  type HistoryError,
+  type SessionHistory,
+} from "../model/SessionHistory";
 import { getChatbotText } from "../data/chatbotTexts";
 import { v4 as uuidv4 } from "uuid";
 import { CHATBOT_API_TIMEOUTS_MS, API_BASE_URL } from "../config";
@@ -130,23 +135,17 @@ export const fetchChatbotReply = async (
   return createBotMessage(botReply);
 };
 
-export interface SessionHistory {
-  messages: { role: string; content: string }[];
-  generating: boolean;
-}
-
 /**
  * Fetches the messages the backend stored for a session.
  *
  * @param sessionId - The session id of the chat
  * @param signal - Signal used to cancel the request
- * @returns The history, "not-found" if the session no longer exists, or
- * "unavailable" if the backend could not be reached
+ * @returns The history, or the reason why it could not be loaded
  */
 export const fetchSessionHistory = async (
   sessionId: string,
   signal: AbortSignal,
-): Promise<SessionHistory | "not-found" | "unavailable"> => {
+): Promise<SessionHistory | HistoryError> => {
   try {
     const response = await fetch(
       `${API_BASE_URL}/api/chatbot/sessions/${sessionId}/message`,
@@ -160,14 +159,14 @@ export const fetchSessionHistory = async (
     );
 
     if (response.status === 404) {
-      return "not-found";
+      return HISTORY_ERROR.NOT_FOUND;
     }
-    return response.ok ? await response.json() : "unavailable";
+    return response.ok ? await response.json() : HISTORY_ERROR.UNAVAILABLE;
   } catch (error: unknown) {
     if (!signal.aborted) {
       console.error("Failed to fetch the chat history:", error);
     }
-    return "unavailable";
+    return HISTORY_ERROR.UNAVAILABLE;
   }
 };
 

@@ -1,4 +1,5 @@
 import * as chatbotApi from "../api/chatbot";
+import { HISTORY_ERROR } from "../model/SessionHistory";
 import { loadRememberedChats, rememberChat } from "../utils/chatbotStorage";
 import { restoreChats } from "../utils/restoreChats";
 
@@ -61,7 +62,7 @@ describe("restoreChats", () => {
   it("forgets the chats that the backend no longer has", async () => {
     mockHistories({
       older: { generating: false, messages: [] },
-      newer: "not-found",
+      newer: HISTORY_ERROR.NOT_FOUND,
     });
 
     const restored = await restoreChats();
@@ -71,7 +72,10 @@ describe("restoreChats", () => {
   });
 
   it("keeps the chats remembered if the backend is unavailable", async () => {
-    mockHistories({ older: "unavailable", newer: "unavailable" });
+    mockHistories({
+      older: HISTORY_ERROR.UNAVAILABLE,
+      newer: HISTORY_ERROR.UNAVAILABLE,
+    });
 
     await expect(restoreChats()).resolves.toEqual([]);
     expect(rememberedIds()).toEqual(["newer", "older"]);

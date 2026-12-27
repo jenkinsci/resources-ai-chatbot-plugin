@@ -1,12 +1,9 @@
 import { v4 as uuidv4 } from "uuid";
-import {
-  createBotMessage,
-  fetchSessionHistory,
-  type SessionHistory,
-} from "../api/chatbot";
+import { createBotMessage, fetchSessionHistory } from "../api/chatbot";
 import { getChatbotText } from "../data/chatbotTexts";
 import { type ChatSession } from "../model/ChatSession";
 import { type Message } from "../model/Message";
+import { HISTORY_ERROR, type SessionHistory } from "../model/SessionHistory";
 import {
   forgetChat,
   loadRememberedChats,
@@ -31,11 +28,11 @@ const restoreChat = async ({
 }: RememberedChat): Promise<ChatSession | null> => {
   const history = await fetchSessionHistory(id, new AbortController().signal);
 
-  if (history === "not-found") {
+  if (history === HISTORY_ERROR.NOT_FOUND) {
     forgetChat(id);
     return null;
   }
-  if (history === "unavailable") {
+  if (history === HISTORY_ERROR.UNAVAILABLE) {
     return null;
   }
   return {

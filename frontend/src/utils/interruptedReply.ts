@@ -1,11 +1,8 @@
-import {
-  createBotMessage,
-  fetchSessionHistory,
-  type SessionHistory,
-} from "../api/chatbot";
+import { createBotMessage, fetchSessionHistory } from "../api/chatbot";
 import { CHATBOT_API_TIMEOUTS_MS } from "../config";
 import { type ChatSession } from "../model/ChatSession";
 import { type Message } from "../model/Message";
+import { HISTORY_ERROR, type SessionHistory } from "../model/SessionHistory";
 
 export const HISTORY_POLL_INTERVAL_MS = 2000;
 
@@ -28,10 +25,10 @@ export const waitForCompletedHistory = async (
   while (!signal.aborted && Date.now() < deadline) {
     const result = await fetchSessionHistory(sessionId, signal);
 
-    if (result === "not-found") {
+    if (result === HISTORY_ERROR.NOT_FOUND) {
       return null;
     }
-    if (result !== "unavailable" && !result.generating) {
+    if (result !== HISTORY_ERROR.UNAVAILABLE && !result.generating) {
       return result.messages;
     }
     await wait(HISTORY_POLL_INTERVAL_MS);

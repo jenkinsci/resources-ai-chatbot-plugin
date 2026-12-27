@@ -1,5 +1,6 @@
 import * as chatbotApi from "../api/chatbot";
 import { type ChatSession } from "../model/ChatSession";
+import { HISTORY_ERROR } from "../model/SessionHistory";
 import {
   HISTORY_POLL_INTERVAL_MS,
   waitForInterruptedReply,
@@ -49,7 +50,7 @@ describe("waitForInterruptedReply", () => {
   it("keeps checking until the reply is completed", async () => {
     fetchSessionHistory
       .mockResolvedValueOnce({ generating: true, messages: [] })
-      .mockResolvedValueOnce("unavailable")
+      .mockResolvedValueOnce(HISTORY_ERROR.UNAVAILABLE)
       .mockResolvedValueOnce(history("Hello", "Hi there"));
 
     const reply = recover();
@@ -68,7 +69,7 @@ describe("waitForInterruptedReply", () => {
   });
 
   it.each([
-    ["the session no longer exists", "not-found"],
+    ["the session no longer exists", HISTORY_ERROR.NOT_FOUND],
     ["the generation failed", history()],
     ["only another question was answered", history("Other", "Other reply")],
   ])("returns null when %s", async (_case, result) => {

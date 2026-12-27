@@ -7,6 +7,7 @@ import {
 } from "@testing-library/react";
 import { Chatbot } from "../components/Chatbot";
 import * as chatbotApi from "../api/chatbot";
+import { HISTORY_ERROR } from "../model/SessionHistory";
 import { getChatbotText } from "../data/chatbotTexts";
 import * as contextObserver from "../utils/useContextObserver";
 import type { SidebarProps } from "../components/Sidebar";
@@ -456,9 +457,25 @@ describe("Chatbot component", () => {
       );
     });
 
+    it("stops waiting for the reply when it is cancelled", async () => {
+      let signal: AbortSignal | undefined;
+      (chatbotApi.fetchSessionHistory as jest.Mock).mockImplementationOnce(
+        (_: string, historySignal: AbortSignal) => {
+          signal = historySignal;
+          return new Promise(() => {});
+        },
+      );
+
+      openInterruptedChat();
+      fireEvent.click(screen.getByText("Cancel Message"));
+
+      expect(signal?.aborted).toBe(true);
+      expect(screen.getByTestId("messages")).toHaveTextContent(/^Hello$/);
+    });
+
     it("clears the loading state if the session no longer exists", async () => {
       (chatbotApi.fetchSessionHistory as jest.Mock).mockResolvedValueOnce(
-        "not-found",
+        HISTORY_ERROR.NOT_FOUND,
       );
 
       openInterruptedChat();

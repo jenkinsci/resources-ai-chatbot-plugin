@@ -57,6 +57,9 @@ _ROLE_TO_MESSAGE_CLASS = {
 }
 # sessionId --> number of replies currently being generated
 _generating = Counter()
+# Only guards _generating. Never held together with _lock, so that the two
+# cannot deadlock.
+_generating_lock = Lock()
 
 
 def init_session() -> str:
@@ -202,12 +205,12 @@ def track_generation(session_id: str):
     Args:
         session_id (str): The session identifier.
     """
-    with _lock:
+    with _generating_lock:
         _generating[session_id] += 1
     try:
         yield
     finally:
-        with _lock:
+        with _generating_lock:
             _generating[session_id] -= 1
             if _generating[session_id] <= 0:
                 del _generating[session_id]
@@ -223,7 +226,7 @@ def is_generating(session_id: str) -> bool:
     Returns:
         bool: True if at least one reply is being generated, False otherwise.
     """
-    with _lock:
+    with _generating_lock:
         return session_id in _generating
 
 
@@ -231,6 +234,7 @@ def reset_sessions():
     """Helper function to clear all sessions. Useful for testing."""
     with _lock:
         _sessions.clear()
+    with _generating_lock:
         _generating.clear()
 
 

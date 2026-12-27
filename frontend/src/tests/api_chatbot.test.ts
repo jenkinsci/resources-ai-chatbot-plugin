@@ -9,6 +9,7 @@ import {
 } from "../api/chatbot";
 
 import { callChatbotApi } from "../utils/callChatbotApi";
+import { HISTORY_ERROR } from "../model/SessionHistory";
 import { getChatbotText } from "../data/chatbotTexts";
 import { API_BASE_URL, CHATBOT_API_TIMEOUTS_MS } from "../config";
 
@@ -154,8 +155,8 @@ describe("chatbotApi", () => {
     });
 
     it.each([
-      [404, "not-found"],
-      [500, "unavailable"],
+      [404, HISTORY_ERROR.NOT_FOUND],
+      [500, HISTORY_ERROR.UNAVAILABLE],
     ])("maps HTTP %i to %s", async (status, expected) => {
       (globalThis.fetch as jest.Mock).mockResolvedValueOnce({
         ok: false,
@@ -171,7 +172,7 @@ describe("chatbotApi", () => {
         new TypeError("Failed to fetch"),
       );
 
-      await expect(fetchHistory()).resolves.toBe("unavailable");
+      await expect(fetchHistory()).resolves.toBe(HISTORY_ERROR.UNAVAILABLE);
       consoleErrorSpy.mockRestore();
     });
   });
