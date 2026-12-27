@@ -47,7 +47,8 @@ const BUILD_ANALYSIS_ACTION_DELAY_MS = 2000;
 const BACKEND_HEALTH_POLL_INTERVAL_MS = 5 * 60 * 1000;
 
 export const Chatbot = () => {
-  const abortControllerRef = useRef<AbortController | null>(null);
+  // One controller per chat, since several chats can wait for a reply at once.
+  const abortControllersRef = useRef(new Map<string, AbortController>());
 
   const [isOpen, setIsOpen] = useState(false);
   const [input, setInput] = useState("");
@@ -198,10 +199,13 @@ export const Chatbot = () => {
     setSessions(updatedSessions);
     setIsPopupOpen(false);
     setPendingLogContext(null);
-    if (updatedSessions.length === 0) {
-      setCurrentSessionId(null);
-    } else {
-      setCurrentSessionId(updatedSessions[0].id);
+    if (sessionIdToDelete === currentSessionId) {
+      if (updatedSessions.length === 0) {
+        // No chats left, go back to the welcome page.
+        setCurrentSessionId(null);
+      } else {
+        setCurrentSessionId(updatedSessions[0].id);
+      }
     }
   };
 
@@ -328,7 +332,7 @@ export const Chatbot = () => {
       ),
     );
     const controller = new AbortController();
-    abortControllerRef.current = controller;
+    abortControllersRef.current.set(currentSessionId, controller);
 
     appendMessageToCurrentSession(userMessage);
 
@@ -354,6 +358,10 @@ export const Chatbot = () => {
                 controller.signal,
                 selectedProviderId,
               );
+      // The API helpers resolve with an error message when a request is aborted.
+      if (controller.signal.aborted) {
+        return;
+      }
       appendMessageToCurrentSession(botReply);
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") {
@@ -362,7 +370,9 @@ export const Chatbot = () => {
       }
       throw error;
     } finally {
-      abortControllerRef.current = null;
+      if (abortControllersRef.current.get(currentSessionId) === controller) {
+        abortControllersRef.current.delete(currentSessionId);
+      }
       setSessions((prev) =>
         prev.map((s) =>
           s.id === currentSessionId
@@ -377,8 +387,10 @@ export const Chatbot = () => {
     await sendMessageWithPayload();
   };
   const handleCancelMessage = () => {
-    abortControllerRef.current?.abort();
-    abortControllerRef.current = null;
+    if (!currentSessionId) return;
+
+    abortControllersRef.current.get(currentSessionId)?.abort();
+    abortControllersRef.current.delete(currentSessionId);
 
     setSessions((prev) =>
       prev.map((s) =>
