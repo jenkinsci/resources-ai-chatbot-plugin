@@ -137,6 +137,7 @@ run-data-graph-plugins: setup-backend
 	@$(BACKEND_SHELL) && \
 	echo "### BUILDING GRAPHRAG PLUGIN GRAPH ARTIFACTS ###" && \
 	python3 rag/graph/build_graph_artifacts.py \
+	  --refresh-update-center \
 	  --update-center-path data/raw/update-center.actual.json
 
 run-data-graph: run-data-graph-plugins
