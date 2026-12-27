@@ -26,10 +26,11 @@ KNOWN_HEADING_PATTERN = re.compile(
 )
 UNRESOLVED_SUBJECT_PATTERN = re.compile(r"^(?:it|they)\b", re.IGNORECASE)
 # Matches a negation right before a relation, as in "does not directly require".
-# Emphasis such as "not only requires X" is excluded because X is still required.
+# Only these adverbs may come in between, because after others, as in "not merely
+# requires X", X is still required.
 NEGATED_RELATION_PREFIX_PATTERN = re.compile(
     r"(?:\b(?:not|never|cannot|no longer)|n['\u2019]t)"
-    r"(?:\s+(?!(?:only|merely|simply|solely)\b)(?:an?|\w+ly)){0,2}\s+$",
+    r"(?:\s+(?:an?|actually|currently|directly|necessarily|really|strictly)){0,2}\s+$",
     re.IGNORECASE,
 )
 CHANGELOG_HEADING_PATTERN = re.compile(
@@ -411,6 +412,28 @@ def is_negated_relation(sentence: str, relation_start: int) -> bool:
     return bool(NEGATED_RELATION_PREFIX_PATTERN.search(sentence[:relation_start]))
 
 
+def find_target_end(sentence: str, relation_end: int) -> int:
+    """
+    Find where the targets of a relation phrase must end.
+
+    Args:
+        sentence (str): Sentence containing the relation phrase.
+        relation_end (int): End offset of the relation phrase.
+
+    Returns:
+        int: Start of the next negated relation, or the sentence length.
+    """
+    return min(
+        (
+            match.start()
+            for _, pattern in RELATION_PATTERNS
+            for match in pattern.finditer(sentence, relation_end)
+            if is_negated_relation(sentence, match.start())
+        ),
+        default=len(sentence),
+    )
+
+
 def is_changelog_span(text: str) -> bool:
     """
     Identify spans that describe historical release changes.
@@ -466,7 +489,7 @@ def extract_triples_from_sentence(
 
             evidence_text = sentence
             target_entities = resolve_target_entities(
-                sentence[match.end():],
+                sentence[match.end():find_target_end(sentence, match.end())],
                 plugin_lookup,
             )
             if not target_entities and relation == GraphRelationType.OPTIONAL_DEPENDS_ON.value:

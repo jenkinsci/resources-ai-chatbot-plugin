@@ -278,6 +278,12 @@ def test_accepts_explicit_plugin_relation_subject():
         "Blue Ocean doesn't require the Git plugin.",
         "Blue Ocean doesn\u2019t require the Git plugin.",
         "Blue Ocean does not directly require the Git plugin.",
+        "Blue Ocean does not actually require the Git plugin.",
+        "Blue Ocean does not currently require the Git plugin.",
+        "Blue Ocean does not necessarily require the Git plugin.",
+        "Blue Ocean does not really require the Git plugin.",
+        "Blue Ocean does not strictly require the Git plugin.",
+        "Blue Ocean cannot conflict with the JUnit plugin.",
         "Blue Ocean no longer depends on the Git plugin.",
         "Blue Ocean never conflicts with the JUnit plugin.",
         "Blue Ocean is not incompatible with the JUnit plugin.",
@@ -303,7 +309,10 @@ def test_skips_negated_relations(text):
         "Blue Ocean not simply requires the Git plugin but also Java.",
         "Blue Ocean not solely requires the Git plugin but also Java.",
         "Blue Ocean not just requires the Git plugin but also Java.",
+        "Blue Ocean not exclusively requires the Git plugin but also Java.",
         "Blue Ocean does not require the JUnit plugin but depends on the Git plugin.",
+        "Blue Ocean requires the Git plugin but does not require the JUnit plugin.",
+        "Blue Ocean depends on the Git plugin and never conflicts with the JUnit plugin.",
     ],
 )
 def test_keeps_relation_when_negation_belongs_elsewhere(text):
