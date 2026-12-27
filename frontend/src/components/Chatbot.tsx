@@ -47,7 +47,8 @@ const BUILD_ANALYSIS_ACTION_DELAY_MS = 2000;
 const BACKEND_HEALTH_POLL_INTERVAL_MS = 5 * 60 * 1000;
 
 export const Chatbot = () => {
-  const abortControllerRef = useRef<AbortController | null>(null);
+  // One controller per chat, since several chats can wait for a reply at once.
+  const abortControllersRef = useRef(new Map<string, AbortController>());
 
   const [isOpen, setIsOpen] = useState(false);
   const [input, setInput] = useState("");
@@ -331,7 +332,7 @@ export const Chatbot = () => {
       ),
     );
     const controller = new AbortController();
-    abortControllerRef.current = controller;
+    abortControllersRef.current.set(currentSessionId, controller);
 
     appendMessageToCurrentSession(userMessage);
 
@@ -369,7 +370,9 @@ export const Chatbot = () => {
       }
       throw error;
     } finally {
-      abortControllerRef.current = null;
+      if (abortControllersRef.current.get(currentSessionId) === controller) {
+        abortControllersRef.current.delete(currentSessionId);
+      }
       setSessions((prev) =>
         prev.map((s) =>
           s.id === currentSessionId
@@ -384,8 +387,10 @@ export const Chatbot = () => {
     await sendMessageWithPayload();
   };
   const handleCancelMessage = () => {
-    abortControllerRef.current?.abort();
-    abortControllerRef.current = null;
+    if (!currentSessionId) return;
+
+    abortControllersRef.current.get(currentSessionId)?.abort();
+    abortControllersRef.current.delete(currentSessionId);
 
     setSessions((prev) =>
       prev.map((s) =>
