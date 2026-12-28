@@ -17,13 +17,17 @@ This plugin was developed as part of a Google Summer of Code 2025 and 2026 proje
 ### Example system package installation
 
 ```bash
-# Ubuntu 24.04 (including WSL)
+# Ubuntu 26.04 (including WSL): Python 3.12 comes from the deadsnakes PPA
+sudo apt install -y software-properties-common
+sudo add-apt-repository -y ppa:deadsnakes/ppa
 sudo apt install -y make cmake gcc g++ python3.12 python3.12-venv python3.12-dev
 
 # macOS
 brew install cmake python@3.12 && xcode-select --install
 
 ```
+
+On Ubuntu 26.04, `python3` is Python 3.14, which the pinned dependencies do not support. Run `make setup-backend PYTHON=python3.12` once before the other `make` commands.
 
 ## Getting Started
 
