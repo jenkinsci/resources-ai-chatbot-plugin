@@ -135,6 +135,8 @@ Sends a user message with optional file attachments to the chatbot. Files are pr
 
 Supported file types include text files (`.txt`, `.log`, `.md`, `.json`, `.xml`, `.yaml`, `.yml`, code files) and image files (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.bmp`). Use the `/files/supported-extensions` endpoint for the full list.
 
+At most 10,000 characters of a text file are used. A longer log (`.log`, or `.txt` with a Jenkins failure in it) is reduced to its errors, the lines around them if all of them fit, and as much of its end as fits. Any other longer file keeps its start.
+
 **Response:**
 ```json
 {

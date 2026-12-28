@@ -278,7 +278,13 @@ class TestLoadSessionEdgeCases:
         result = sm.load_session(session_id)
         assert result == []
 
-    def test_reload_persisted_sessions_skips_malformed_files(self, tmp_session, monkeypatch):
+    @pytest.mark.parametrize("bad_data", [
+        pytest.param(b"{invalid-json", id="invalid-json"),
+        pytest.param(b'[{"role":"human","content":"\xff"}]', id="invalid-utf8"),
+    ])
+    def test_reload_persisted_sessions_skips_malformed_files(
+        self, tmp_session, monkeypatch, bad_data
+    ):
         """reload_persisted_sessions must restore valid files and skip malformed ones."""
         sm, tmp_path = tmp_session
         valid_session_id = _new_uuid()
@@ -288,10 +294,7 @@ class TestLoadSessionEdgeCases:
             json.dumps([{"role": "human", "content": "hello"}]),
             encoding="utf-8",
         )
-        (tmp_path / f"{malformed_session_id}.json").write_text(
-            "{invalid-json",
-            encoding="utf-8",
-        )
+        (tmp_path / f"{malformed_session_id}.json").write_bytes(bad_data)
 
         monkeypatch.setattr(memory, "get_persisted_session_ids", sm.get_persisted_session_ids)
         loaded = memory.reload_persisted_sessions()
