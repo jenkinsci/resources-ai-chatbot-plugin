@@ -44,6 +44,7 @@ def test_redacts_secret_assignments(raw, expected):
     ("raw", "expected"),
     [
         ("ERROR: password=hunter2", "ERROR: password=[REDACTED]"),
+        ("ERROR: password:hunter2", "ERROR: password:[REDACTED]"),
         ("mysql:\n  password: hunter2", "mysql:\n  password: [REDACTED]"),
         (
             '{"db": {"password": "hunter2"}}',
@@ -59,8 +60,17 @@ def test_redacts_secret_assignments(raw, expected):
         ),
         (
             'ERROR: secret: docker login -p "abc,123"',
-            "ERROR: secret: [REDACTED]",
+            'ERROR: secret: docker login -p "[REDACTED]"',
         ),
+        (
+            "secret: docker login -u bob --password hunter2 ghcr.io",
+            "secret: docker login -u bob --password [REDACTED] ghcr.io",
+        ),
+        (
+            "secret: docker login -e TOKEN=hunter2 -p abc123",
+            "secret: docker login -e TOKEN=[REDACTED]",
+        ),
+        ("secret: docker login hunter2", "secret: [REDACTED]"),
         ("ERROR: password:\n  hunter2", "ERROR: password:\n  [REDACTED]"),
     ],
 )
@@ -504,6 +514,7 @@ def test_is_idempotent():
         [
             "TOKEN=abc123",
             "password: abc123",
+            "password:abc123",
             "Authorization: Bearer secret-token",
             "https://user:password@example.com/repository",
         ]
