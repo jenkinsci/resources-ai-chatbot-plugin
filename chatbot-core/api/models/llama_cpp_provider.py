@@ -47,6 +47,7 @@ _BUSY_MESSAGE = (
     "(see lock_timeout_seconds and first_token_timeout_seconds)."
 )
 _WORKER_STOPPED_MESSAGE = "The LLM stream worker stopped before the stream ended."
+_CLOSED_MESSAGE = "The LLM provider is closed."
 _DEFAULT_LOCK_TIMEOUT_SECONDS = 300
 _DEFAULT_FIRST_TOKEN_TIMEOUT_SECONDS = 900
 _POLL_SECONDS = 1.0
@@ -190,6 +191,7 @@ class LlamaCppProvider(LLMProvider if LLAMA_CPP_AVAILABLE else object):
             )
             self.llm = None
             self.lock = None
+            self._stream_executor = None
             return
 
         self.llm = Llama(
@@ -209,6 +211,24 @@ class LlamaCppProvider(LLMProvider if LLAMA_CPP_AVAILABLE else object):
         # Streams run one at a time on a worker of their own, so waiting
         # streams queue without holding a thread.
         self._stream_executor = _new_stream_executor()
+        self._closed = False
+
+    def open(self) -> None:
+        """Accept streams again after close(). Does nothing if not closed."""
+        if self._stream_executor is None or not self._closed:
+            return
+        self._stream_executor = _new_stream_executor()
+        self._closed = False
+
+    def close(self) -> None:
+        """
+        Shut down the stream worker. Queued streams never start, and the
+        worker exits once the running one ends. Safe to call twice.
+        """
+        if self._stream_executor is None:
+            return
+        self._closed = True
+        self._stream_executor.shutdown(wait=False, cancel_futures=True)
 
     def generate(self, prompt: str, max_tokens: int) -> str:
         if not LLAMA_CPP_AVAILABLE:
@@ -390,6 +410,9 @@ class LlamaCppProvider(LLMProvider if LLAMA_CPP_AVAILABLE else object):
         )
 
     def _submit(self, job: Callable[[], None]) -> Future:
+        if self._closed:
+            # Without this, the failed submit below would build a new worker.
+            raise RuntimeError(_CLOSED_MESSAGE)
         try:
             return self._stream_executor.submit(job)
         except Exception:

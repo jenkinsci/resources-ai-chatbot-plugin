@@ -118,6 +118,7 @@ def provider_fixture(monkeypatch):
     instance.lock_timeout = TIMEOUT
     instance.first_token_timeout = TIMEOUT
     instance._stream_executor = ThreadPoolExecutor(max_workers=1)
+    instance._closed = False
     yield instance
     instance._stream_executor.shutdown(wait=True)
 
@@ -640,3 +641,62 @@ def test_timeout_setting_falls_back_on_invalid_values(monkeypatch, value):
     """Zero, negative, non-numeric and non-finite values give the default."""
     monkeypatch.setattr(lcp, "llm_config", {"first_token_timeout_seconds": value})
     assert lcp._timeout_setting("first_token_timeout_seconds", 900) == 900
+
+
+def test_close_cancels_queued_streams_and_ends_the_worker(provider):
+    """The running stream finishes, the queued one never starts, the thread exits."""
+    pause = Pause()
+    provider.llm = FakeLlama(provider.lock, tokens=2, pause=pause)
+
+    async def main():
+        running = asyncio.create_task(_collect(provider, "a"))
+        await _wait_for(pause.entered.is_set)
+        queued = asyncio.create_task(_collect(provider, "b"))
+        await _wait_for(lambda: provider._stream_executor._work_queue.qsize() == 1)
+        workers = list(provider._stream_executor._threads)
+        provider.close()
+        pause.go.set()
+        replies = await asyncio.wait_for(asyncio.gather(running, queued), TIMEOUT)
+        await _wait_for(lambda: not any(worker.is_alive() for worker in workers))
+        return replies
+
+    assert asyncio.run(main()) == [
+        ["t0 ", "t1 "], ["Sorry, an unexpected error occurred."]
+    ]
+    assert provider.llm.calls == ["a"]
+    assert _is_idle(provider)
+
+
+def test_streams_after_close_fail_without_starting_a_new_worker(provider):
+    """A closed provider refuses streams instead of building a new executor."""
+    provider.llm = FakeLlama(provider.lock)
+    provider.close()
+    executor = provider._stream_executor
+
+    assert asyncio.run(_collect(provider)) == ["Sorry, an unexpected error occurred."]
+    assert provider._stream_executor is executor
+    assert not provider.llm.calls
+
+
+def test_close_twice_does_not_raise(provider):
+    """A second close() is a no-op."""
+    provider.close()
+    provider.close()
+
+
+def test_open_keeps_the_worker_of_a_provider_that_is_not_closed(provider):
+    """The first app start must not replace the executor."""
+    executor = provider._stream_executor
+    provider.open()
+
+    assert provider._stream_executor is executor
+
+
+def test_open_and_close_without_llama_cpp_do_not_raise(monkeypatch):
+    """The disabled provider has no worker, so there is nothing to do."""
+    monkeypatch.setattr(lcp, "LLAMA_CPP_AVAILABLE", False)
+
+    provider = lcp.LlamaCppProvider()
+    provider.close()
+    provider.open()
+    assert provider._stream_executor is None

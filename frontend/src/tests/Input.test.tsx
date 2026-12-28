@@ -53,6 +53,24 @@ describe("Input Component", () => {
     expect(mockOnSend).not.toHaveBeenCalled();
   });
 
+  it("does not call onSend when Enter is pressed while a reply is loading", () => {
+    render(
+      <Input
+        input="Some text"
+        setInput={mockSetInput}
+        onSend={mockOnSend}
+        onCancel={jest.fn()}
+        isLoading={true}
+      />,
+    );
+    fireEvent.keyDown(screen.getByRole("textbox"), {
+      key: "Enter",
+      shiftKey: false,
+    });
+    expect(mockOnSend).not.toHaveBeenCalled();
+    expect(mockSetInput).not.toHaveBeenCalled();
+  });
+
   it("disables the send button when input is empty or whitespace", () => {
     const { rerender } = render(
       <Input input="" setInput={mockSetInput} onSend={mockOnSend} />,
