@@ -678,6 +678,74 @@ def test_pasted_log_falls_back_to_full_text_when_query_is_too_long(
     mock_retrieve_context.assert_called_once_with(PASTED_LOG)
 
 
+ANALYZE_BUILD_MESSAGE = "Analyze this Jenkins Build Failure.\nBuild #42 (shop » main #42)"
+
+
+def attach(content, filename="jenkins-build.log"):
+    """Attach a text file, by default like the "Analyze Build Failure" action does."""
+    return FileAttachment(
+        filename=filename, type=FileType.TEXT, content=content, mime_type="text/plain")
+
+
+def test_attached_build_log_is_searched_with_generated_query(
+    mock_get_session, mock_retrieve_context, mock_prompt_builder, mock_llm_provider, mocker
+):
+    """An attached build log is searched like a pasted one; the prompt keeps message and file."""
+    mock_get_session.return_value.chat_memory = mocker.MagicMock()
+    mock_retrieve_context.return_value = "Context"
+    mock_prompt_builder.return_value = "Built prompt"
+    mock_llm_provider.generate.side_effect = ["NullPointerException BUILD FAILURE", "Answer"]
+
+    response = get_chatbot_reply("session-id", ANALYZE_BUILD_MESSAGE, [attach(PASTED_LOG)])
+
+    assert response.reply == "Answer"
+    mock_retrieve_context.assert_called_once_with("NullPointerException BUILD FAILURE")
+    query_prompt = mock_llm_provider.generate.call_args_list[0].kwargs["prompt"]
+    assert "step 0" not in query_prompt
+    assert "NullPointerException" in query_prompt
+    prompt_message, prompt_context = mock_prompt_builder.call_args[0][:2]
+    assert prompt_message == ANALYZE_BUILD_MESSAGE
+    assert PASTED_LOG in prompt_context
+
+
+@pytest.mark.parametrize(
+    "query", [RuntimeError("provider failure"), "", "x" * 501], ids=["error", "empty", "too long"])
+def test_attached_build_log_falls_back_to_the_message(
+    mock_get_session, mock_retrieve_context, mock_prompt_builder, mock_llm_provider, query
+):
+    """Without a usable query the message is searched, never the text of the file."""
+    mock_get_session.return_value.chat_memory = MagicMock()
+    mock_retrieve_context.return_value = "Context"
+    mock_prompt_builder.return_value = "Built prompt"
+    mock_llm_provider.generate.side_effect = [query, "Answer"]
+
+    get_chatbot_reply("session-id", ANALYZE_BUILD_MESSAGE, [attach(PASTED_LOG)])
+
+    mock_retrieve_context.assert_called_once_with(ANALYZE_BUILD_MESSAGE)
+
+
+@pytest.mark.parametrize("files", [
+    None,
+    [],
+    [attach(PASTED_LOG, "deploy.groovy")],
+    [attach(PASTED_LOG, "old-jenkins-build.log")],
+    [attach(PASTED_LOG, "jenkins-build.log.txt")],
+])
+def test_question_without_a_build_log_is_searched_as_typed(
+    mock_get_session, mock_retrieve_context, mock_prompt_builder, mock_llm_provider, files
+):
+    """Without files, or with any other file, a question is searched as typed."""
+    mock_get_session.return_value.chat_memory = MagicMock()
+    mock_retrieve_context.return_value = "Context"
+    mock_prompt_builder.return_value = "Built prompt"
+    mock_llm_provider.generate.return_value = "Answer"
+
+    get_chatbot_reply("session-id", "How do I add a stage?", files)
+
+    mock_retrieve_context.assert_called_once_with("How do I add a stage?")
+    assert mock_llm_provider.generate.call_count == 1
+
+
 # Tool calls in the format RETRIEVER_AGENT_PROMPT asks for, including a null plugin_name.
 PROMPT_FORMAT_TOOL_CALLS = [
     {

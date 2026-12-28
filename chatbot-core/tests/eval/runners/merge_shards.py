@@ -65,6 +65,8 @@ def collect_shard_outputs(
             if not isinstance(entry, dict):
                 continue
             entry_id = entry.get("id")
+            if not isinstance(entry_id, str):
+                continue
             if entry_id in outputs_by_id:
                 original_shard = output_sources_by_id[entry_id]
                 errors.append(
@@ -72,8 +74,6 @@ def collect_shard_outputs(
                     f"{entry_id}. First seen in {original_shard}, "
                     f"duplicated in {shard_name}."
                 )
-                continue
-            if not isinstance(entry_id, str):
                 continue
             actual_output = entry.get("actual_output")
             if not isinstance(actual_output, str):

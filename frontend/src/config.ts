@@ -30,5 +30,6 @@ export const STATIC_BASE_URL = (runtimeStaticBaseUrl || "").replace(/\/+$/, "");
 export const CHATBOT_API_TIMEOUTS_MS = {
   CREATE_SESSION: 3000,
   DELETE_SESSION: 3000,
+  FETCH_HISTORY: 5000,
   GENERATE_MESSAGE: 300000,
 };

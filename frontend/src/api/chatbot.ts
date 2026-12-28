@@ -1,4 +1,9 @@
 import { type Message, type FileAttachment } from "../model/Message";
+import {
+  HISTORY_ERROR,
+  type HistoryError,
+  type SessionHistory,
+} from "../model/SessionHistory";
 import { getChatbotText } from "../data/chatbotTexts";
 import { v4 as uuidv4 } from "uuid";
 import { CHATBOT_API_TIMEOUTS_MS, API_BASE_URL } from "../config";
@@ -199,6 +204,41 @@ export const fetchChatbotReply = async (
   );
 
   return messageFromReply(data?.reply);
+};
+
+/**
+ * Fetches the messages the backend stored for a session.
+ *
+ * @param sessionId - The session id of the chat
+ * @param signal - Signal used to cancel the request
+ * @returns The history, or the reason why it could not be loaded
+ */
+export const fetchSessionHistory = async (
+  sessionId: string,
+  signal: AbortSignal,
+): Promise<SessionHistory | HistoryError> => {
+  try {
+    const response = await fetch(
+      `${API_BASE_URL}/api/chatbot/sessions/${sessionId}/message`,
+      {
+        method: "GET",
+        signal: AbortSignal.any([
+          signal,
+          AbortSignal.timeout(CHATBOT_API_TIMEOUTS_MS.FETCH_HISTORY),
+        ]),
+      },
+    );
+
+    if (response.status === 404) {
+      return HISTORY_ERROR.NOT_FOUND;
+    }
+    return response.ok ? await response.json() : HISTORY_ERROR.UNAVAILABLE;
+  } catch (error: unknown) {
+    if (!signal.aborted) {
+      console.error("Failed to fetch the chat history:", error);
+    }
+    return HISTORY_ERROR.UNAVAILABLE;
+  }
 };
 
 /**

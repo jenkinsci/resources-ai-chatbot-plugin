@@ -1,4 +1,10 @@
-import { useState, useEffect, useLayoutEffect, useRef } from "react";
+import {
+  useCallback,
+  useState,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+} from "react";
 
 import { type Message } from "../model/Message";
 import { type ChatSession } from "../model/ChatSession";
@@ -27,9 +33,16 @@ import { DeleteChatDialog } from "./DeleteChatDialog";
 import { getChatbotText } from "../data/chatbotTexts";
 import { STATIC_BASE_URL } from "../config";
 import {
+  forgetChat,
   loadChatbotSessions,
   loadChatbotLastSessionId,
+  rememberChat,
 } from "../utils/chatbotStorage";
+import {
+  waitForCompletedHistory,
+  waitForInterruptedReply,
+} from "../utils/interruptedReply";
+import { restoreChats, toChatMessages } from "../utils/restoreChats";
 import { v4 as uuidv4 } from "uuid";
 import { ProactiveToast } from "./Toast";
 import { useContextObserver } from "../utils/useContextObserver";
@@ -107,7 +120,9 @@ function WelcomePage({
 }
 
 export const Chatbot = () => {
-  const abortControllerRef = useRef<AbortController | null>(null);
+  // One controller per chat, since several chats can wait for a reply at once.
+  const abortControllersRef = useRef(new Map<string, AbortController>());
+  const interruptedRepliesRef = useRef(new Map<string, AbortController>());
   const launcherRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLElement>(null);
   const restoreLauncherFocus = useRef(false);
@@ -241,6 +256,101 @@ export const Chatbot = () => {
   }, []);
 
   /**
+   * Shows the outcome of a reply that this page did not request itself.
+   *
+   * @param sessionId - The session that is waiting for the reply
+   * @param getMessages - Waits for the reply and returns how to update the
+   * messages of the session
+   */
+  const finishReply = useCallback(
+    async (
+      sessionId: string,
+      getMessages: (
+        signal: AbortSignal,
+      ) => Promise<(messages: Message[]) => Message[]>,
+    ) => {
+      const controller = new AbortController();
+      interruptedRepliesRef.current.set(sessionId, controller);
+
+      const updateMessages = await getMessages(controller.signal);
+      if (controller.signal.aborted) {
+        return;
+      }
+      interruptedRepliesRef.current.delete(sessionId);
+      setSessions((prev) =>
+        prev.map((s) =>
+          s.id === sessionId
+            ? {
+                ...s,
+                messages: updateMessages(s.messages),
+                isLoading: false,
+                loadingStatus: null,
+                pendingRequest: undefined,
+              }
+            : s,
+        ),
+      );
+    },
+    [],
+  );
+
+  /**
+   * Recovers the replies that were being generated when the page was reloaded.
+   */
+  useEffect(() => {
+    const interruptedReplies = interruptedRepliesRef.current;
+
+    loadChatbotSessions()
+      .filter((session) => session.isLoading)
+      .forEach((session) =>
+        finishReply(session.id, async (signal) => {
+          const reply = await waitForInterruptedReply(session, signal);
+          return (messages) => (reply ? [...messages, reply] : messages);
+        }),
+      );
+
+    return () => {
+      interruptedReplies.forEach((controller) => controller.abort());
+      interruptedReplies.clear();
+    };
+  }, [finishReply]);
+
+  /**
+   * Restores the chats of a closed tab when the chatbot is opened without any.
+   */
+  const hasNoChats = sessions.length === 0;
+  useEffect(() => {
+    if (!isOpen || !hasNoChats) {
+      return;
+    }
+
+    const restore = async () => {
+      const restored = await restoreChats();
+      if (restored.length === 0) {
+        return;
+      }
+      // A new chat can have been created in the meantime.
+      setSessions((prev) => [
+        ...prev,
+        ...restored.filter(({ id }) => prev.every((s) => s.id !== id)),
+      ]);
+      setCurrentSessionId((current) => current ?? restored[0].id);
+      restored
+        .filter(
+          ({ id, isLoading }) =>
+            isLoading && !interruptedRepliesRef.current.has(id),
+        )
+        .forEach(({ id }) =>
+          finishReply(id, async (signal) => {
+            const history = await waitForCompletedHistory(id, signal);
+            return (messages) => (history ? toChatMessages(history) : messages);
+          }),
+        );
+    };
+    restore();
+  }, [isOpen, hasNoChats, finishReply]);
+
+  /**
    * Saving the chat sessions in the session storage only
    * when the component unmounts to avoid continuos savings.
    */
@@ -288,6 +398,11 @@ export const Chatbot = () => {
     setDeleteFailed(false);
     try {
       await deleteChatSession(sessionId);
+      abortControllersRef.current.get(sessionId)?.abort();
+      abortControllersRef.current.delete(sessionId);
+      interruptedRepliesRef.current.get(sessionId)?.abort();
+      interruptedRepliesRef.current.delete(sessionId);
+      forgetChat(sessionId);
       setSessions((current) =>
         current.filter((session) => session.id !== sessionId),
       );
@@ -331,6 +446,7 @@ export const Chatbot = () => {
       loadingStatus: null,
     };
 
+    rememberChat(newSession);
     setSessions((prev) => [newSession, ...prev]);
     setCurrentSessionId(id);
     setIsSidebarOpen(false);
@@ -451,12 +567,17 @@ export const Chatbot = () => {
     setSessions((prev) =>
       prev.map((s) =>
         s.id === sessionId
-          ? { ...s, isLoading: true, loadingStatus: statusMessage }
+          ? {
+              ...s,
+              isLoading: true,
+              loadingStatus: statusMessage,
+              pendingRequest: requestMessage,
+            }
           : s,
       ),
     );
     const controller = new AbortController();
-    abortControllerRef.current = controller;
+    abortControllersRef.current.set(sessionId, controller);
 
     try {
       const botReply =
@@ -480,6 +601,10 @@ export const Chatbot = () => {
                 controller.signal,
                 selectedProviderId,
               );
+      // The API helpers resolve with an error message when a request is aborted.
+      if (controller.signal.aborted) {
+        return;
+      }
       appendMessage(sessionId, botReply);
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") {
@@ -488,14 +613,22 @@ export const Chatbot = () => {
       }
       throw error;
     } finally {
-      abortControllerRef.current = null;
-      setSessions((prev) =>
-        prev.map((s) =>
-          s.id === sessionId
-            ? { ...s, isLoading: false, loadingStatus: null }
-            : s,
-        ),
-      );
+      if (abortControllersRef.current.get(sessionId) === controller) {
+        abortControllersRef.current.delete(sessionId);
+        // A cancelled request must not clear the state of a newer reply.
+        setSessions((prev) =>
+          prev.map((s) =>
+            s.id === sessionId
+              ? {
+                  ...s,
+                  isLoading: false,
+                  loadingStatus: null,
+                  pendingRequest: undefined,
+                }
+              : s,
+          ),
+        );
+      }
     }
   };
 
@@ -503,13 +636,22 @@ export const Chatbot = () => {
     await sendMessageWithPayload();
   };
   const handleCancelMessage = () => {
-    abortControllerRef.current?.abort();
-    abortControllerRef.current = null;
+    if (!currentSessionId) return;
+
+    abortControllersRef.current.get(currentSessionId)?.abort();
+    abortControllersRef.current.delete(currentSessionId);
+    interruptedRepliesRef.current.get(currentSessionId)?.abort();
+    interruptedRepliesRef.current.delete(currentSessionId);
 
     setSessions((prev) =>
       prev.map((s) =>
         s.id === currentSessionId
-          ? { ...s, isLoading: false, loadingStatus: null }
+          ? {
+              ...s,
+              isLoading: false,
+              loadingStatus: null,
+              pendingRequest: undefined,
+            }
           : s,
       ),
     );
@@ -585,6 +727,7 @@ export const Chatbot = () => {
         isLoading: false,
         loadingStatus: null,
       };
+      rememberChat(newSession);
       setSessions((prev) => [newSession, ...prev]);
       setCurrentSessionId(id);
     }

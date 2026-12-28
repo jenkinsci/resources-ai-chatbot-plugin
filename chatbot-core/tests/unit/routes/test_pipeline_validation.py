@@ -68,8 +68,8 @@ def test_validate_valid_pipeline_endpoint(simple_client):
     assert data["stages"] == ["Build"]
 
 
-def test_validate_invalid_pipeline_endpoint(simple_client):
-    """Test validating an invalid pipeline through API."""
+def test_validate_pipeline_missing_top_level_agent(simple_client):
+    """Report a missing top-level agent even when the pipeline has a valid Build stage."""
     pipeline = """
     pipeline {
         stages {
