@@ -301,7 +301,8 @@ export const Chatbot = () => {
     await deleteChatSession(sessionIdToDelete);
     forgetChat(sessionIdToDelete);
     const updatedSessions = sessions.filter((s) => s.id !== sessionIdToDelete);
-    setSessions(updatedSessions);
+    // Replies can arrive during the request, so the latest sessions are updated.
+    setSessions((prev) => prev.filter((s) => s.id !== sessionIdToDelete));
     setIsPopupOpen(false);
     setPendingLogContext(null);
     if (sessionIdToDelete === currentSessionId) {

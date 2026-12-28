@@ -7,6 +7,7 @@ import {
 } from "@testing-library/react";
 import { Chatbot } from "../components/Chatbot";
 import * as chatbotApi from "../api/chatbot";
+import type { Message } from "../model/Message";
 import { HISTORY_ERROR } from "../model/SessionHistory";
 import { getChatbotText } from "../data/chatbotTexts";
 import * as contextObserver from "../utils/useContextObserver";
@@ -742,6 +743,30 @@ describe("Chatbot component", () => {
 
       expect(screen.getByTestId("messages")).toHaveTextContent("In session-1");
       expect(getSavedLastSessionId()).toBe("session-1");
+    });
+
+    it("keeps a reply that arrives while another chat is being deleted", async () => {
+      let sendReply!: (reply: Message) => void;
+      let finishDelete!: () => void;
+      (chatbotApi.fetchChatbotReply as jest.Mock).mockReturnValueOnce(
+        new Promise<Message>((resolve) => (sendReply = resolve)),
+      );
+      (chatbotApi.deleteChatSession as jest.Mock).mockReturnValueOnce(
+        new Promise<void>((resolve) => (finishDelete = resolve)),
+      );
+      openChats(["session-1", "session-2"], "session-1");
+      fireEvent.click(screen.getByText("Set Input"));
+      fireEvent.click(screen.getByText("Send Message"));
+      expect(screen.getByTestId("messages")).toHaveTextContent("Loading...");
+
+      await deleteChat("session-2");
+      await act(async () =>
+        sendReply({ id: "reply", sender: "jenkins-bot", text: "Late reply" }),
+      );
+      await act(async () => finishDelete());
+
+      expect(screen.getByTestId("messages")).toHaveTextContent("Late reply");
+      expect(screen.queryByText("Delete session-2")).not.toBeInTheDocument();
     });
 
     it("shows the welcome page when the only chat is deleted", async () => {
