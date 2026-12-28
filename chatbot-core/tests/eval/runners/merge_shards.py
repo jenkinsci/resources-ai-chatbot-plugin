@@ -105,7 +105,10 @@ def merge_shards(
         list[str]: Validation and merge errors collected while rebuilding the
         combined response artifact.
     """
-    source_entries = load_json(source_file)[:question_count]
+    source_entries = load_json(source_file)
+    if not isinstance(source_entries, list):
+        return validate_entries(source_entries)
+    source_entries = source_entries[:question_count]
     response_files = sorted(shards_dir.glob("*/responses.json"))
     errors: list[str] = []
     if len(response_files) != expected_shards:

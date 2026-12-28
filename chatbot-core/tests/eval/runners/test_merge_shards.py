@@ -107,3 +107,27 @@ def test_merge_shards_handles_malformed_source_entries(
     assert any(expected_error in error for error in errors)
     merged = json.loads(output_file.read_text(encoding="utf-8"))
     assert merged[0]["actual_output"] == "Test answer"
+
+
+@pytest.mark.parametrize("invalid_source", [{"id": "Q1"}, "invalid"])
+def test_merge_shards_rejects_non_array_source(tmp_path, invalid_source):
+    """Non-array sources should return a validation error before merging."""
+    source_file = tmp_path / "source.json"
+    shards_dir = tmp_path / "shards"
+    output_file = tmp_path / "merged.json"
+
+    source_file.write_text(
+        json.dumps(invalid_source),
+        encoding="utf-8",
+    )
+
+    errors = merge_shards(
+        source_file=source_file,
+        shards_dir=shards_dir,
+        output_file=output_file,
+        question_count=1,
+        expected_shards=0,
+    )
+
+    assert errors == ["Response file must contain a JSON array."]
+    assert not output_file.exists()
