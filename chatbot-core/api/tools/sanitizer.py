@@ -145,8 +145,9 @@ REDACTION_PATTERNS = (
         r"\1[REDACTED]",
     ),
     # Passwords embedded in URLs, e.g. https://user:p@ss@example.com (up to the last "@").
+    # The user name may be empty, as in redis://:password@host.
     (
-        re.compile(r"(?i)(\b[a-z][a-z0-9+.-]*://[^/\s:@]+:)([^\s/?#'\"]+)(@)"),
+        re.compile(r"(?i)(\b[a-z][a-z0-9+.-]*://[^/\s:@]*:)([^\s/?#'\"]+)(@)"),
         r"\1[REDACTED]\3",
     ),
     # Sensitive query-string values while preserving surrounding params.
