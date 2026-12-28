@@ -204,9 +204,11 @@ class MessageHistoryResponse(BaseModel):
     Fields:
         session_id (str): The session identifier.
         messages (List[MessageItem]): Ordered list of messages in the session.
+        generating (bool): Whether a reply is still being generated.
     """
     session_id: str
     messages: List[MessageItem]
+    generating: bool = False
 
 class QueryType(Enum):
     """

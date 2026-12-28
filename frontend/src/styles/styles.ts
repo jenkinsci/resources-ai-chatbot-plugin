@@ -29,6 +29,7 @@ export const chatbotStyles = {
     right: "2rem",
     width: "600px",
     height: "800px",
+    maxHeight: "calc(100vh - 8rem)",
     backgroundColor: "var(--card-background)",
     border: "var(--jenkins-border)",
     borderRadius: "0.75rem",
