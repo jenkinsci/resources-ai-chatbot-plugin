@@ -301,10 +301,10 @@ def resolve_target_entities(
     Resolve target plugin entities from a relation text span.
 
     Args:
-        text (str): Sentence text after a relation trigger.
+        text (str): Text before or after a relation trigger.
         plugin_lookup (PluginLookup): Readable forms mapped to canonical IDs.
-        scan_from_end (bool): Search from the end when resolving target-before
-            relation wording while preserving all non-overlapping targets.
+        scan_from_end (bool): Use the last context window for targets that
+            precede the relation.
 
     Returns:
         list[GraphEntity]: Resolved target entities in text order.
@@ -314,16 +314,13 @@ def resolve_target_entities(
         tokens = tokens[-MAX_TARGET_CONTEXT_TOKENS:]
     else:
         tokens = tokens[:MAX_TARGET_CONTEXT_TOKENS]
-    target_entities: list[tuple[int, GraphEntity]] = []
-    seen_target_ids = set()
+    targets: dict[str, GraphEntity] = {}
     consumed_until = 0
 
-    start_indices = range(min(MAX_TARGET_SCAN_OFFSET + 1, len(tokens)))
-    if scan_from_end:
-        start_indices = range(len(tokens) - 1, -1, -1)
-
-    for start_index in start_indices:
-        if not scan_from_end and start_index < consumed_until:
+    # Match left to right in either window so a full name consumes its suffix.
+    limit = len(tokens) if scan_from_end else min(MAX_TARGET_SCAN_OFFSET + 1, len(tokens))
+    for start_index in range(limit):
+        if start_index < consumed_until:
             continue
         max_end_index = min(len(tokens), start_index + MAX_TARGET_TOKENS)
         found_target_at_start = False
@@ -337,23 +334,15 @@ def resolve_target_entities(
                 )
                 if not plugin_id or plugin_id in SKIPPED_TARGET_PLUGIN_IDS:
                     continue
-                if plugin_id in seen_target_ids:
-                    continue
-
-                target_entities.append(
-                    (start_index, make_plugin_entity(plugin_id))
-                )
-                seen_target_ids.add(plugin_id)
+                if plugin_id not in targets:
+                    targets[plugin_id] = make_plugin_entity(plugin_id)
                 consumed_until = end_index
                 found_target_at_start = True
                 break
             if found_target_at_start:
                 break
 
-    if scan_from_end:
-        target_entities.reverse()
-
-    return [target for _, target in target_entities]
+    return list(targets.values())
 
 
 def should_skip_target(

@@ -212,6 +212,17 @@ def test_reverse_target_scan_returns_targets_in_text_order():
     assert [target.entity_id for target in targets] == ["git", "credentials"]
 
 
+def test_reverse_scan_keeps_a_separately_named_suffix_plugin():
+    """A shorter plugin name still counts when mentioned on its own."""
+    targets = resolve_target_entities(
+        "Credentials Plugin, Git Plugin and SSH Credentials Plugin",
+        build_plugin_lookup(build_plugin_ids() | {"ssh-credentials"}),
+        scan_from_end=True,
+    )
+
+    assert [target.entity_id for target in targets] == ["credentials", "git", "ssh-credentials"]
+
+
 def test_target_scan_keeps_targets_after_boundary_words():
     """
     Verify explanatory words do not hide a valid target plugin.
@@ -375,6 +386,20 @@ def test_extracts_optional_target_before_relation_phrase():
     assert len(triples) == 1
     assert triples[0].relation == GraphRelationType.OPTIONAL_DEPENDS_ON.value
     assert triples[0].target.entity_id == "git"
+
+
+def test_optional_dependency_does_not_include_a_plugin_name_suffix():
+    """SSH Credentials Plugin alone should produce only one dependency."""
+    chunk = build_chunk(
+        "source-plugin",
+        "The SSH Credentials Plugin is an optional dependency for this plugin.",
+    )
+
+    triples = extract_triples_from_chunk(chunk, build_plugin_ids() | {"ssh-credentials"})
+
+    assert [(triple.relation, triple.target.entity_id) for triple in triples] == [
+        (GraphRelationType.OPTIONAL_DEPENDS_ON.value, "ssh-credentials"),
+    ]
 
 
 def test_preceding_target_is_included_in_dependency_evidence():
