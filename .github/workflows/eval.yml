@@ -50,6 +50,7 @@ jobs:
     if: needs.get-retrieval-cache.outputs.cache_found != 'true'
     uses: ./.github/workflows/build-retrieval-cache.yml
     with:
+      artifact_name: ${{ needs.get-retrieval-cache.outputs.artifact_name }}
       retention_days: 28
 
   fill-retrieval-context:
@@ -94,6 +95,9 @@ jobs:
         with:
           name: ${{ needs.build-vector-database.outputs.artifact_name }}
           path: .
+
+      - name: Verify retrieval vector database
+        run: chatbot-core/venv/bin/python chatbot-core/tests/eval/runners/verify_retrieval_cache.py
 
       - name: Fill retrieval_context
         run: |

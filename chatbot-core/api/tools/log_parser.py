@@ -8,6 +8,7 @@ DEFAULT_CONTEXT_AFTER = 5
 DEFAULT_TAIL_LINES = 10
 MIN_PASTED_LOG_LINES = 3
 
+ANSI_COLOR_PATTERN = re.compile(r"\x1b\[[0-9;:]*m")
 ERROR_PATTERN = re.compile(
     r"""
     \[(?:ERROR|FATAL)\]
@@ -25,9 +26,18 @@ WRAPPER_ERROR_PATTERN = re.compile(
     re.IGNORECASE,
 )
 FAILURE_FOOTER_PATTERN = re.compile(
-    r"^\s*Finished:\s+FAILURE\s*$",
+    r"^\s*(?:\d+: )?Finished:\s+FAILURE\s*$",
     re.IGNORECASE,
 )
+OMITTED_LINES_MARKER = "[... unrelated log lines omitted ...]"
+EXCERPT_LINE_PATTERN = re.compile(rf"\d+: |{re.escape(OMITTED_LINES_MARKER)}$")
+
+
+def _marker_lines(lines: list[str]) -> list[str]:
+    """Ignore ANSI colors for matching, without changing the rendered excerpt."""
+    if not any("\x1b" in line for line in lines):
+        return lines
+    return [ANSI_COLOR_PATTERN.sub("", line) for line in lines]
 
 
 def extract_relevant_log_lines(
@@ -56,25 +66,50 @@ def extract_relevant_log_lines(
         return ""
 
     lines = log_text.splitlines()
-    error_indexes = _find_error_indexes(lines)
-    if not error_indexes:
-        tail = max(0, tail_lines)
-        return "\n".join(lines[-tail:]) if tail else ""
+    selected_indexes = _select_error_sections(
+        _marker_lines(lines), max(0, context_before), max(0, context_after)
+    )
+    if not selected_indexes:
+        return "\n".join(lines[-tail_lines:]) if tail_lines > 0 else ""
 
-    before = max(0, context_before)
-    after = max(0, context_after)
-    selected_indexes: set[int] = set()
+    return _render_selected_lines(lines, selected_indexes)
 
-    for index in error_indexes:
-        start = max(0, index - before)
-        end = min(len(lines), index + after + 1)
-        selected_indexes.update(range(start, end))
 
-    footer_indexes = _find_failure_footer_indexes(lines)
-    if footer_indexes and footer_indexes[-1] >= max(error_indexes):
-        selected_indexes.update(footer_indexes)
+def shorten_log(log_text: str, max_chars: int) -> str:
+    """
+    Shorten a log to its errors, the lines around them, and its end.
 
-    return _render_selected_lines(lines, sorted(selected_indexes))
+    The errors come first. The lines around them only stay if all of them fit.
+    The end fills the room that is left, because a failure can have no known marker.
+
+    Args:
+        log_text (str): Log that is longer than max_chars.
+        max_chars (int): Length of the result, without the truncation marker.
+
+    Returns:
+        str: Selected lines, or only the end if no error is found.
+    """
+    lines = log_text.splitlines()
+    plain_lines = _marker_lines(lines)
+    selected_indexes = _select_error_sections(
+        plain_lines, DEFAULT_CONTEXT_BEFORE, DEFAULT_CONTEXT_AFTER
+    )
+    if len(_render_selected_lines(lines, selected_indexes)) > max_chars:
+        selected_indexes = _select_error_sections(plain_lines, 0, 0)
+
+    excerpt = _render_selected_lines(lines, selected_indexes)
+    if not excerpt or len(excerpt) > max_chars:
+        return "[truncated] ...\n" + (excerpt or log_text)[-max_chars:]
+
+    room = max_chars - len(excerpt) - len(f"\n{OMITTED_LINES_MARKER}")
+    for index in range(len(lines) - 1, -1, -1):
+        if index not in selected_indexes:
+            room -= len(f"\n{index + 1}: {lines[index]}")
+            if room < 0:
+                break
+            selected_indexes.add(index)
+
+    return _render_selected_lines(lines, selected_indexes)
 
 
 def is_pasted_build_log(text: str, min_lines: int = MIN_PASTED_LOG_LINES) -> bool:
@@ -96,6 +131,7 @@ def is_pasted_build_log(text: str, min_lines: int = MIN_PASTED_LOG_LINES) -> boo
     if len(lines) < min_lines:
         return False
 
+    lines = _marker_lines(lines)
     return bool(_find_error_indexes(lines)) or any(
         FAILURE_FOOTER_PATTERN.search(line) for line in lines
     )
@@ -123,6 +159,35 @@ def extract_error_context(
         context_after=context_after,
         tail_lines=context_lines,
     )
+
+
+def _select_error_sections(lines: list[str], before: int, after: int) -> set[int]:
+    """
+    Select the errors, the lines around them, and the footer of a failed build.
+
+    Args:
+        lines (list[str]): Jenkins console log lines.
+        before (int): Lines included before each error.
+        after (int): Lines included after each error.
+
+    Returns:
+        set[int]: Zero-based indexes of the selected lines, empty without an error.
+    """
+    error_indexes = _find_error_indexes(lines)
+    if not error_indexes:
+        return set()
+
+    selected_indexes: set[int] = set()
+    for index in error_indexes:
+        start = max(0, index - before)
+        end = min(len(lines), index + after + 1)
+        selected_indexes.update(range(start, end))
+
+    footer_indexes = _find_failure_footer_indexes(lines)
+    if footer_indexes and footer_indexes[-1] >= max(error_indexes):
+        selected_indexes.update(footer_indexes)
+
+    return selected_indexes
 
 
 def _find_error_indexes(lines: list[str]) -> list[int]:
@@ -181,13 +246,14 @@ def _find_failure_footer_indexes(lines: list[str]) -> list[int]:
     return list(range(start_index, footer_index + 1))
 
 
-def _render_selected_lines(lines: list[str], selected_indexes: list[int]) -> str:
+def _render_selected_lines(lines: list[str], selected_indexes: set[int]) -> str:
     """
     Render selected lines with original line numbers and omission markers.
+    Lines of an excerpt already have their numbers.
 
     Args:
         lines (list[str]): Full Jenkins console log lines.
-        selected_indexes (list[int]): Selected zero-based line indexes.
+        selected_indexes (set[int]): Selected zero-based line indexes.
 
     Returns:
         str: Rendered log sections.
@@ -195,11 +261,12 @@ def _render_selected_lines(lines: list[str], selected_indexes: list[int]) -> str
     output: list[str] = []
     previous_index: int | None = None
 
-    for index in selected_indexes:
+    for index in sorted(selected_indexes):
         if previous_index is not None and index > previous_index + 1:
-            output.append("[... unrelated log lines omitted ...]")
+            output.append(OMITTED_LINES_MARKER)
 
-        output.append(f"{index + 1}: {lines[index]}")
+        from_excerpt = EXCERPT_LINE_PATTERN.match(lines[index])
+        output.append(lines[index] if from_excerpt else f"{index + 1}: {lines[index]}")
         previous_index = index
 
     return "\n".join(output)

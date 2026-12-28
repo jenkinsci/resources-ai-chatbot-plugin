@@ -266,6 +266,116 @@ class TestProcessTextFile:
         assert len(result) <= MAX_TEXT_CONTENT_LENGTH + 50  # Allow for truncation marker
         assert "[truncated]" in result
 
+    @pytest.mark.parametrize("filename", ["build.log", "BUILD.LOG", "server.Log"])
+    def test_truncates_log_file_preserving_tail(self, filename):
+        """Test that truncated log files preserve the end of the content."""
+        content = ("x" * MAX_TEXT_CONTENT_LENGTH + "ERROR: Build failed").encode("utf-8")
+        result = process_text_file(content, filename)
+
+        assert result.endswith("ERROR: Build failed")
+        assert result.startswith("[truncated]")
+        assert len(result) <= MAX_TEXT_CONTENT_LENGTH + 50
+
+    def test_truncates_non_log_file_preserving_head(self):
+        """Test that non-log files preserve the beginning of the content."""
+        content = ("IMPORTANT HEADER" + "x" * MAX_TEXT_CONTENT_LENGTH).encode("utf-8")
+        result = process_text_file(content, "config.txt")
+
+        assert result.startswith("IMPORTANT HEADER")
+        assert result.endswith("[truncated]")
+        assert len(result) <= MAX_TEXT_CONTENT_LENGTH + 50
+
+    @pytest.mark.parametrize(
+        "length",
+        [MAX_TEXT_CONTENT_LENGTH - 1, MAX_TEXT_CONTENT_LENGTH],
+    )
+    def test_does_not_truncate_log_within_limit(self, length):
+        """Test that log files within the limit remain unchanged."""
+        content = "x" * length
+        result = process_text_file(content.encode("utf-8"), "build.log")
+
+
+        assert result == content
+
+class TestLongLogs:
+    """Tests for logs that are longer than the limit."""
+
+    NOISE = [f"[INFO] Compiling module number {number}" for number in range(1000)]
+    ERROR = "[ERROR] CheckoutTest.appliesVoucherOnce:42 expected 90 but was 100"
+
+    @staticmethod
+    def upload(lines, filename="build.log"):
+        """Process the lines as an uploaded file and check the limit."""
+        result = process_text_file("\n".join(lines).encode("utf-8"), filename)
+        assert len(result) <= MAX_TEXT_CONTENT_LENGTH + 50  # Allow for truncation marker
+        return result
+
+    @pytest.mark.parametrize("filename", ["build.log", "BUILD.LOG", "output.txt"])
+    def test_keeps_an_error_in_the_middle(self, filename):
+        """Test that an error stays with the lines around it, wherever it is."""
+        lines = [*self.NOISE, "Running CheckoutTest", self.ERROR, "at Cart.java:17", *self.NOISE,
+                 "Finished: FAILURE"]
+
+        result = self.upload(lines, filename)
+
+        for line in ("Running CheckoutTest", self.ERROR, "at Cart.java:17", "Finished: FAILURE"):
+            assert line in result
+        assert "module number 5\n" not in result
+
+    def test_keeps_all_errors_if_there_is_no_room_for_the_lines_around_them(self):
+        """Test that errors are more important than the lines next to them."""
+        lines = []
+        for number in range(100):
+            lines += [f"[ERROR] Test{number} failed", *self.NOISE[:20]]
+
+        result = self.upload(lines)
+
+        assert all(f"[ERROR] Test{number} failed" in result for number in range(100))
+
+    def test_an_early_error_does_not_hide_the_end(self):
+        """Test that the end stays too, because a failure can have no known marker."""
+        early, failure = "[ERROR] No cache found, going on", "npm ERR! missing script: build"
+
+        result = self.upload([early, *self.NOISE, failure, "Finished: FAILURE"])
+
+        assert "module number 800" in result  # As much of the end as fits
+        assert "module number 100\n" not in result
+        for line in (early, failure, "Finished: FAILURE"):
+            assert result.count(line) == 1
+
+    def test_keeps_the_last_errors_if_there_are_too_many(self):
+        """Test that the summary at the end of a log stays."""
+        lines = [f"[ERROR] Test{number} failed" for number in range(1000)]
+
+        result = self.upload(lines)
+
+        assert result.startswith("[truncated]")
+        assert "[ERROR] Test999 failed" in result
+
+    def test_keeps_the_end_if_no_error_is_found(self):
+        """Test that as much of the end stays as fits."""
+        result = self.upload([*self.NOISE, "npm ERR! Test failed. See above for more details."])
+
+        assert result.startswith("[truncated]")
+        assert "npm ERR! Test failed. See above for more details." in result
+        assert "module number 800" in result
+        assert "module number 5\n" not in result
+
+    @pytest.mark.parametrize("filename", ["deploy.sh", "Build.java"])
+    def test_other_files_keep_their_start(self, filename):
+        """Test that code isn't read as a log, even if it prints errors."""
+        lines = ["#!/bin/bash", self.ERROR, *self.NOISE]
+
+        result = self.upload(lines, filename)
+
+        assert result == "\n".join(lines)[:MAX_TEXT_CONTENT_LENGTH] + "\n... [truncated]"
+
+    def test_short_log_is_not_changed(self):
+        """Test that a log within the limit is kept as it is."""
+        lines = [*self.NOISE[:50], self.ERROR, "Finished: FAILURE"]
+
+        assert self.upload(lines) == "\n".join(lines)
+
 
 class TestProcessImageFile:
     """Tests for process_image_file function."""

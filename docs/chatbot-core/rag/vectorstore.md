@@ -35,7 +35,9 @@ This will, for each source (`plugins`, `docs`, and `discourse`, or only the one 
 - Build a FAISS IVF index (with `nlist=256`, `nprobe=20`)
 - Save:
   - `{source}_index.idx` to `data/embeddings/`
-  - `{source}_metadata.pkl` to `data/embeddings/`
+  - `{source}_metadata.json` to `data/embeddings/`
+
+> **Upgrading**: Older versions stored metadata in `{source}_metadata.pkl`. Those files are no longer read, so rebuild the embeddings with the command above and delete the old `.pkl` files.
 
 ## Script: `vectorstore_utils.py`
 

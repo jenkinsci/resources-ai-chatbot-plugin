@@ -6,6 +6,7 @@ from fastapi import WebSocketDisconnect
 
 from api.config.providers import ProviderDefinition
 from api.services.file_service import FileProcessingError
+from api.services.memory import is_generating
 
 def test_start_chat(client, mock_init_session):
     """Testing that creating a session returns session ID and location."""
@@ -389,7 +390,47 @@ def test_websocket_disconnect_during_send_skips_unexpected_error(
     assert send_mock.call_count == 1
     assert cleaned_up
     assert events == ["enter_provider", "close_stream", "exit_provider"]
+    assert not is_generating("test-session-id")
     error_log.assert_not_called()
+
+
+def test_websocket_outer_error_skips_close_when_send_disconnects(
+    client, mock_session_exists, mock_get_chatbot_reply_stream, mocker
+):
+    """A disconnect while reporting an outer error stops cleanly without calling close."""
+    mock_session_exists.return_value = True
+
+    async def fake_stream(_session_id, _message):
+        yield "hello"
+
+    mock_get_chatbot_reply_stream.side_effect = fake_stream
+
+    def _fail_create_task(coro):
+        coro.close()
+        raise RuntimeError("boom")
+
+    mocker.patch(
+        "api.routes.chatbot.asyncio.create_task",
+        side_effect=_fail_create_task,
+    )
+
+    sent_payloads = []
+
+    async def _send_then_disconnect(_self, text):
+        sent_payloads.append(text)
+        if '"error"' in text:
+            raise WebSocketDisconnect(code=1001)
+
+    mocker.patch("fastapi.WebSocket.send_text", new=_send_then_disconnect)
+    close_mock = mocker.patch("fastapi.WebSocket.close")
+    error_log = mocker.patch("api.routes.chatbot.logger.error")
+
+    with client.websocket_connect("/sessions/test-session-id/stream") as ws:
+        ws.send_json({"message": "Hi"})
+
+    assert any('"error"' in payload for payload in sent_payloads)
+    error_log.assert_called_once()
+    close_mock.assert_not_called()
 
 
 def test_websocket_mid_stream_error_recovers_for_next_message(

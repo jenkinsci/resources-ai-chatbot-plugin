@@ -5,9 +5,11 @@ import {
   deleteChatSession,
   fetchChatbotReplyWithFiles,
   fetchProviders,
+  fetchSessionHistory,
 } from "../api/chatbot";
 
 import { callChatbotApi } from "../utils/callChatbotApi";
+import { HISTORY_ERROR } from "../model/SessionHistory";
 import { getChatbotText } from "../data/chatbotTexts";
 import { API_BASE_URL, CHATBOT_API_TIMEOUTS_MS } from "../config";
 
@@ -130,6 +132,51 @@ describe("chatbotApi", () => {
     });
   });
 
+  describe("fetchSessionHistory", () => {
+    const fetchHistory = () =>
+      fetchSessionHistory("session-xyz", new AbortController().signal);
+
+    it("returns the history of the session", async () => {
+      const history = {
+        messages: [{ role: "human", content: "Hello" }],
+        generating: true,
+      };
+      (globalThis.fetch as jest.Mock).mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => history,
+      });
+
+      await expect(fetchHistory()).resolves.toEqual(history);
+      expect(globalThis.fetch).toHaveBeenCalledWith(
+        `${API_BASE_URL}/api/chatbot/sessions/session-xyz/message`,
+        expect.objectContaining({ method: "GET" }),
+      );
+    });
+
+    it.each([
+      [404, HISTORY_ERROR.NOT_FOUND],
+      [500, HISTORY_ERROR.UNAVAILABLE],
+    ])("maps HTTP %i to %s", async (status, expected) => {
+      (globalThis.fetch as jest.Mock).mockResolvedValueOnce({
+        ok: false,
+        status,
+      });
+
+      await expect(fetchHistory()).resolves.toBe(expected);
+    });
+
+    it("returns unavailable when the backend cannot be reached", async () => {
+      const consoleErrorSpy = jest.spyOn(console, "error").mockImplementation();
+      (globalThis.fetch as jest.Mock).mockRejectedValueOnce(
+        new TypeError("Failed to fetch"),
+      );
+
+      await expect(fetchHistory()).resolves.toBe(HISTORY_ERROR.UNAVAILABLE);
+      consoleErrorSpy.mockRestore();
+    });
+  });
+
   describe("deleteChatSession", () => {
     it("calls callChatbotApi with DELETE method", async () => {
       (callChatbotApi as jest.Mock).mockResolvedValueOnce(undefined);
@@ -164,7 +211,7 @@ describe("chatbotApi", () => {
         {
           id: "groq",
           label: "Groq API",
-          model: "groq/llama-3.1-8b-instant",
+          model: "groq/openai/gpt-oss-20b",
           configured: true,
         },
       ];

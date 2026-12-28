@@ -40,7 +40,8 @@ def extract_code_blocks(soup, tag, placeholder_template):
     code_blocks = []
     for i, code_block in enumerate(soup.find_all(tag)):
         placeholder = placeholder_template.format(i)
-        code_blocks.append(code_block.get_text(strip=True))
+        # get_text(strip=True) would strip every nested string, joining highlighted tokens
+        code_blocks.append(code_block.get_text().strip())
         code_block.replace_with(NavigableString(placeholder))
     return code_blocks
 

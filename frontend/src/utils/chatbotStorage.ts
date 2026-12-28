@@ -1,11 +1,71 @@
 import { type ChatSession, isChatSession } from "../model/ChatSession";
 
+const REMEMBERED_CHATS_KEY = "chatbot-remembered-chats";
+
+/** Each remembered chat is fetched when the chats are restored. */
+export const MAX_REMEMBERED_CHATS = 20;
+
+/**
+ * What is kept of a chat after the tab is closed. The messages are not stored
+ * in the browser, they are loaded from the backend.
+ */
+export type RememberedChat = Pick<ChatSession, "id" | "createdAt">;
+
+/**
+ * Loads the chats to restore in a new tab from localStorage, newest first.
+ *
+ * @returns {RememberedChat[]} The remembered chats, or an empty array if there are none or the data is invalid.
+ */
+export const loadRememberedChats = (): RememberedChat[] => {
+  try {
+    const parsed = JSON.parse(
+      localStorage.getItem(REMEMBERED_CHATS_KEY) ?? "[]",
+    );
+    return Array.isArray(parsed)
+      ? parsed.filter(
+          (chat) =>
+            typeof chat?.id === "string" && typeof chat.createdAt === "string",
+        )
+      : [];
+  } catch (e) {
+    console.error("Failed to load the remembered chats", e);
+    return [];
+  }
+};
+
+const saveRememberedChats = (chats: RememberedChat[]) => {
+  try {
+    localStorage.setItem(REMEMBERED_CHATS_KEY, JSON.stringify(chats));
+  } catch (e) {
+    console.error("Failed to save the remembered chats", e);
+  }
+};
+
+/**
+ * Remembers a chat, so that it can be restored after the tab is closed.
+ * Only the most recent chats are kept.
+ */
+export const rememberChat = ({ id, createdAt }: RememberedChat) =>
+  saveRememberedChats(
+    [
+      { id, createdAt },
+      ...loadRememberedChats().filter((chat) => chat.id !== id),
+    ].slice(0, MAX_REMEMBERED_CHATS),
+  );
+
+/**
+ * Forgets a chat that was deleted or that the backend no longer has.
+ */
+export const forgetChat = (id: string) =>
+  saveRememberedChats(loadRememberedChats().filter((chat) => chat.id !== id));
+
 /**
  * Loads the saved chatbot sessions from sessionStorage.
  *
  * This function attempts to retrieve and parse the serialized chat sessions
  * stored under the 'chatbot-sessions' key in sessionStorage.
  * If the data is invalid, not present, or contains invalid session objects, it returns an empty array.
+ * The loading state is only kept for sessions with a pending request, whose reply can still be recovered.
  *
  * @returns {ChatSession[]} An array of chat sessions, or an empty array if none are found or parsing fails.
  */
@@ -16,7 +76,11 @@ export const loadChatbotSessions = (): ChatSession[] => {
       const parsed = JSON.parse(saved);
 
       if (Array.isArray(parsed) && parsed.every(isChatSession)) {
-        return parsed;
+        return parsed.map((session) =>
+          session.isLoading && session.pendingRequest
+            ? session
+            : { ...session, isLoading: false, loadingStatus: null },
+        );
       } else {
         console.error("Invalid chat session data structure:", parsed);
       }
