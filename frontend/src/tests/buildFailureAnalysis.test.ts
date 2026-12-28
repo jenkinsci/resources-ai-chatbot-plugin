@@ -47,6 +47,16 @@ describe("buildFailureAnalysis utils", () => {
 
       expect(getConsoleLogContext()).toBe("");
     });
+
+    it("returns the complete lines in the last 5 MB of a longer page", () => {
+      const lastLines = "y".repeat(5 * 1024 * 1024 - 10);
+      const pre = document.createElement("pre");
+      pre.className = "console-output";
+      pre.textContent = `first line\n${lastLines}`;
+      document.body.appendChild(pre);
+
+      expect(getConsoleLogContext() === lastLines).toBe(true);
+    });
   });
 
   describe("fetchBuildLog", () => {
@@ -96,14 +106,42 @@ describe("buildFailureAnalysis utils", () => {
       expect(fetchMock.mock.calls[1][0]).toBe(`${LOG_URL}?start=${extraBytes}`);
     });
 
+    it("leaves out a single line that is longer than 5 MB", async () => {
+      mockLog("x".repeat(5 * 1024 * 1024 + 1));
+
+      // The console page has the end of the same line, so it is not used either.
+      await expect(fetchBuildLog()).resolves.toBe("");
+    });
+
     it.each([
-      ["has no access", () => fetchMock.mockResponse("", { status: 403 })],
+      [
+        "has no access",
+        () =>
+          fetchMock.mockResponse("Access Denied", {
+            status: 403,
+            headers: { "X-Text-Size": "100" },
+          }),
+      ],
       ["gets no answer", () => fetchMock.mockReject(new Error("offline"))],
       ["gets an empty log", () => mockLog("")],
     ])("uses the console page if the browser %s", async (_, mock) => {
       mock();
 
       await expect(fetchBuildLog()).resolves.toBe("end of the log");
+    });
+
+    it.each([
+      ["missing", {}],
+      ["empty", { "X-Text-Size": "" }],
+      ["not a number", { "X-Text-Size": "unknown" }],
+      ["negative", { "X-Text-Size": "-1" }],
+    ])("does not load the log if its size is %s", async (_, headers) => {
+      fetchMock.mockResponse("the whole log", { headers });
+
+      await expect(fetchBuildLog()).resolves.toBe("end of the log");
+      expect(fetchMock.mock.calls).toEqual([
+        [`${LOG_URL}?start=0`, { method: "HEAD", credentials: "same-origin" }],
+      ]);
     });
 
     it.each([

@@ -62,7 +62,7 @@ flowchart TD
 
 ### Build Log
 
-The console page only contains the last 150 KB of a log. An error further up, like a failing test in the middle of a long build, is missing there. So [`fetchBuildLog()`](../../frontend/src/utils/buildFailureAnalysis.ts) reads the log from `logText/progressiveText` of the build, with the Jenkins session of the user. If a log is longer than 5 MB, it reads the complete lines in the last 5 MB. If Jenkins does not send the log, the output on the page is used.
+The console page only contains the last 150 KB of a log. An error further up, like a failing test in the middle of a long build, is missing there. So [`fetchBuildLog()`](../../frontend/src/utils/buildFailureAnalysis.ts) reads the log from `logText/progressiveText` of the build, with the Jenkins session of the user. If a log is longer than 5 MB, it reads the complete lines in the last 5 MB. If Jenkins does not send the log or its size, the output on the page is used, with the same limit.
 
 ### Log Preview Endpoint
 
