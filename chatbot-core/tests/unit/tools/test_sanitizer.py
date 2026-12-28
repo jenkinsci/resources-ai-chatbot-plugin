@@ -60,15 +60,12 @@ def test_redacts_secret_assignments(raw, expected):
         ),
         (
             'ERROR: secret: docker login -p "abc,123"',
-            'ERROR: secret: docker login -p "[REDACTED]"',
+            "ERROR: secret: [REDACTED]",
         ),
+        ("password: docker login my secret -p abc", "password: [REDACTED]"),
         (
-            "secret: docker login -u bob --password hunter2 ghcr.io",
-            "secret: docker login -u bob --password [REDACTED] ghcr.io",
-        ),
-        (
-            "secret: docker login -e TOKEN=hunter2 -p abc123",
-            "secret: docker login -e TOKEN=[REDACTED]",
+            "ERROR: docker login -u bob -p abc123 ghcr.io",
+            "ERROR: docker login -u bob -p [REDACTED] ghcr.io",
         ),
         ("secret: docker login hunter2", "secret: [REDACTED]"),
         ("ERROR: password:\n  hunter2", "ERROR: password:\n  [REDACTED]"),

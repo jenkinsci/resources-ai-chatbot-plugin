@@ -263,10 +263,6 @@ def _redact_assignments(text: str) -> str:
         if on_later_line and KNOWN_LABEL_PATTERN.match(text, name_match.end()):
             continue
 
-        # Keep the command readable: its password is redacted by DOCKER_PASSWORD_PATTERN later.
-        if DOCKER_PASSWORD_PATTERN.match(text, name_match.end()):
-            continue
-
         value_match = ASSIGNMENT_VALUE_PATTERN.match(text, name_match.end())
         if not value_match or value_match.start() < copied_until:
             continue
