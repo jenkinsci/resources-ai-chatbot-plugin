@@ -817,3 +817,98 @@ def test_execute_search_tools_runs_default_calls(mocker):
     for name, mock_tool in registry.items():
         mock_tool.assert_called_once()
         assert f"{name} output" in result
+
+
+def test_simple_query_pipeline_reformulates_query_on_low_relevance(mocker):
+    """Test that low relevance triggers query reformulation before retrying search."""
+    mocker.patch.dict(chat_service.retrieval_config, {"max_reformulate_iterations": 1})
+    mock_tool_calls = mocker.patch.object(
+        chat_service, "_get_agent_tool_calls", return_value=[]
+    )
+    mocker.patch.object(
+        chat_service,
+        "_execute_search_tools",
+        side_effect=["irrelevant context", "relevant context"],
+    )
+    mocker.patch.object(
+        chat_service, "_get_query_context_relevance", side_effect=[0, 1]
+    )
+    mock_reformulate = mocker.patch.object(
+        chat_service, "_reformulate_query", return_value="jenkins git plugin ssh setup"
+    )
+    mock_build_prompt = mocker.patch.object(
+        chat_service, "build_prompt", return_value="built prompt"
+    )
+    mocker.patch.object(chat_service, "generate_answer", return_value="final answer")
+
+    # pylint: disable=protected-access
+    reply = chat_service._get_reply_simple_query_pipeline("How to set up Git?", None)
+
+    assert reply == "final answer"
+    assert [call.args[0] for call in mock_tool_calls.call_args_list] == [
+        "How to set up Git?",
+        "jenkins git plugin ssh setup",
+    ]
+    mock_reformulate.assert_called_once_with(
+        "How to set up Git?", "irrelevant context"
+    )
+    mock_build_prompt.assert_called_once_with(
+        "How to set up Git?", "relevant context", None
+    )
+
+
+def test_simple_query_pipeline_skips_reformulation_after_final_attempt(mocker):
+    """Test no extra reformulation occurs once retries are exhausted."""
+    mocker.patch.dict(chat_service.retrieval_config, {"max_reformulate_iterations": 1})
+    mock_tool_calls = mocker.patch.object(
+        chat_service, "_get_agent_tool_calls", return_value=[]
+    )
+    mocker.patch.object(chat_service, "_execute_search_tools", return_value="weak")
+    mocker.patch.object(chat_service, "_get_query_context_relevance", return_value=0)
+    mock_reformulate = mocker.patch.object(
+        chat_service, "_reformulate_query", return_value="rewritten query"
+    )
+
+    # pylint: disable=protected-access
+    reply = chat_service._get_reply_simple_query_pipeline("Original question", None)
+
+    assert reply == (
+        "Unfortunately we are not able to respond to your question about Original question."
+    )
+    assert mock_tool_calls.call_count == 2
+    mock_reformulate.assert_called_once_with("Original question", "weak")
+
+
+def test_simple_query_pipeline_does_not_reformulate_when_first_pass_is_relevant(mocker):
+    """Test that a relevant first pass exits immediately without reformulation."""
+    mocker.patch.dict(chat_service.retrieval_config, {"max_reformulate_iterations": 2})
+    mocker.patch.object(chat_service, "_get_agent_tool_calls", return_value=[])
+    mocker.patch.object(chat_service, "_execute_search_tools", return_value="good ctx")
+    mocker.patch.object(chat_service, "_get_query_context_relevance", return_value=1)
+    mock_reformulate = mocker.patch.object(chat_service, "_reformulate_query")
+    mocker.patch.object(chat_service, "build_prompt", return_value="prompt")
+    mocker.patch.object(chat_service, "generate_answer", return_value="ok")
+
+    # pylint: disable=protected-access
+    reply = chat_service._get_reply_simple_query_pipeline("Good question", None)
+
+    assert reply == "ok"
+    mock_reformulate.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("llm_output", "expected"),
+    [
+        ("  jenkins git credentials setup  ", "jenkins git credentials setup"),
+        ("   ", "original query"),
+        ("", "original query"),
+    ],
+)
+def test_reformulate_query_strips_and_falls_back_on_blank(mocker, llm_output, expected):
+    """Test _reformulate_query trims valid rewrites and preserves query on blank output."""
+    mocker.patch.object(chat_service, "generate_answer", return_value=llm_output)
+
+    # pylint: disable=protected-access
+    result = chat_service._reformulate_query("original query", "context")
+
+    assert result == expected

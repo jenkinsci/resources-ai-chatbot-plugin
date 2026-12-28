@@ -297,3 +297,24 @@ Logs:
 
 Search Query:
 """
+
+
+REFORMULATE_QUERY_PROMPT = """
+You are JenkinsBot, an expert assistant for Jenkins and its ecosystem.
+
+The retrieved context below was not relevant enough to answer the user's query.
+Rewrite the query to be clearer and more specific for searching Jenkins
+documentation, plugin docs, and community threads.
+
+Return only the rewritten search query with no explanations or quotes.
+
+<<<
+Original query:
+{query}
+
+Retrieved context:
+{context}
+>>>
+
+Rewritten query:
+"""
