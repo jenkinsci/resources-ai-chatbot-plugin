@@ -23,6 +23,10 @@ export const useContextObserver = (isChatOpen: boolean) => {
   const [showToast, setShowToast] = useState(false);
 
   useEffect(() => {
+    if (!window.location.pathname.includes("/console")) {
+      return;
+    }
+
     let cancelled = false;
     let failureFound = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
@@ -36,12 +40,6 @@ export const useContextObserver = (isChatOpen: boolean) => {
 
     const loadBuildStatus = async () => {
       setShowToast(false);
-
-      if (!window.location.pathname.includes("/console")) {
-        setBuildFailed(false);
-        setBuildContext(null);
-        return;
-      }
 
       try {
         const response = await fetch(buildStatusUrl(), {
