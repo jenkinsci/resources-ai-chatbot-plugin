@@ -1,5 +1,7 @@
 """Unit tests for GraphRAG deterministic triple extraction."""
 
+import pytest
+
 from rag.graph.schema import GraphRelationType
 from rag.graph.triple_extractor import (
     build_candidate_variants,
@@ -278,6 +280,64 @@ def test_accepts_explicit_plugin_relation_subject():
 
     assert len(triples) == 1
     assert triples[0].target.entity_id == "git"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Blue Ocean does not require the Git plugin.",
+        "Blue Ocean doesn't require the Git plugin.",
+        "Blue Ocean doesn\u2019t require the Git plugin.",
+        "Blue Ocean does not directly require the Git plugin.",
+        "Blue Ocean does not actually require the Git plugin.",
+        "Blue Ocean does not currently require the Git plugin.",
+        "Blue Ocean does not necessarily require the Git plugin.",
+        "Blue Ocean does not really require the Git plugin.",
+        "Blue Ocean does not strictly require the Git plugin.",
+        "Blue Ocean cannot conflict with the JUnit plugin.",
+        "Blue Ocean no longer depends on the Git plugin.",
+        "Blue Ocean never conflicts with the JUnit plugin.",
+        "Blue Ocean is not incompatible with the JUnit plugin.",
+        "The Git plugin is not an optional dependency.",
+    ],
+)
+def test_skips_negated_relations(text):
+    """
+    Verify negated wording is not stored as a relationship.
+    """
+    assert not extract_triples_from_chunk(
+        build_chunk("blueocean", text),
+        build_plugin_ids(),
+    )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Blue Ocean does not need a server but requires the Git plugin.",
+        "Blue Ocean not only requires the Git plugin but also Java.",
+        "Blue Ocean not merely requires the Git plugin but also Java.",
+        "Blue Ocean not simply requires the Git plugin but also Java.",
+        "Blue Ocean not solely requires the Git plugin but also Java.",
+        "Blue Ocean not just requires the Git plugin but also Java.",
+        "Blue Ocean not exclusively requires the Git plugin but also Java.",
+        "Blue Ocean does not require the JUnit plugin but depends on the Git plugin.",
+        "Blue Ocean requires the Git plugin but does not require the JUnit plugin.",
+        "Blue Ocean depends on the Git plugin and never conflicts with the JUnit plugin.",
+    ],
+)
+def test_keeps_relation_when_negation_belongs_elsewhere(text):
+    """
+    Verify a negation elsewhere in the text does not hide a real relationship.
+    """
+    triples = extract_triples_from_chunk(
+        build_chunk("blueocean", text),
+        build_plugin_ids(),
+    )
+
+    assert [(triple.relation, triple.target.entity_id) for triple in triples] == [
+        (GraphRelationType.DEPENDS_ON.value, "git")
+    ]
 
 
 def test_filters_historical_changelog_dependency_spans():
