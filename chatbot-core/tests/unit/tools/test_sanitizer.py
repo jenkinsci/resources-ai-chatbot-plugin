@@ -1,5 +1,7 @@
 """Focused tests for Jenkins log sanitization."""
 
+import time
+
 import pytest
 
 from api.tools.sanitizer import sanitize_logs
@@ -112,6 +114,150 @@ def test_redacts_docker_login_passwords(raw, expected):
     assert sanitize_logs(raw) == expected
 
 
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (
+            "+ curl -u admin:11a2b3c4d5e6 https://jenkins.example.com/job/x/build",
+            "+ curl -u admin:[REDACTED] https://jenkins.example.com/job/x/build",
+        ),
+        (
+            "+ curl --user=admin:hunter2 https://repo.example.com",
+            "+ curl --user=admin:[REDACTED] https://repo.example.com",
+        ),
+        (
+            "+ curl -uadmin:hunter2 https://repo.example.com",
+            "+ curl -uadmin:[REDACTED] https://repo.example.com",
+        ),
+        (
+            "+ wget --user=admin:hunter2 https://repo.example.com/a.tgz",
+            "+ wget --user=admin:[REDACTED] https://repo.example.com/a.tgz",
+        ),
+        (
+            "+ http --auth admin:hunter2 POST https://x.example.com",
+            "+ http --auth admin:[REDACTED] POST https://x.example.com",
+        ),
+        (
+            "+ curl -u a:first -u b:second https://x.example.com",
+            "+ curl -u a:[REDACTED] -u b:[REDACTED] https://x.example.com",
+        ),
+        (
+            "+ curl --proxy-user proxy:hunter2 https://x.example.com",
+            "+ curl --proxy-user proxy:[REDACTED] https://x.example.com",
+        ),
+        (
+            "+ curl 'https://j.example.com/job/x/buildWithParameters?a=1&b=2' -u admin:hunter2",
+            "+ curl 'https://j.example.com/job/x/buildWithParameters?a=1&b=2' -u admin:[REDACTED]",
+        ),
+        (
+            "+ curl -H 'Content-Type: text/plain; charset=utf-8' -u admin:hunter2 https://x",
+            "+ curl -H 'Content-Type: text/plain; charset=utf-8' -u admin:[REDACTED] https://x",
+        ),
+        (
+            "+ curl -s -X POST -u 'John Doe:it\"s secret' https://x.example.com",
+            "+ curl -s -X POST -u 'John Doe:[REDACTED]' https://x.example.com",
+        ),
+        (
+            "curl -s \\\n  -u admin:hunter2 https://x.example.com",
+            "curl -s \\\n  -u admin:[REDACTED] https://x.example.com",
+        ),
+        (
+            "Use `curl -u user:api_token` to authenticate.",
+            "Use `curl -u user:[REDACTED]` to authenticate.",
+        ),
+        (
+            "+ curl -fsSLu admin:hunter2 https://repo.example.com",
+            "+ curl -fsSLu admin:[REDACTED] https://repo.example.com",
+        ),
+        (
+            "+ curl -fsSLuadmin:hunter2 https://repo.example.com",
+            "+ curl -fsSLuadmin:[REDACTED] https://repo.example.com",
+        ),
+        (
+            "+ curl -sSu 'John Doe:hunter2' https://repo.example.com",
+            "+ curl -sSu 'John Doe:[REDACTED]' https://repo.example.com",
+        ),
+    ],
+)
+def test_redacts_cli_credential_passwords(raw, expected):
+    """Redact only the password of -u (alone or ending a flag group) and --user options."""
+    assert sanitize_logs(raw) == expected
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "+ curl -u admin https://x.example.com",
+        "+ curl -u $USER:$TOKEN https://x.example.com",
+        "+ curl -u ${USER}:${TOKEN} https://x.example.com",
+        "+ curl --user-agent 'Mozilla/5.0: test' https://x.example.com",
+        "+ curl -s https://x.example.com | sort -u",
+        "+ curl -s https://x.example.com; grep -u https://y.example.com",
+        "Use curl -u with your user name and an API token.",
+        "+ docker run -u 1000:1000 -v /src:/src maven:3 mvn -B verify",
+        "+ git push -u origin HEAD:main",
+        "+ curl -usS https://repo.example.com",
+        "+ curl -uL https://repo.example.com",
+        "+ curl -fsSL https://repo.example.com/install.sh:latest",
+        "+ docker run -iu 1000:1000 maven:3 mvn -B verify",
+        "+ git push -fu origin HEAD:main",
+        "+ curl -fsSLu $USER:$TOKEN https://repo.example.com",
+    ],
+)
+def test_keeps_cli_options_without_credentials(raw):
+    """Leave options without a literal user:password pair unchanged."""
+    assert sanitize_logs(raw) == raw
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (
+            "//registry.npmjs.org/:_authToken=npm_AbCdEfGhIjKlMnOp0123",
+            "//registry.npmjs.org/:_authToken=[REDACTED]",
+        ),
+        (
+            "+ npm config set //registry.npmjs.org/:_authToken npm_AbCdEf0123 --location=project",
+            "+ npm config set //registry.npmjs.org/:_authToken [REDACTED] --location=project",
+        ),
+        (
+            "//nexus.example.com/repository/npm/:_password=cGFzc3dvcmQ=",
+            "//nexus.example.com/repository/npm/:_password=[REDACTED]",
+        ),
+        (
+            "echo '//registry.npmjs.org/:_authToken=npm_AbCdEf0123' >> ~/.npmrc",
+            "echo '//registry.npmjs.org/:_authToken=[REDACTED]' >> ~/.npmrc",
+        ),
+        ("_auth=dXNlcjpwYXNzd29yZA==", "_auth=[REDACTED]"),
+    ],
+)
+def test_redacts_npm_registry_credentials(raw, expected):
+    """Redact npm auth tokens and passwords from .npmrc lines and npm config set."""
+    assert sanitize_logs(raw) == expected
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        'echo "//registry.npmjs.org/:_authToken=${NPM_TOKEN}" > .npmrc',
+        "In .npmrc use :_authToken followed by the token.",
+        "The _password field is required.",
+        "def f(_password=None): pass",
+        "f(_auth=creds, x=1)",
+    ],
+)
+def test_keeps_text_that_only_mentions_npm_credentials(raw):
+    """Leave variable references, prose and code that mention npm keys unchanged."""
+    assert sanitize_logs(raw) == raw
+
+
+def test_cli_credential_redaction_stays_fast_on_long_lines():
+    """Keep credential option redaction linear on long lines of repeated options."""
+    start = time.perf_counter()
+    sanitize_logs("curl -u " * 6000)
+    assert time.perf_counter() - start < 2
+
+
 def test_redacts_url_credentials():
     """Redact passwords embedded in HTTP and database URLs."""
     assert sanitize_logs("https://user:password@example.com/repository") == (
@@ -120,6 +266,50 @@ def test_redacts_url_credentials():
     assert sanitize_logs("mongodb://user:password@database.example.com/app") == (
         "mongodb://user:[REDACTED]@database.example.com/app"
     )
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (
+            "https://user:pass@host",
+            "https://user:[REDACTED]@host",
+        ),
+        (
+            "https://user:p@ss@host/x",
+            "https://user:[REDACTED]@host/x",
+        ),
+        (
+            "https://u:a@b@c@host",
+            "https://u:[REDACTED]@host",
+        ),
+        (
+            "git clone https://a:p@ss@h1/x then https://b:pw@h2/y",
+            "git clone https://a:[REDACTED]@h1/x then https://b:[REDACTED]@h2/y",
+        ),
+        (
+            "https://user:pass@host/x contact me@x.com",
+            "https://user:[REDACTED]@host/x contact me@x.com",
+        ),
+        (
+            "https://user:p@ss@host contact me@x.com",
+            "https://user:[REDACTED]@host contact me@x.com",
+        ),
+        (
+            "https://user:p@ss@host?mail=a@b.com",
+            "https://user:[REDACTED]@host?mail=a@b.com",
+        ),
+    ],
+)
+def test_redacts_url_passwords_containing_at_sign(raw, expected):
+    """Redact the whole URL password up to the last @ before the host."""
+    assert sanitize_logs(raw) == expected
+
+
+def test_keeps_user_at_host_without_password():
+    """Leave user@host text with no URL password unchanged."""
+    raw = "+ ssh user@host and mail me@x.com"
+    assert sanitize_logs(raw) == raw
 
 
 def test_redacts_secret_query_parameters():

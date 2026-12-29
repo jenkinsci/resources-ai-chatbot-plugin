@@ -47,6 +47,22 @@ def test_extract_code_blocks_replaces_code_with_placeholders():
     assert "[[CODE_1]]" in placeholders[1]
 
 
+def test_extract_code_blocks_keeps_whitespace_of_highlighted_code():
+    """Test that spaces, newlines and indentation between highlighted tokens are kept."""
+    html = (
+        '<div><pre class="rouge highlight"><code data-lang="groovy">'
+        '<span class="n">pipeline</span> <span class="o">{</span>\n'
+        '    <span class="n">agent</span> <span class="n">any</span>\n'
+        '<span class="o">}</span>\n'
+        '</code></pre></div>'
+    )
+    soup = BeautifulSoup(html, "html.parser")
+
+    code_blocks = extract_code_blocks(soup, "pre", "[[CODE_BLOCK_{}]]")
+
+    assert code_blocks == ["pipeline {\n    agent any\n}"]
+
+
 def test_assign_code_blocks_to_chunks_basic_match(mocker):
     """Test that it associates code blocks when valid placeholders are present."""
     chunks = [

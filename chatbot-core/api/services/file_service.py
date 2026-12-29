@@ -19,6 +19,7 @@ try:
 except ImportError:
     MAGIC_AVAILABLE = False
 
+from api.tools.log_parser import is_pasted_build_log, shorten_log
 from utils import LoggerFactory
 
 logger = LoggerFactory.instance().get_logger("api")
@@ -310,7 +311,8 @@ def process_text_file(content: bytes, filename: str) -> str:
         filename: The name of the file.
 
     Returns:
-        str: The extracted text content, truncated if necessary.
+        str: The extracted text content. A long log is reduced to its errors
+        and its end, any other long text is truncated.
 
     Raises:
         FileProcessingError: If the file cannot be decoded.
@@ -334,15 +336,24 @@ def process_text_file(content: bytes, filename: str) -> str:
             f"Could not decode file '{filename}'. Unsupported encoding."
         )
 
-    # Truncate if too long
+    # Shorten if too long
     if len(text_content) > MAX_TEXT_CONTENT_LENGTH:
         logger.warning(
-            "File '%s' content truncated from %d to %d characters",
+            "File '%s' has %d characters and is shortened to at most %d",
             filename, len(text_content), MAX_TEXT_CONTENT_LENGTH
         )
-        text_content = text_content[:MAX_TEXT_CONTENT_LENGTH] + "\n... [truncated]"
+        if _is_log(text_content, filename):
+            text_content = shorten_log(text_content, MAX_TEXT_CONTENT_LENGTH)
+        else:
+            text_content = text_content[:MAX_TEXT_CONTENT_LENGTH] + "\n... [truncated]"
 
     return text_content
+
+
+def _is_log(text: str, filename: str) -> bool:
+    """Tell a log from other files. A script can contain "[ERROR]" too."""
+    extension = get_file_extension(filename)
+    return extension == ".log" or (extension == ".txt" and is_pasted_build_log(text))
 
 
 def process_image_file(content: bytes, filename: str) -> Tuple[str, str]:

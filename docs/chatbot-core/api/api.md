@@ -112,9 +112,12 @@ Retrieves the conversation history for a session. Restores persisted sessions fr
       "role": "ai",
       "content": "string"
     }
-  ]
+  ],
+  "generating": false
 }
 ```
+
+`generating` is `true` while a reply is still being generated. The reply is added to `messages` once it is completed.
 
 **Error responses:**
 - `404 Not Found`: Session does not exist.
@@ -131,6 +134,8 @@ Sends a user message with optional file attachments to the chatbot. Files are pr
 - `files` (file field, optional): One or more uploaded files.
 
 Supported file types include text files (`.txt`, `.log`, `.md`, `.json`, `.xml`, `.yaml`, `.yml`, code files) and image files (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.bmp`). Use the `/files/supported-extensions` endpoint for the full list.
+
+At most 10,000 characters of a text file are used. A longer log (`.log`, or `.txt` with a Jenkins failure in it) is reduced to its errors, the lines around them if all of them fit, and as much of its end as fits. Any other longer file keeps its start.
 
 **Response:**
 ```json
@@ -222,7 +227,7 @@ The API is organized with a clean separation of concerns:
 
 ## Session Memory Management
 
-Chat memory is managed **in-memory** using LangChain's `ConversationBufferMemory`, stored in a module-level dictionary keyed by `session_id`.
+Chat memory is managed **in-memory** using the `ChatMemory` class (`api/services/memory.py`), stored in a module-level dictionary keyed by `session_id`.
 
 This allows the assistant to maintain conversation history across multiple chats. Sessions are also persisted to disk as JSON files, enabling recovery across server restarts. A background task periodically cleans up expired sessions based on the configured timeout.
 
