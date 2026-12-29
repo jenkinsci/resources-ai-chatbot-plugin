@@ -118,8 +118,9 @@ async def _process_uploaded_files(
     for upload_file in files:
         try:
             content = await upload_file.read()
-            processed = process_uploaded_file(
-                content, upload_file.filename or "unknown"
+            # Reading a log of several MB takes a moment, so it runs off the event loop.
+            processed = await asyncio.to_thread(
+                process_uploaded_file, content, upload_file.filename or "unknown"
             )
             processed_files.append(FileAttachment(**processed))
         except FileProcessingError as exc:

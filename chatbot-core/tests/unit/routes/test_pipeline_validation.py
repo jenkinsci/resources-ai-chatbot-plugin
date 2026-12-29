@@ -69,11 +69,17 @@ def test_validate_valid_pipeline_endpoint(simple_client):
 
 
 def test_validate_pipeline_missing_top_level_agent(simple_client):
-    """Report a missing top-level agent even when the pipeline has a valid Build stage."""
+    """Check that a stage-level agent cannot replace the required pipeline agent.
+
+    The request contains a nonempty Jenkinsfile, so the API should return HTTP 200.
+    The validation report should set is_valid to false and identify the missing
+    top-level agent even though the Build stage declares its own agent.
+    """
     pipeline = """
     pipeline {
         stages {
             stage('Build') {
+                agent any
                 steps {
                     sh 'mvn clean install'
                 }
@@ -89,7 +95,7 @@ def test_validate_pipeline_missing_top_level_agent(simple_client):
     assert response.status_code == 200
     data = response.json()
     assert data["is_valid"] is False
-    assert any("agent" in err.lower() for err in data["errors"])
+    assert any("Missing required 'agent' directive" in err for err in data["errors"])
 
 
 def test_validate_empty_pipeline_endpoint(simple_client):
