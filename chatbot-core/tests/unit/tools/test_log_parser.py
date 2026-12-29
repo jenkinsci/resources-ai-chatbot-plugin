@@ -4,6 +4,7 @@ from api.tools.log_parser import (
     extract_error_context,
     extract_relevant_log_lines,
     is_pasted_build_log,
+    shorten_log,
 )
 from api.tools.sanitizer import sanitize_logs
 
@@ -158,3 +159,36 @@ def test_colored_footer_is_kept_after_omitted_lines():
             f"4: {footer}",
         ]
     )
+
+
+def test_extract_from_an_excerpt_keeps_the_original_line_numbers():
+    """The lines of an excerpt already have the numbers of the full log."""
+    log = "\n".join(["build output"] * 40 + ["[ERROR] Tests failed", "Finished: FAILURE"])
+    excerpt = extract_relevant_log_lines(log)
+
+    result = extract_relevant_log_lines(excerpt, context_before=0, context_after=0)
+
+    assert result == "41: [ERROR] Tests failed\n42: Finished: FAILURE"
+
+
+def test_shorten_log_fills_the_limit_and_not_more():
+    """The end of the log fills the room that the errors leave."""
+    log = "\n".join(["[ERROR] early", *["x"] * 5000])
+
+    result = shorten_log(log, 1000)
+
+    assert result.startswith("1: [ERROR] early\n2: x")
+    assert result.endswith("\n5001: x")
+    assert 990 < len(result) <= 1000
+
+
+def test_shorten_log_keeps_an_excerpt_readable():
+    """The lines and markers of an excerpt don't get a second number."""
+    log = "\n".join((["build output"] * 40 + ["[ERROR] Tests failed"]) * 3)
+    excerpt = extract_relevant_log_lines(log)
+
+    result = shorten_log(excerpt, len(excerpt) - 1)
+
+    assert result.count("[ERROR] Tests failed") == 3
+    assert "[... unrelated log lines omitted ...]" in result
+    assert set(result.splitlines()) <= set(excerpt.splitlines())
