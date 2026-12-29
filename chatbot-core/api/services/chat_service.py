@@ -47,6 +47,9 @@ provider_manager = build_provider_manager(llm_provider)
 # A search query generated from a build log names an error, so it is short.
 # The log that feeds the prompt is untrusted, so a longer reply is not used.
 MAX_LOG_SEARCH_QUERY_CHARS = 500
+# A reformulated search query should be short, single-line, and bounded.
+MAX_REFORMULATED_QUERY_CHARS = 300
+MAX_REFORMULATED_QUERY_TOKENS = 64
 # The "Analyze Build Failure" action attaches its log excerpt under this name
 # (see frontend/src/components/Chatbot.tsx).
 BUILD_LOG_FILENAME = "jenkins-build.log"
@@ -300,18 +303,53 @@ def _assemble_response(answers: List[str]):
     return "\n\n".join(answer for answer in answers)
 
 
-def _reformulate_query(query: str, context: str) -> str:
+def _normalize_reformulated_query(raw_output: object) -> Optional[str]:
     """
-    Rewrites a query when the retrieved context is not relevant enough.
+    Validate and normalize a model-generated search query rewrite.
 
-    Falls back to the original query if the model returns an empty response.
+    Returns a single-line query string, or None when the output is blank,
+    multiline, overlong, or otherwise not usable as a search query.
     """
+    if not isinstance(raw_output, str):
+        return None
+
+    lines = [line.strip() for line in raw_output.splitlines() if line.strip()]
+    if len(lines) != 1:
+        return None
+
+    rewritten = " ".join(lines[0].split())
+    while len(rewritten) >= 2 and rewritten[0] == rewritten[-1] and rewritten[0] in {'"', "'", "`"}:
+        rewritten = rewritten[1:-1].strip()
+
+    if not rewritten or not any(ch.isalnum() for ch in rewritten):
+        return None
+
+    if len(rewritten) > MAX_REFORMULATED_QUERY_CHARS:
+        return None
+
+    return rewritten
+
+
+def _reformulate_query(
+    query: str,
+    context: str,
+    fallback_query: Optional[str] = None,
+) -> str:
+    """
+    Rewrites the original query when retrieved context is not relevant enough.
+
+    Falls back to ``fallback_query`` (or ``query`` when omitted) if the model
+    returns an empty, multiline, overlong, or otherwise unusable response.
+    """
+    fallback = query if fallback_query is None else fallback_query
     prompt = REFORMULATE_QUERY_PROMPT.format(query=query, context=context)
-    max_tokens = max(len(query) * 2, 50)
-    rewritten = (generate_answer(prompt, max_tokens=max_tokens) or "").strip()
-    if not rewritten:
-        logger.warning("Empty reformulated query; keeping previous query.")
-        return query
+    raw_output = generate_answer(prompt, max_tokens=MAX_REFORMULATED_QUERY_TOKENS)
+    rewritten = _normalize_reformulated_query(raw_output)
+    if rewritten is None:
+        logger.warning(
+            "Unusable reformulated query output; keeping previous query."
+        )
+        return fallback
 
     logger.debug("Reformulated query: %s", _sanitize_log_payload(rewritten))
     return rewritten
@@ -347,7 +385,9 @@ def _get_reply_simple_query_pipeline(query: str, memory) -> str:
             break
 
         if attempt < max_iterations:
-            current_query = _reformulate_query(current_query, retrieved_context)
+            current_query = _reformulate_query(
+                query, retrieved_context, fallback_query=current_query
+            )
 
     if relevance != 1:
         return f"Unfortunately we are not able to respond to your question about {query}."
