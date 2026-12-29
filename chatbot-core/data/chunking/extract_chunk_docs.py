@@ -85,14 +85,20 @@ def extract_chunks(docs):
         docs (dict): A dictionary mapping URLs to raw HTML strings.
 
     Returns:
-        list[dict]: A list of all processed chunks across all docs.
+        list[dict]: A list of processed chunks across all docs, without repeats.
     """
     all_chunks = []
+    seen = set()
     text_splitter = get_text_splitter(CHUNK_SIZE, CHUNK_OVERLAP)
 
     for url, html in docs.items():
         page_chunks = process_page(url, html, text_splitter)
-        all_chunks.extend(page_chunks)
+        for chunk in page_chunks:
+            content = (chunk["chunk_text"], tuple(chunk["code_blocks"]))
+            if content in seen:
+                continue
+            seen.add(content)
+            all_chunks.append(chunk)
 
     return all_chunks
 
