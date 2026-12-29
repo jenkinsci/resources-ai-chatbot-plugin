@@ -432,3 +432,33 @@ def test_format_graph_retrieval_result_limits_prompt_relations():
         f"of {MAX_GRAPH_CONTEXT_RELATIONS + 1} relations."
     ) in context
     assert context.count("[Source: plugin_relation_graph]") == MAX_GRAPH_CONTEXT_RELATIONS
+
+
+@pytest.mark.parametrize("parents", [("git", "workflow"), ("workflow", "git")])
+def test_indirect_dependencies_follow_discovery_order(parents):
+    """Keep the first discovered branch first when prompt context is limited."""
+    graph = nx.MultiDiGraph()
+
+    def add_dependency(source, target):
+        graph.add_edge(
+            source,
+            target,
+            relation=GraphRelationType.DEPENDS_ON.value,
+            source_chunk_id=f"chunk-{source}-{target}",
+            source_title=source,
+            source_data_source="jenkins_plugins_documentation",
+            evidence=f"{source} depends on {target}.",
+        )
+
+    for parent in parents:
+        add_dependency("blueocean", parent)
+        for index in range(MAX_GRAPH_CONTEXT_RELATIONS - len(parents)):
+            add_dependency(parent, f"{parent}-{index}")
+
+    result = retrieve_graph_relations(
+        "What does Blue Ocean indirectly depend on?", PLUGIN_LOOKUP, graph
+    )
+    context = format_graph_retrieval_result(result)
+
+    assert f"Source Chunk ID: chunk-{parents[0]}-{parents[0]}-0" in context
+    assert f"Source Chunk ID: chunk-{parents[1]}-{parents[1]}-0" not in context

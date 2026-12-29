@@ -204,13 +204,13 @@ def collect_graph_relations(
     anchor = plan.source_entity or plan.target_entity
     if anchor is None:
         return ()
-    frontier = {anchor.entity_id}
+    frontier = [anchor.entity_id]
     visited_nodes = set(frontier)
     relation_keys = set()
     relations = []
 
     for _depth in range(plan.traversal_depth):
-        next_frontier = set()
+        next_frontier = []
 
         for node_id in frontier:
             for source_id, target_id, edge_data in iter_relation_edges(
@@ -242,7 +242,7 @@ def collect_graph_relations(
 
                 if neighbor_id not in visited_nodes:
                     visited_nodes.add(neighbor_id)
-                    next_frontier.add(neighbor_id)
+                    next_frontier.append(neighbor_id)
 
         frontier = next_frontier
         if not frontier:
