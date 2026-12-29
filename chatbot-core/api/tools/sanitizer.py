@@ -108,30 +108,63 @@ CLI_CREDENTIAL_OPTION_PATTERN = re.compile(
     re.VERBOSE,
 )
 
-# Assignments in shell, Jenkins echo, JSON-like, and config-like output.
-SECRET_ASSIGNMENT_PATTERN = re.compile(
+# Assignments in shell, Jenkins echo, JSON-like, and config-like output. The name and the
+# value are matched separately, so a secret inside the value of another label is still found.
+ASSIGNMENT_NAME_PATTERN = re.compile(
     r"""
-    (?P<prefix>
-        (?:^|[\s{,])
-        (?:\+\s*)?
-        (?:export\s+)?
-        (?:\d+:\s*)?
-        (?P<name_quote>["']?)
-        (?P<name>[A-Za-z_][A-Za-z0-9_.-]*)
-        (?P=name_quote)
-        \s*[:=]\s*
-    )
-    (?P<value>
-        "(?:\\.|[^"\\\r\n])*"
-        |
-        '(?:\\.|[^'\\\r\n])*'
-        |
-        \${[^}\r\n]*}
-        |
-        [^\r\n,;&}\]\[]+
-    )
+    (?:^|[\s{,])
+    (?:\+\s*)?
+    (?:export\s+)?
+    (?:\d+:\s*)?
+    (?P<name_quote>["']?)
+    (?P<name>[A-Za-z_][A-Za-z0-9_.-]*)
+    (?P=name_quote)
+    \s*[:=]\s*
     """,
     re.IGNORECASE | re.VERBOSE,
+)
+ASSIGNMENT_VALUE_PATTERN = re.compile(
+    r"""
+    # A quoted string before a colon is a label, so it is not the whole value.
+    "(?:\\.|[^"\\\r\n])*"(?![ \t]*:)
+    |
+    '(?:\\.|[^'\\\r\n])*'(?![ \t]*:)
+    |
+    \${[^}\r\n]*}
+    |
+    (?:
+        # A quoted part or ${...}, such as -p "a,b", may contain characters that end the value.
+        (?<=[\s:=])(?:"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*')
+        |
+        \${[^{}\r\n]*}
+        |
+        [^\r\n,;&}\]\[]
+    )+
+    """,
+    re.IGNORECASE | re.VERBOSE,
+)
+# Known labels that may follow a secret name on a later line and must stay readable. Any
+# other label there is redacted, because it can be a secret, e.g. "admin: hunter2".
+KNOWN_LABEL_PATTERN = re.compile(
+    r"""
+    # Labels with nothing after them: JCasC blocks and the sections of build_prompt().
+    (?:-[ \t]+)?
+    (?P<block_quote>["']?)
+    (?:
+        system|domain|credentials|domainCredentials|usernamePassword|
+        basicSSHUserPrivateKey|string|file|aws|certificate|directEntry|
+        Context[ ]\(Documentation[ ]&[ ]Knowledge[ ]Base\)|
+        User-Provided[ ]Log[ ]Data|User[ ]Question|Answer
+    )
+    (?P=block_quote):[ \t]*(?:[\r\n]|\Z)
+    |
+    # JCasC fields. "password" is a secret name itself, so its value is still redacted.
+    (?:-[ \t]+)?(?P<field_quote>["']?)(?:id|scope|password)(?P=field_quote):(?=\s|\Z)
+    |
+    # Chat turns in build_prompt() start at the beginning of the line.
+    (?<=\n)(?:User|Jenkins[ ]Assistant):(?=\s|\Z)
+    """,
+    re.VERBOSE,
 )
 
 REDACTION_PATTERNS = (
@@ -206,27 +239,46 @@ def _is_secret_assignment_name(name: str) -> bool:
     return bool(SECRET_NAME_RE.search(_normalize_assignment_name(name)))
 
 
-def _redact_assignment(match: re.Match[str]) -> str:
+def _redact_assignments(text: str) -> str:
     """
-    Redact a secret assignment while preserving simple quote style.
+    Redact secret assignments while preserving simple quote style.
 
     Args:
-        match (re.Match[str]): Regex match for a secret assignment.
+        text (str): Text that may contain ``name=value`` or ``name: value`` pairs.
 
     Returns:
-        str: Assignment with its value redacted.
+        str: Text with the values of secret-related names redacted.
     """
-    prefix = match.group("prefix")
-    value = match.group("value")
-    if not _is_secret_assignment_name(match.group("name")):
-        return match.group(0)
+    parts = []
+    copied_until = 0
+    position = 0
+    while name_match := ASSIGNMENT_NAME_PATTERN.search(text, position):
+        # Continue right after the name: the next name needs the space after the separator.
+        position = name_match.end("name")
+        if not _is_secret_assignment_name(name_match.group("name")):
+            continue
 
-    if value.startswith('"') and value.endswith('"'):
-        return f'{prefix}"[REDACTED]"'
-    if value.startswith("'") and value.endswith("'"):
-        return f"{prefix}'[REDACTED]'"
+        # A known label on a later line is not the value, e.g. "credentials:" above "system:".
+        on_later_line = "\n" in text[position:name_match.end()]
+        if on_later_line and KNOWN_LABEL_PATTERN.match(text, name_match.end()):
+            continue
 
-    return f"{prefix}[REDACTED]"
+        value_match = ASSIGNMENT_VALUE_PATTERN.match(text, name_match.end())
+        if not value_match or value_match.start() < copied_until:
+            continue
+
+        value = value_match.group()
+        quote = value[0] if value[0] in "\"'" and value.endswith(value[0]) else ""
+        parts.append(text[copied_until:value_match.start()])
+        parts.append(f"{quote}[REDACTED]{quote}")
+        copied_until = position = value_match.end()
+        # The value can end with a name that has its own value below, e.g. "db_token:".
+        if value.rstrip().endswith(":"):
+            last_word = value.split()[-1]
+            position = value_match.start() + len(value.rstrip()) - len(last_word) - 1
+
+    parts.append(text[copied_until:])
+    return "".join(parts)
 
 
 def _redact_docker_password(match: re.Match[str]) -> str:
@@ -337,10 +389,7 @@ def sanitize_logs(log_text: str) -> str:
         return ""
 
     sanitized_text = PRIVATE_KEY_PATTERN.sub("[REDACTED_PRIVATE_KEY]", log_text)
-    sanitized_text = SECRET_ASSIGNMENT_PATTERN.sub(
-        _redact_assignment,
-        sanitized_text,
-    )
+    sanitized_text = _redact_assignments(sanitized_text)
     sanitized_text = DOCKER_PASSWORD_PATTERN.sub(
         _redact_docker_password,
         sanitized_text,
