@@ -534,6 +534,34 @@ describe("Chatbot component", () => {
       );
     });
 
+    it("restores the previous chats when opened from the failure popup", async () => {
+      (contextObserver.useContextObserver as jest.Mock).mockReturnValue({
+        buildFailed: true,
+        buildContext: { buildNumber: 42, displayName: "example #42" },
+        showToast: true,
+        setShowToast: jest.fn(),
+      });
+      (chatbotApi.fetchSessionHistory as jest.Mock).mockResolvedValue(
+        history(false, "Hello", "Hi there"),
+      );
+      localStorage.setItem(
+        "chatbot-remembered-chats",
+        JSON.stringify([{ id: "session-1", createdAt: "2024-01-01" }]),
+      );
+
+      render(<Chatbot />);
+      fireEvent.click(screen.getByRole("button", { name: "Analyze" }));
+
+      // The analysis opens in its own, empty chat.
+      expect(await screen.findByTestId("messages")).toBeEmptyDOMElement();
+      fireEvent.click(screen.getByText("Open Sidebar"));
+      expect(screen.getByText("Open new-session-id")).toBeInTheDocument();
+      fireEvent.click(await screen.findByText("Open session-1"));
+      expect(screen.getByTestId("messages")).toHaveTextContent(
+        "Hello,Hi there",
+      );
+    });
+
     it("does not restore a deleted chat", async () => {
       (chatbotApi.fetchSessionHistory as jest.Mock).mockResolvedValue(
         history(false, "Hello", "Hi there"),
