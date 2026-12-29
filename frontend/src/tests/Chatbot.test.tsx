@@ -658,6 +658,24 @@ describe("Chatbot component", () => {
     expect(chatbotApi.fetchChatbotReplyWithFiles).not.toHaveBeenCalled();
   });
 
+  it("asks to analyze the files when they are sent without a message", async () => {
+    render(<Chatbot />);
+    fireEvent.click(
+      screen.getByRole("button", { name: getChatbotText("toggleButtonLabel") }),
+    );
+    fireEvent.click(screen.getByText("Attach File"));
+    fireEvent.click(screen.getByText("Send Message"));
+
+    await waitFor(() =>
+      expect(chatbotApi.fetchChatbotReplyWithFiles).toHaveBeenCalledWith(
+        "new-session-id",
+        "Please analyze the attached file(s).",
+        [expect.objectContaining({ name: "build.log" })],
+        expect.anything(),
+      ),
+    );
+  });
+
   describe("when the page was reloaded during a reply", () => {
     const openInterruptedChat = () => {
       sessionStorage.setItem(
