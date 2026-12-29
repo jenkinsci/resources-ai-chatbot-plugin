@@ -7,6 +7,7 @@ import {
 } from "@testing-library/react";
 import { Chatbot } from "../components/Chatbot";
 import * as chatbotApi from "../api/chatbot";
+import { HISTORY_ERROR } from "../model/SessionHistory";
 import { getChatbotText } from "../data/chatbotTexts";
 import * as contextObserver from "../utils/useContextObserver";
 import type { SidebarProps } from "../components/Sidebar";
@@ -31,6 +32,12 @@ jest.mock("../api/chatbot", () => ({
   fetchSupportedExtensions: jest.fn().mockResolvedValue(null),
   checkBackendHealth: jest.fn().mockResolvedValue(false),
   fetchProviders: jest.fn().mockResolvedValue([]),
+  fetchSessionHistory: jest.fn(),
+  createBotMessage: (text: string) => ({
+    id: "recovered-msg",
+    sender: "jenkins-bot",
+    text,
+  }),
   validateFile: jest.fn().mockReturnValue({ isValid: true }),
   fileToAttachment: jest.fn().mockReturnValue({
     filename: "test.txt",
@@ -54,6 +61,7 @@ jest.mock("../components/Sidebar", () => ({
     onCreateChat,
     onSwitchChat,
     openConfirmDeleteChatPopup,
+    chatList,
   }: SidebarProps) => (
     <div data-testid="sidebar">
       <button onClick={onClose}>Close Sidebar</button>
@@ -62,6 +70,19 @@ jest.mock("../components/Sidebar", () => ({
       <button onClick={() => openConfirmDeleteChatPopup("session-1")}>
         Delete Chat
       </button>
+      {chatList.map((chat) => (
+        <button
+          key={chat.id}
+          onClick={() => openConfirmDeleteChatPopup(chat.id)}
+        >
+          {`Delete ${chat.id}`}
+        </button>
+      ))}
+      {chatList.map((chat) => (
+        <button key={chat.id} onClick={() => onSwitchChat(chat.id)}>
+          {`Open ${chat.id}`}
+        </button>
+      ))}
     </div>
   ),
 }));
@@ -83,6 +104,8 @@ jest.mock("../components/Input", () => ({
     input,
     setInput,
     onSend,
+    onCancel,
+    onFilesAttached,
     showBuildFailureAction,
     onAnalyzeBuild,
   }: InputProps) => (
@@ -97,6 +120,12 @@ jest.mock("../components/Input", () => ({
       />
       <button onClick={() => setInput("Hello bot")}>Set Input</button>
       <button onClick={onSend}>Send Message</button>
+      <button onClick={onCancel}>Cancel Message</button>
+      <button
+        onClick={() => onFilesAttached?.([new File(["log"], "build.log")])}
+      >
+        Attach File
+      </button>
     </div>
   ),
 }));
@@ -113,6 +142,7 @@ describe("Chatbot component", () => {
   beforeEach(() => {
     jest.clearAllMocks();
     sessionStorage.clear();
+    localStorage.clear();
     (contextObserver.useContextObserver as jest.Mock).mockReturnValue({
       buildFailed: false,
       buildContext: null,
@@ -149,7 +179,7 @@ describe("Chatbot component", () => {
       {
         id: "groq",
         label: "Groq API",
-        model: "groq/llama-3.1-8b-instant",
+        model: "groq/openai/gpt-oss-20b",
         configured: true,
       },
     ]);
@@ -253,6 +283,67 @@ describe("Chatbot component", () => {
     });
   });
 
+  it.each([
+    ["a text message", false],
+    ["a message with a file", true],
+  ])(
+    "does not add a bot reply when %s is cancelled",
+    async (_name, hasFile) => {
+      sessionStorage.setItem(
+        "chatbot-sessions",
+        JSON.stringify([
+          {
+            id: "session-1",
+            messages: [],
+            createdAt: "2024-01-01",
+            isLoading: false,
+            loadingStatus: null,
+          },
+        ]),
+      );
+      sessionStorage.setItem("chatbot-last-session-id", "session-1");
+
+      const sendRequest = (
+        hasFile
+          ? chatbotApi.fetchChatbotReplyWithFiles
+          : chatbotApi.fetchChatbotReply
+      ) as jest.Mock;
+      // Like the real helpers, resolve with the error message on abort.
+      sendRequest.mockImplementationOnce((...args) => {
+        const signal: AbortSignal = args[hasFile ? 3 : 2];
+        return new Promise((resolve) => {
+          signal.addEventListener("abort", () =>
+            resolve({
+              id: "bot-msg-1",
+              sender: "jenkins-bot",
+              text: getChatbotText("errorMessage"),
+            }),
+          );
+        });
+      });
+
+      render(<Chatbot />);
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: getChatbotText("toggleButtonLabel"),
+        }),
+      );
+      if (hasFile) {
+        fireEvent.click(screen.getByText("Attach File"));
+      }
+      fireEvent.click(screen.getByText("Set Input"));
+      fireEvent.click(screen.getByText("Send Message"));
+      expect(screen.getByTestId("messages")).toHaveTextContent("Loading...");
+      expect(sendRequest).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        fireEvent.click(screen.getByText("Cancel Message"));
+      });
+
+      expect(screen.getByTestId("messages").textContent).toBe("Hello bot");
+    },
+  );
+
   it("does not send deleted build logs from pending context", async () => {
     jest.useFakeTimers();
     sessionStorage.setItem(
@@ -318,6 +409,148 @@ describe("Chatbot component", () => {
     expect(chatbotApi.fetchChatbotReplyWithFiles).not.toHaveBeenCalled();
   });
 
+  describe("when the page was reloaded during a reply", () => {
+    const openInterruptedChat = () => {
+      sessionStorage.setItem(
+        "chatbot-sessions",
+        JSON.stringify([
+          {
+            id: "session-1",
+            messages: [{ id: "user-1", sender: "user", text: "Hello" }],
+            createdAt: "2024-01-01",
+            isLoading: true,
+            loadingStatus: "Generating...",
+            pendingRequest: "Hello",
+          },
+        ]),
+      );
+      render(<Chatbot />);
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: getChatbotText("toggleButtonLabel"),
+        }),
+      );
+    };
+
+    it("shows the reply once the backend has completed it", async () => {
+      let completeReply: (history: unknown) => void = () => {};
+      (chatbotApi.fetchSessionHistory as jest.Mock).mockReturnValueOnce(
+        new Promise((resolve) => {
+          completeReply = resolve;
+        }),
+      );
+
+      openInterruptedChat();
+      expect(screen.getByTestId("messages")).toHaveTextContent("Loading...");
+
+      await act(async () =>
+        completeReply({
+          generating: false,
+          messages: [
+            { role: "human", content: "Hello" },
+            { role: "ai", content: "Hi there" },
+          ],
+        }),
+      );
+      expect(screen.getByTestId("messages")).toHaveTextContent(
+        "Hello,Hi there",
+      );
+    });
+
+    it("stops waiting for the reply when it is cancelled", async () => {
+      let signal: AbortSignal | undefined;
+      (chatbotApi.fetchSessionHistory as jest.Mock).mockImplementationOnce(
+        (_: string, historySignal: AbortSignal) => {
+          signal = historySignal;
+          return new Promise(() => {});
+        },
+      );
+
+      openInterruptedChat();
+      fireEvent.click(screen.getByText("Cancel Message"));
+
+      expect(signal?.aborted).toBe(true);
+      expect(screen.getByTestId("messages")).toHaveTextContent(/^Hello$/);
+    });
+
+    it("clears the loading state if the session no longer exists", async () => {
+      (chatbotApi.fetchSessionHistory as jest.Mock).mockResolvedValueOnce(
+        HISTORY_ERROR.NOT_FOUND,
+      );
+
+      openInterruptedChat();
+
+      await waitFor(() =>
+        expect(screen.getByTestId("messages")).toHaveTextContent(/^Hello$/),
+      );
+    });
+  });
+
+  describe("when the chatbot is opened in a new tab", () => {
+    const openRememberedChat = () => {
+      localStorage.setItem(
+        "chatbot-remembered-chats",
+        JSON.stringify([{ id: "session-1", createdAt: "2024-01-01" }]),
+      );
+      render(<Chatbot />);
+      expect(chatbotApi.fetchSessionHistory).not.toHaveBeenCalled();
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: getChatbotText("toggleButtonLabel"),
+        }),
+      );
+    };
+    const history = (generating: boolean, ...contents: string[]) => ({
+      generating,
+      messages: contents.map((content, index) => ({
+        role: index % 2 === 0 ? "human" : "ai",
+        content,
+      })),
+    });
+
+    it("restores the previous chats", async () => {
+      (chatbotApi.fetchSessionHistory as jest.Mock).mockResolvedValue(
+        history(false, "Hello", "Hi there"),
+      );
+
+      openRememberedChat();
+
+      expect(await screen.findByTestId("messages")).toHaveTextContent(
+        "Hello,Hi there",
+      );
+    });
+
+    it("shows a reply that was still being generated", async () => {
+      (chatbotApi.fetchSessionHistory as jest.Mock)
+        .mockResolvedValueOnce(history(true))
+        .mockResolvedValueOnce(history(false, "Hello", "Hi there"));
+
+      openRememberedChat();
+
+      await waitFor(() =>
+        expect(screen.getByTestId("messages")).toHaveTextContent(
+          "Hello,Hi there",
+        ),
+      );
+    });
+
+    it("does not restore a deleted chat", async () => {
+      (chatbotApi.fetchSessionHistory as jest.Mock).mockResolvedValue(
+        history(false, "Hello", "Hi there"),
+      );
+      openRememberedChat();
+      await screen.findByTestId("messages");
+
+      fireEvent.click(screen.getByText("Clear Chat"));
+      fireEvent.click(screen.getByText(getChatbotText("popupDeleteButton")));
+
+      expect(
+        await screen.findByText(getChatbotText("welcomeMessage")),
+      ).toBeInTheDocument();
+      expect(localStorage.getItem("chatbot-remembered-chats")).toBe("[]");
+    });
+  });
+
   it("persists sessions on unmount", () => {
     render(<Chatbot />);
     fireEvent.click(
@@ -364,6 +597,164 @@ describe("Chatbot component", () => {
     expect(
       screen.queryByText(getChatbotText("popupTitle")),
     ).not.toBeInTheDocument();
+  });
+
+  describe("cancelling while two chats wait for a reply", () => {
+    const replies = new Map<string, () => void>();
+    const signals = new Map<string, AbortSignal>();
+
+    const openChat = (id: string) => {
+      fireEvent.click(screen.getByText("Open Sidebar"));
+      fireEvent.click(screen.getByText(`Open ${id}`));
+    };
+
+    beforeEach(() => {
+      sessionStorage.setItem(
+        "chatbot-sessions",
+        JSON.stringify(
+          ["session-1", "session-2"].map((id) => ({
+            id,
+            messages: [],
+            createdAt: "2024-01-01",
+            isLoading: false,
+            loadingStatus: null,
+          })),
+        ),
+      );
+      sessionStorage.setItem("chatbot-last-session-id", "session-1");
+
+      const waitForReply = (
+        sessionId: string,
+        _: string,
+        signal: AbortSignal,
+      ) =>
+        new Promise((resolve) => {
+          const reply = (text: string) =>
+            resolve({ id: `${sessionId}-reply`, sender: "jenkins-bot", text });
+          signals.set(sessionId, signal);
+          replies.set(sessionId, () => reply(`Reply in ${sessionId}`));
+          signal.addEventListener("abort", () =>
+            reply(getChatbotText("errorMessage")),
+          );
+        });
+      (chatbotApi.fetchChatbotReply as jest.Mock)
+        .mockImplementationOnce(waitForReply)
+        .mockImplementationOnce(waitForReply);
+
+      render(<Chatbot />);
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: getChatbotText("toggleButtonLabel"),
+        }),
+      );
+      for (const id of ["session-1", "session-2"]) {
+        openChat(id);
+        fireEvent.click(screen.getByText("Set Input"));
+        fireEvent.click(screen.getByText("Send Message"));
+      }
+    });
+
+    it("only cancels the reply of the open chat", async () => {
+      openChat("session-1");
+      await act(async () => {
+        fireEvent.click(screen.getByText("Cancel Message"));
+      });
+
+      expect(signals.get("session-1")?.aborted).toBe(true);
+      expect(signals.get("session-2")?.aborted).toBe(false);
+      expect(screen.getByTestId("messages").textContent).toBe("Hello bot");
+
+      openChat("session-2");
+      expect(screen.getByTestId("messages")).toHaveTextContent("Loading...");
+      await act(async () => replies.get("session-2")?.());
+      expect(screen.getByTestId("messages").textContent).toBe(
+        "Hello bot,Reply in session-2",
+      );
+    });
+
+    it("can still cancel a chat after another one got its reply", async () => {
+      await act(async () => replies.get("session-1")?.());
+
+      await act(async () => {
+        fireEvent.click(screen.getByText("Cancel Message"));
+      });
+
+      expect(signals.get("session-2")?.aborted).toBe(true);
+      expect(screen.getByTestId("messages").textContent).toBe("Hello bot");
+    });
+  });
+
+  describe("deleting a chat from the sidebar", () => {
+    const openChats = (ids: string[], currentId: string) => {
+      sessionStorage.setItem(
+        "chatbot-sessions",
+        JSON.stringify(
+          ids.map((id) => ({
+            id,
+            messages: [{ id: `${id}-msg`, sender: "user", text: `In ${id}` }],
+            createdAt: "2024-01-01",
+            isLoading: false,
+            loadingStatus: null,
+          })),
+        ),
+      );
+      sessionStorage.setItem("chatbot-last-session-id", currentId);
+
+      render(<Chatbot />);
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: getChatbotText("toggleButtonLabel"),
+        }),
+      );
+      expect(screen.getByTestId("messages")).toHaveTextContent(
+        `In ${currentId}`,
+      );
+    };
+
+    const deleteChat = async (id: string) => {
+      fireEvent.click(screen.getByText("Open Sidebar"));
+      fireEvent.click(screen.getByText(`Delete ${id}`));
+      await act(async () => {
+        fireEvent.click(screen.getByText(getChatbotText("popupDeleteButton")));
+      });
+      expect(chatbotApi.deleteChatSession).toHaveBeenCalledWith(id);
+    };
+
+    // The last session id is only saved when the page unloads.
+    const getSavedLastSessionId = () => {
+      fireEvent(window, new Event("beforeunload"));
+      return sessionStorage.getItem("chatbot-last-session-id");
+    };
+
+    it("stays in the current chat when another chat is deleted", async () => {
+      openChats(["session-1", "session-2", "session-3"], "session-2");
+
+      await deleteChat("session-3");
+
+      expect(screen.getByTestId("messages")).toHaveTextContent("In session-2");
+      expect(getSavedLastSessionId()).toBe("session-2");
+    });
+
+    it("opens the first chat left when the current chat is deleted", async () => {
+      openChats(["session-1", "session-2", "session-3"], "session-2");
+
+      await deleteChat("session-2");
+
+      expect(screen.getByTestId("messages")).toHaveTextContent("In session-1");
+      expect(getSavedLastSessionId()).toBe("session-1");
+    });
+
+    it("shows the welcome page when the only chat is deleted", async () => {
+      openChats(["session-1"], "session-1");
+
+      await deleteChat("session-1");
+
+      expect(
+        screen.getByText(getChatbotText("welcomeMessage")),
+      ).toBeInTheDocument();
+      expect(screen.queryByTestId("messages")).not.toBeInTheDocument();
+      expect(getSavedLastSessionId()).toBe("");
+    });
   });
 
   it("closes the sidebar when onClose is called", () => {
