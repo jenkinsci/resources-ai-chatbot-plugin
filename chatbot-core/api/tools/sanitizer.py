@@ -42,6 +42,11 @@ DOCKER_PASSWORD_PATTERN = re.compile(
 # A value that only refers to a variable, such as $TOKEN or ${NPM_TOKEN}, is not a secret.
 VARIABLE_REFERENCE_PATTERN = re.compile(r"\$(?:\w+|\{\w+\})")
 
+COMMAND_SUBSTITUTION_PATTERN = re.compile(r"\$\([^()]*\)")
+ACCOUNT_NAMES = frozenset(
+    {"daemon", "docker", "jenkins", "node", "nobody", "nogroup", "root", "ubuntu"}
+)
+
 # npm registry credentials from .npmrc or npm config set, e.g.
 # //registry.npmjs.org/:_authToken=npm_xxx or _auth=base64(user:password). Registry-scoped
 # keys (after "/:") may use "=" or a space; an unscoped key must start a line and use "=".
@@ -287,8 +292,8 @@ def _redact_cli_credential(match: re.Match[str]) -> str:
 
     Returns:
         str: Option with only the part after the first colon redacted, or the
-            original text when there is no password, it is a variable, the
-            value is a URL (scheme://...), or it is a numeric uid:gid pair.
+            original text when there is no password, it is a variable or command
+            substitution, the value is a URL (scheme://...), or it is a user:group pair.
     """
     value = match.group("value")
     quote = value[0] if value[0] in "\"'" else ""
@@ -299,7 +304,8 @@ def _redact_cli_credential(match: re.Match[str]) -> str:
     if (
         password.startswith("//")
         or _is_variable_reference(password)
-        or (user.isdigit() and password.isdigit())
+        or COMMAND_SUBSTITUTION_PATTERN.fullmatch(password)
+        or all(part.isdigit() or part in ACCOUNT_NAMES for part in (user, password))
     ):
         return match.group(0)
 

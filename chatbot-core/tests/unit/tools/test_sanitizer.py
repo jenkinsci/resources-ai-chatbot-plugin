@@ -174,6 +174,14 @@ def test_redacts_docker_login_passwords(raw, expected):
             "+ curl -fsSLuadmin:[REDACTED] https://repo.example.com",
         ),
         (
+            "+ curl -u root:hunter2 https://repo.example.com",
+            "+ curl -u root:[REDACTED] https://repo.example.com",
+        ),
+        (
+            "+ curl -u admin:root https://repo.example.com",
+            "+ curl -u admin:[REDACTED] https://repo.example.com",
+        ),
+        (
             "+ curl -sSu 'John Doe:hunter2' https://repo.example.com",
             "+ curl -sSu 'John Doe:[REDACTED]' https://repo.example.com",
         ),
@@ -202,6 +210,12 @@ def test_redacts_cli_credential_passwords(raw, expected):
         "+ docker run -iu 1000:1000 maven:3 mvn -B verify",
         "+ git push -fu origin HEAD:main",
         "+ curl -fsSLu $USER:$TOKEN https://repo.example.com",
+        "+ docker run -u root:root maven:3 mvn -B verify",
+        "args '-u root:root -v /var/run/docker.sock:/var/run/docker.sock'",
+        "+ docker run --user jenkins:docker maven:3 mvn -B verify",
+        "+ docker run -u 1000:docker maven:3 mvn -B verify",
+        "+ sudo -u jenkins:jenkins true",
+        '+ docker run -u "$(id -u):$(id -g)" maven:3 mvn -B verify',
     ],
 )
 def test_keeps_cli_options_without_credentials(raw):
