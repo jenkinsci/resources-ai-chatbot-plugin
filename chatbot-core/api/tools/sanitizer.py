@@ -42,9 +42,43 @@ DOCKER_PASSWORD_PATTERN = re.compile(
 # A value that only refers to a variable, such as $TOKEN or ${NPM_TOKEN}, is not a secret.
 VARIABLE_REFERENCE_PATTERN = re.compile(r"\$(?:\w+|\{\w+\})")
 
-COMMAND_SUBSTITUTION_PATTERN = re.compile(r"\$\([^()]*\)")
+COMMAND_SUBSTITUTION_PATTERN = re.compile(r"\$\((?:id|stat|getent)\b[^()|;&]*\)")
 ACCOUNT_NAMES = frozenset(
     {"daemon", "docker", "jenkins", "node", "nobody", "nogroup", "root", "ubuntu"}
+)
+RUN_AS_OPTION_PATTERN = re.compile(
+    r"""
+    (?:
+        (?<![\w./:@-])
+        (?:
+            (?:docker|podman)(?:[ \t]+(?:compose|container))?[ \t]+(?:run|exec|create)
+            |
+            sudo
+            |
+            args[ \t]*\(?[ \t]*["']
+        )
+        |
+        \.inside[ \t]*\(?[ \t]*["']
+    )
+    (?:[ \t]|\\\r?\n)*
+    (?:
+        (?:
+            (?:
+                -[vewpmhu]
+                |
+                --(?:volume|env|env-file|workdir|name|network|publish|hostname)
+                |
+                --(?:platform|user|entrypoint|group-add|cap-add)
+            )
+            [ \t]+(?:"[^"\r\n]*"|'[^'\r\n]*'|(?!-)[^\s"']+)
+            |
+            -[\w-]+(?:=(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s"']*))?
+        )
+        (?:[ \t]|\\\r?\n)+
+    )*
+    \Z
+    """,
+    re.VERBOSE,
 )
 
 # npm registry credentials from .npmrc or npm config set, e.g.
@@ -293,7 +327,8 @@ def _redact_cli_credential(match: re.Match[str]) -> str:
     Returns:
         str: Option with only the part after the first colon redacted, or the
             original text when there is no password, it is a variable or command
-            substitution, the value is a URL (scheme://...), or it is a user:group pair.
+            substitution, the value is a URL (scheme://...), it is a numeric uid:gid
+            pair, or it is a user:group pair in the options of docker, podman, sudo or args.
     """
     value = match.group("value")
     quote = value[0] if value[0] in "\"'" else ""
@@ -305,11 +340,19 @@ def _redact_cli_credential(match: re.Match[str]) -> str:
         password.startswith("//")
         or _is_variable_reference(password)
         or COMMAND_SUBSTITUTION_PATTERN.fullmatch(password)
-        or all(part.isdigit() or part in ACCOUNT_NAMES for part in (user, password))
+        or (user.isdigit() and password.isdigit())
     ):
         return match.group(0)
 
     prefix = match.group(0)[: match.start("value") - match.start()]
+    if (
+        all(part.isdigit() or part in ACCOUNT_NAMES for part in (user, password))
+        and not prefix.startswith(("--auth", "--proxy-user"))
+    ):
+        if RUN_AS_OPTION_PATTERN.search(
+            match.string[max(0, match.start() - 1000) : match.start()]
+        ):
+            return match.group(0)
     return f"{prefix}{quote}{user}:[REDACTED]{quote}"
 
 
