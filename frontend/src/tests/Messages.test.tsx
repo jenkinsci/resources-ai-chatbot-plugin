@@ -65,6 +65,47 @@ describe("Messages component", () => {
     ]);
   });
 
+  it("shows a build log in a user message unchanged", () => {
+    const log = [
+      "java.lang.NullPointerException",
+      "\tat hudson.FilePath.<init>(FilePath.java:12)",
+      "[ERROR] Failed to execute goal [org.foo:bar] (default) on project x",
+      "+ python __init__.py",
+    ].join("\n");
+
+    const { container } = render(
+      <Messages
+        messages={[{ id: "3", sender: "user", text: log }]}
+        isLoading={false}
+        loadingStatus={null}
+      />,
+    );
+
+    expect(container.querySelector(".chatbot-message-text")?.textContent).toBe(
+      log,
+    );
+  });
+
+  it("keeps inline code in a reply as written", () => {
+    const { container } = render(
+      <Messages
+        messages={[
+          {
+            id: "3",
+            sender: "jenkins-bot",
+            text: "**Run** `build <job-name>` and check ``Map<String, String>`` in `__init__.py`.",
+          },
+        ]}
+        isLoading={false}
+        loadingStatus={null}
+      />,
+    );
+
+    expect(container.querySelector(".chatbot-message-text")?.textContent).toBe(
+      "Run build <job-name> and check Map<String, String> in __init__.py.",
+    );
+  });
+
   it("renders loading message when loading is true", () => {
     render(
       <Messages
