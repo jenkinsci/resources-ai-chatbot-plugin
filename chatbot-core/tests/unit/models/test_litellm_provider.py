@@ -48,18 +48,20 @@ def test_generate_passes_request_configuration(monkeypatch):
     }]
 
 
-def test_generate_stream_yields_content(monkeypatch):
-    """Streaming generation yields only non-empty content deltas."""
-    chunks = [
-        SimpleNamespace(choices=[]),
-        SimpleNamespace(
-            choices=[SimpleNamespace(delta=SimpleNamespace(content="one"))]
-        ),
-        SimpleNamespace(
-            choices=[SimpleNamespace(delta=SimpleNamespace(content=" two"))]
-        ),
-    ]
+def _content_chunk(content, finish_reason=None):
+    """Build a streaming chunk with one choice."""
+    return SimpleNamespace(
+        choices=[
+            SimpleNamespace(
+                delta=SimpleNamespace(content=content),
+                finish_reason=finish_reason,
+            )
+        ]
+    )
 
+
+def _collect_stream(monkeypatch, chunks):
+    """Collect the tokens generate_stream yields for the given chunks."""
     async def stream_response(**_kwargs):
         for chunk in chunks:
             yield chunk
@@ -79,6 +81,27 @@ def test_generate_stream_yields_content(monkeypatch):
             async for token in provider.generate_stream("hello", max_tokens=12)
         ]
 
-    result = asyncio.run(collect_tokens())
+    return asyncio.run(collect_tokens())
 
-    assert result == ["one", " two"]
+
+def test_generate_stream_yields_content(monkeypatch):
+    """Streaming generation yields only non-empty content deltas."""
+    chunks = [
+        SimpleNamespace(choices=[]),
+        _content_chunk("one"),
+        _content_chunk(" two"),
+        _content_chunk(None, finish_reason="stop"),
+    ]
+
+    assert _collect_stream(monkeypatch, chunks) == ["one", " two"]
+
+
+def test_generate_stream_raises_when_stream_is_cut(monkeypatch):
+    """A stream that ends without a finish_reason is reported as a failure."""
+    chunks = [
+        _content_chunk("Partial"),
+        _content_chunk(" answer"),
+    ]
+
+    with pytest.raises(RuntimeError, match="without a finish_reason"):
+        _collect_stream(monkeypatch, chunks)

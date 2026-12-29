@@ -4,7 +4,7 @@ import asyncio
 import json
 import logging
 import threading
-from types import MappingProxyType
+from types import MappingProxyType, SimpleNamespace
 from unittest.mock import MagicMock, create_autospec
 import pytest
 from api.services import chat_service
@@ -19,6 +19,7 @@ from api.tools.tools import TOOL_REGISTRY
 from api.tools.utils import get_default_tools_call
 
 
+from api.models.litellm import LiteLLMProvider
 from api.models.schemas import ChatResponse, FileAttachment, FileType
 
 
@@ -221,6 +222,40 @@ def test_get_chatbot_reply_stream_partial_failure_skips_memory(mocker, mock_llm_
     assert tokens == ["Partial", " answer", FALLBACK_REPLY]
     chat_memory.add_user_message.assert_not_called()
     chat_memory.add_ai_message.assert_not_called()
+
+
+def test_get_chatbot_reply_stream_cut_stream_skips_memory(mocker):
+    """A LiteLLM stream cut before its finish_reason is streamed but not saved."""
+    mock_chat_memory = MagicMock()
+    session = MagicMock(chat_memory=mock_chat_memory)
+    mocker.patch(
+        "api.services.chat_service.get_session_async",
+        new=mocker.AsyncMock(return_value=session))
+    mocker.patch("api.services.chat_service.retrieve_context", return_value="Context")
+    mocker.patch("api.services.chat_service.build_prompt", return_value="Built prompt")
+    mocker.patch("api.services.chat_service.get_current_provider", return_value=None)
+    mocker.patch(
+        "api.services.chat_service.llm_provider",
+        LiteLLMProvider(model="gemini/gemini-3-flash-preview"))
+
+    async def cut_stream():
+        for content in ["Partial", " answer"]:
+            yield SimpleNamespace(choices=[SimpleNamespace(
+                delta=SimpleNamespace(content=content), finish_reason=None)])
+
+    async def acompletion(**_kwargs):
+        return cut_stream()
+
+    mocker.patch("api.models.litellm.provider.acompletion", new=acompletion)
+
+    async def collect():
+        return [token async for token in get_chatbot_reply_stream("session-id", "Query")]
+
+    tokens = asyncio.run(collect())
+
+    assert tokens == ["Partial", " answer", FALLBACK_REPLY]
+    mock_chat_memory.add_user_message.assert_not_called()
+    mock_chat_memory.add_ai_message.assert_not_called()
 
 
 def test_get_chatbot_reply_stream_does_not_block_event_loop(mocker, mock_llm_provider):

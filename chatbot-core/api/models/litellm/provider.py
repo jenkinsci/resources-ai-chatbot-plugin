@@ -55,18 +55,31 @@ class LiteLLMProvider(LLMProvider):
     async def generate_stream(
         self, prompt: str, max_tokens: int
     ) -> AsyncGenerator[str, None]:
-        """Generate a response token-by-token through LiteLLM."""
+        """Generate a response token-by-token through LiteLLM.
+
+        Raises:
+            RuntimeError: If the stream ends without a finish_reason, i.e. it
+                was cut before the model completed its reply.
+        """
         response = await acompletion(
             **self._request_kwargs(prompt, max_tokens),
             stream=True,
         )
 
+        finish_reason = None
         async for chunk in response:
             choices = getattr(chunk, "choices", None) or []
             if not choices:
                 continue
 
+            # The terminal chunk usually carries the finish_reason with no
+            # content, so read it before the content check.
+            finish_reason = getattr(choices[0], "finish_reason", None) or finish_reason
+
             delta = getattr(choices[0], "delta", None)
             content = getattr(delta, "content", None)
             if content:
                 yield content
+
+        if finish_reason is None:
+            raise RuntimeError("model stream ended without a finish_reason")
