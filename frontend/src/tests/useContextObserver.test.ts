@@ -71,4 +71,13 @@ describe("useContextObserver", () => {
     expect(result.current.showToast).toBe(false);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
+
+  it("does not check the build status on other pages", async () => {
+    window.history.pushState({}, "", "/job/demo/1/");
+
+    renderHook(() => useContextObserver(false));
+    await finishConsole();
+
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
 });
