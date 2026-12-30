@@ -43,7 +43,7 @@ describe("Sidebar component", () => {
       screen.getByText(getChatbotText("sidebarCreateNewChat")),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "Close Sidebar" }),
+      screen.getByRole("button", { name: "Close sidebar" }),
     ).toBeInTheDocument();
   });
 
@@ -62,7 +62,7 @@ describe("Sidebar component", () => {
 
   it("calls onClose when close button is clicked", () => {
     render(<Sidebar {...baseProps} chatList={[]} />);
-    fireEvent.click(screen.getByRole("button", { name: "Close Sidebar" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close sidebar" }));
     expect(baseProps.onClose).toHaveBeenCalled();
   });
 
@@ -85,7 +85,10 @@ describe("Sidebar component", () => {
       name: "Delete Chat",
     })[0];
     fireEvent.click(deleteButton);
-    expect(baseProps.openConfirmDeleteChatPopup).toHaveBeenCalledWith("chat-1");
+    expect(baseProps.openConfirmDeleteChatPopup).toHaveBeenCalledWith(
+      "chat-1",
+      deleteButton,
+    );
   });
 
   it("renders active chat styling when activeChatId matches", () => {
@@ -134,5 +137,19 @@ describe("Sidebar component", () => {
     const expectedTruncated = "This is a very long messa...";
 
     expect(screen.getByText(expectedTruncated)).toBeInTheDocument();
+  });
+
+  it("renames the chosen session and rejects blank names", () => {
+    const rename = jest.fn();
+    render(
+      <Sidebar {...baseProps} chatList={[exampleChats[1]]} onRename={rename} />,
+    );
+    fireEvent.click(screen.getByTitle("Rename chat"));
+    const title = screen.getByLabelText("Chat title");
+    fireEvent.change(title, { target: { value: "   " } });
+    expect(screen.getByTitle("Save title")).toBeDisabled();
+    fireEvent.change(title, { target: { value: " Build help " } });
+    fireEvent.click(screen.getByTitle("Save title"));
+    expect(rename).toHaveBeenCalledWith("chat-2", "Build help");
   });
 });
