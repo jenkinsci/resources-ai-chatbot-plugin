@@ -14,6 +14,7 @@ from api.services.chat_service import (
     get_chatbot_reply_stream,
     retrieve_context,
 )
+from api.services.memory import ChatMemory
 from api.config.loader import CONFIG
 from api.tools.tools import TOOL_REGISTRY
 from api.tools.utils import get_default_tools_call
@@ -817,3 +818,87 @@ def test_execute_search_tools_runs_default_calls(mocker):
     for name, mock_tool in registry.items():
         mock_tool.assert_called_once()
         assert f"{name} output" in result
+
+
+GIT_QUESTION = "What does the git plugin depend on?"
+
+
+def chat_with(*questions):
+    """Build the memory of a chat in which these questions were already answered."""
+    memory = ChatMemory()
+    for question in questions:
+        memory.chat_memory.add_user_message(question)
+        memory.chat_memory.add_ai_message("It needs the git-client plugin.")
+    return memory
+
+
+@pytest.mark.parametrize("earlier_questions, message", [
+    ([GIT_QUESTION], "And what depends on it?"),
+    ([GIT_QUESTION], "What about agents?"),
+    (["How do I back up Jenkins?", GIT_QUESTION], "Can I remove it?"),
+    ([GIT_QUESTION, "And what depends on it?"], "Is it safe to remove?"),
+])
+def test_follow_up_is_searched_with_the_earlier_question(
+    mock_get_session, mock_retrieve_context, mock_llm_provider, earlier_questions, message
+):
+    """A follow-up is searched with the last question that makes sense on its own."""
+    mock_get_session.return_value = chat_with(*earlier_questions)
+    mock_retrieve_context.return_value = "Context"
+    mock_llm_provider.generate.return_value = "Answer"
+
+    get_chatbot_reply("session-id", message)
+
+    mock_retrieve_context.assert_called_once_with(f"{GIT_QUESTION}\n{message}", message)
+    assert mock_llm_provider.generate.call_count == 1
+
+
+@pytest.mark.parametrize("earlier_questions, message", [
+    ([GIT_QUESTION], "How do I back up Jenkins?"),
+    ([GIT_QUESTION], "How do I edit a commit message?"),
+    ([GIT_QUESTION], "Is there a way to back up Jenkins?"),
+    ([], "What does it do?"),
+    ([GIT_QUESTION, PASTED_LOG], "How do I fix it?"),
+])
+def test_message_is_searched_as_typed_when_no_earlier_question_fits(
+    mock_get_session, mock_retrieve_context, mock_llm_provider, earlier_questions, message
+):
+    """A new topic, a first message and a follow-up on a pasted log are searched as typed."""
+    mock_get_session.return_value = chat_with(*earlier_questions)
+    mock_retrieve_context.return_value = "Context"
+    mock_llm_provider.generate.return_value = "Answer"
+
+    get_chatbot_reply("session-id", message)
+
+    mock_retrieve_context.assert_called_once_with(message)
+
+
+def test_stream_searches_a_follow_up_with_the_earlier_question(mocker, mock_llm_provider):
+    """The streaming path searches a follow-up the same way."""
+    mocker.patch(
+        "api.services.chat_service.get_session_async",
+        new=mocker.AsyncMock(return_value=chat_with(GIT_QUESTION)))
+    retrieve = mocker.patch(
+        "api.services.chat_service.retrieve_context", return_value="Context")
+
+    async def fake_stream(**_kwargs):
+        yield "Answer"
+
+    mock_llm_provider.generate_stream = fake_stream
+
+    async def collect():
+        return [token async for token in get_chatbot_reply_stream("session-id", "Can I remove it?")]
+
+    assert asyncio.run(collect()) == ["Answer"]
+    retrieve.assert_called_once_with(f"{GIT_QUESTION}\nCan I remove it?", "Can I remove it?")
+
+
+def test_plugin_graph_gets_only_the_new_question(mock_get_relevant_documents, mocker):
+    """The docs are searched with both questions, the plugin graph only with the new one."""
+    mock_get_relevant_documents.return_value = (get_mock_documents("plain"), None)
+    graph_context = mocker.patch(
+        "api.services.chat_service.build_graph_runtime_context", return_value="")
+
+    retrieve_context(f"{GIT_QUESTION}\nCan I remove it?", "Can I remove it?")
+
+    assert mock_get_relevant_documents.call_args[0][0] == f"{GIT_QUESTION}\nCan I remove it?"
+    assert graph_context.call_args[0][0] == "Can I remove it?"

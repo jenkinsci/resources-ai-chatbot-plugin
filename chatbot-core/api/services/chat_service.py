@@ -55,6 +55,11 @@ SOURCE_TOP_K_CONFIG_KEYS = {
     "docs": "top_k_docs",
     "discourse": "top_k_discourse",
 }
+FOLLOW_UP_WORDS = {
+    "it", "its", "they", "them", "their", "these", "those", "there",
+    "one", "ones", "afterwards",
+}
+MAX_QUESTION_CHARS = 500
 
 def _sanitize_log_payload(payload: object) -> str:
     """
@@ -116,7 +121,7 @@ def get_chatbot_reply(
         raise RuntimeError(
             f"Session '{session_id}' not found in the memory store.")
 
-    context = _retrieve_context_for(user_input, files)
+    context = _retrieve_context_for(user_input, files, memory)
     logger.debug("Context retrieved: %s", _sanitize_log_payload(context))
 
     # Process file context if files are provided
@@ -432,7 +437,7 @@ def _get_query_context_relevance(query: str, context: str) -> int:
 
 
 # pylint: disable=duplicate-code
-def retrieve_context(user_input: str) -> str:
+def retrieve_context(user_input: str, graph_question: Optional[str] = None) -> str:
     """
     Retrieves the most relevant document chunks for a user query across every
     configured source (plugins, jenkins docs, community threads, ...) and
@@ -440,6 +445,8 @@ def retrieve_context(user_input: str) -> str:
 
     Args:
         user_input (str): The input query string.
+        graph_question (Optional[str]): The question for the plugin graph, if it
+            differs from user_input.
 
     Returns:
         str: Combined, reconstructed context text. Returns retrieval_config["empty_context_message"]
@@ -498,7 +505,7 @@ def retrieve_context(user_input: str) -> str:
     if build_graph_runtime_context is None:
         logger.warning("GraphRAG is unavailable; using semantic retrieval only.")
     else:
-        graph_context = build_graph_runtime_context(user_input, logger)
+        graph_context = build_graph_runtime_context(graph_question or user_input, logger)
         if graph_context:
             context_texts.append(graph_context)
 
@@ -622,7 +629,7 @@ async def get_chatbot_reply_stream(
 
     # Building the query for a pasted log makes a blocking LLM call, so it
     # runs with the retrieval in a worker thread, off the event loop.
-    context = await asyncio.to_thread(_retrieve_context_for, user_input)
+    context = await asyncio.to_thread(_retrieve_context_for, user_input, None, memory)
     logger.debug("Context retrieved: %s", _sanitize_log_payload(context))
 
     prompt = build_prompt(user_input, context, memory)
@@ -689,10 +696,46 @@ def _generate_search_query_from_logs(log_text: str) -> str:
     return search_query.strip()
 
 
+def _is_follow_up(message: str) -> bool:
+    """Tell whether a short message points back to an earlier question."""
+    if len(message) > MAX_QUESTION_CHARS:
+        return False
+
+    text = message.lower()
+    for phrase in ("is there", "are there", "is it possible"):
+        text = text.replace(phrase, "")
+
+    if text.startswith(("and ", "what about ", "how about ")):
+        return True
+
+    words = re.findall(r"\w+", text)
+    return any(word in FOLLOW_UP_WORDS for word in words)
+
+
+def _find_earlier_question(memory) -> str:
+    """Get the user's last question that makes sense on its own."""
+    for message in reversed(memory.chat_memory.messages):
+        if message.type == "human" and not _is_follow_up(message.content):
+            if len(message.content) > MAX_QUESTION_CHARS:
+                return ""
+            return message.content
+
+    return ""
+
+
 def _retrieve_context_for(
-        user_input: str, files: Optional[List[FileAttachment]] = None) -> str:
-    """Retrieve context for a message, searching a build log by a short query."""
-    return retrieve_context(_build_retrieval_query(user_input, files))
+        user_input: str, files: Optional[List[FileAttachment]], memory) -> str:
+    """
+    Retrieve context for a message, searching a build log by a short query
+    and a follow-up together with the question it points back to.
+    """
+    query = _build_retrieval_query(user_input, files)
+    if query == user_input and _is_follow_up(user_input):
+        earlier_question = _find_earlier_question(memory)
+        if earlier_question:
+            return retrieve_context(f"{earlier_question}\n{user_input}", user_input)
+
+    return retrieve_context(query)
 
 
 def _find_build_log(user_input: str, files: Optional[List[FileAttachment]]) -> str:
