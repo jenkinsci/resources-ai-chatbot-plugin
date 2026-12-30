@@ -28,6 +28,7 @@ from api.tools.sanitizer import sanitize_logs
 from api.tools.tools import TOOL_REGISTRY
 from api.tools.utils import (
     get_default_tools_call,
+    add_plugin_name,
     make_placeholder_replacer,
     validate_tool_calls,
 )
@@ -493,6 +494,7 @@ def retrieve_context(user_input: str) -> str:
             code_iter = iter(item.get("code_blocks", []))
             replace = make_placeholder_replacer(code_iter, item_id, logger)
             text = re.sub(CODE_BLOCK_PLACEHOLDER_PATTERN, replace, text)
+            text = add_plugin_name(item, text)
             context_texts.append(f"[Source: {source_name}]\n{text}")
 
     if build_graph_runtime_context is None:
