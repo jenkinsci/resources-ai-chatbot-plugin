@@ -421,6 +421,40 @@ def test_redacts_url_passwords_containing_at_sign(raw, expected):
     assert sanitize_logs(raw) == expected
 
 
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (
+            "redis://:hunter2@cache:6379/0",
+            "redis://:[REDACTED]@cache:6379/0",
+        ),
+        (
+            "+ export REDIS_URL=redis://:p@ss@cache:6379",
+            "+ export REDIS_URL=redis://:[REDACTED]@cache:6379",
+        ),
+        (
+            "https://:ghtoken@github.com/org/repo.git",
+            "https://:[REDACTED]@github.com/org/repo.git",
+        ),
+    ],
+)
+def test_redacts_url_passwords_without_user_name(raw, expected):
+    """Redact a URL password when the user name before it is empty."""
+    assert sanitize_logs(raw) == expected
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "Listening on http://:8080",
+        "Listening on http://:8080/login?from=me@x.com",
+    ],
+)
+def test_keeps_url_with_port_and_no_host(raw):
+    """Leave a URL that has only a port unchanged."""
+    assert sanitize_logs(raw) == raw
+
+
 def test_keeps_user_at_host_without_password():
     """Leave user@host text with no URL password unchanged."""
     raw = "+ ssh user@host and mail me@x.com"
