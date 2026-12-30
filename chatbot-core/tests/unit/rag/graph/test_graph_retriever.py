@@ -318,6 +318,86 @@ def test_retrieve_graph_relations_honors_pairwise_order():
     ]
 
 
+def add_test_dependency(graph, source, target, *, optional=False):
+    """Add one directed edge with a distinct evidence ID."""
+    relation = GraphRelationType.OPTIONAL_DEPENDS_ON if optional else GraphRelationType.DEPENDS_ON
+    graph.add_edge(
+        source,
+        target,
+        relation=relation.value,
+        source_chunk_id=f"{source}-{target}",
+        source_title=source,
+        source_data_source="jenkins_plugins_documentation",
+        evidence=f"{source} depends on {target}.",
+    )
+
+
+@pytest.mark.parametrize("modifier", ["indirectly", "transitively"])
+def test_pairwise_query_includes_only_paths_to_the_requested_plugin(modifier):
+    """Ignore dead ends, unrelated edges and paths through conflicts."""
+    graph = build_test_graph()
+    add_test_dependency(graph, "git", "workflow")
+    add_test_dependency(graph, "git", "unrelated")
+    add_test_dependency(graph, "blueocean", "dead-end")
+    add_test_dependency(graph, "legacy-plugin", "workflow")
+
+    result = retrieve_graph_relations(
+        f"Does Blue Ocean {modifier} depend on Workflow?", PLUGIN_LOOKUP, graph
+    )
+
+    assert result.traversal_depth == 2
+    assert [item.evidence.source_chunk_id for item in result.relations] == [
+        "chunk-blue-git", "git-workflow",
+    ]
+    context = format_graph_retrieval_result(result)
+    assert "blueocean DEPENDS_ON git." in context
+    assert "git DEPENDS_ON workflow." in context
+
+
+def test_pairwise_paths_precede_duplicate_evidence_in_limited_context():
+    """Fit both complete paths before additional sources for the first edge."""
+    graph = build_test_graph()
+    first = graph["blueocean"]["git"][0]
+    graph.add_edge("blueocean", "git", **first)
+    for index in range(MAX_GRAPH_CONTEXT_RELATIONS):
+        graph.add_edge("blueocean", "git", **{**first, "source_chunk_id": f"extra-{index}"})
+    add_test_dependency(graph, "git", "workflow")
+    add_test_dependency(graph, "blueocean", "other")
+    add_test_dependency(graph, "other", "workflow")
+    add_test_dependency(graph, "blueocean", "workflow")
+
+    result = retrieve_graph_relations(
+        "Does Blue Ocean indirectly depend on Workflow?", PLUGIN_LOOKUP, graph
+    )
+
+    assert len(result.relations) == 5 + MAX_GRAPH_CONTEXT_RELATIONS
+    assert [item.evidence.source_chunk_id for item in result.relations[:5]] == [
+        "chunk-blue-git", "git-workflow", "blueocean-other", "other-workflow", "blueocean-workflow",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        ("Does Blue Ocean indirectly depend on Workflow?", ["chunk-blue-git", "git-workflow"]),
+        ("Does Blue Ocean indirectly require Workflow?", []),
+        ("Does Blue Ocean optionally depend on Workflow indirectly?", []),
+        ("Does Blue Ocean depend on Workflow?", []),
+        ("Does Workflow indirectly depend on Blue Ocean?", []),
+        ("Does Blue Ocean indirectly conflict with Workflow?", []),
+        ("Does Git indirectly depend on Git?", []),
+    ],
+)
+def test_pairwise_dependency_filters_apply_to_both_hops(query, expected):
+    """A required edge followed by an optional edge only matches a general query."""
+    graph = build_test_graph()
+    add_test_dependency(graph, "git", "workflow", optional=True)
+
+    result = retrieve_graph_relations(query, PLUGIN_LOOKUP, graph)
+
+    assert [item.evidence.source_chunk_id for item in result.relations] == expected
+
+
 def test_retrieve_graph_relations_honors_depth_and_relation_filter():
     """Apply multi-hop depth and required-versus-optional edge filters."""
     indirect_graph = build_test_graph()
