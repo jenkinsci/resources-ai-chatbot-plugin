@@ -115,6 +115,12 @@ def explain_no_match(question, history, vectors):
     return f"no match, the closest is {nearest['id']}, but {reason}"
 
 
+def is_outdated(record, question):
+    """Tell whether the fix was withdrawn or is for another version of a plugin the job uses."""
+    uses_the_plugins = record["versions"].keys() <= question["versions"].keys()
+    return uses_the_plugins and bool(reason_to_skip(record, question))
+
+
 def grade(question, search, found):
     """Grade one result as right, old fix, wrong or missed."""
     right = question["right_docs" if search == DOCS else "right"]
@@ -122,7 +128,7 @@ def grade(question, search, found):
         return MISSED if right else RIGHT
     if found["id"] in right:
         return RIGHT
-    if search != DOCS and reason_to_skip(found, question):
+    if search != DOCS and is_outdated(found, question):
         return OLD_FIX
     return WRONG
 

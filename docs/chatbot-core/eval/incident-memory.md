@@ -46,10 +46,10 @@ The similarity limit is picked on two of the jobs. The results are from the othe
 | Search | Right | Old fix | Wrong | Missed |
 |---|---|---|---|---|
 | Docs only | 6 | 0 | 22 | 0 |
-| Most similar incident | 12 | 11 | 5 | 0 |
+| Most similar incident | 12 | 9 | 7 | 0 |
 | Version-aware | 21 | 0 | 3 | 4 |
 
-"Old fix" means that the search offered a fix that was withdrawn or no longer works after an update. "No match" is right when there is no fix that works. The first two searches always return the closest text they know, however different it is.
+"Old fix" means that the fix was withdrawn, or is for another version of a plugin that the job uses. "No match" is right when there is no fix that works. The first two searches always return the closest text they know, however different it is.
 
 | Right answers by kind | Docs only | Most similar incident | Version-aware |
 |---|---|---|---|

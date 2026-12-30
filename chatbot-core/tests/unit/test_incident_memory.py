@@ -111,3 +111,11 @@ def test_report_counts_the_grades_and_explains_a_missed_fix():
     assert "| Version-aware | 1 | 0 | 0 | 1 |" in report
     assert "- q2 (harmless update), missed: no match, the closest is old, " \
         "but it's for uploader 1.4, not 1.5" in report
+
+
+def test_an_unrelated_incident_is_not_graded_as_an_old_fix():
+    """An incident about a plugin that the job doesn't use is simply wrong."""
+    question = QUESTION | {"versions": {"builder": "1.0"}, "right": []}
+
+    assert search(question, RECORD)[SIMILAR] == "old"
+    assert grade(question, SIMILAR, RECORD) == "wrong"
