@@ -190,6 +190,15 @@ class DeleteResponse(BaseModel):
     """
     message: str
 
+class CancelResponse(BaseModel):
+    """
+    Response model when the pending reply of a session is cancelled.
+
+    Fields:
+        cancelled (bool): Whether there was a reply to cancel.
+    """
+    cancelled: bool
+
 class MessageItem(BaseModel):
     """
     Represents a single message in the conversation history.

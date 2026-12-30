@@ -14,6 +14,7 @@ from api.services.chat_service import (
     get_chatbot_reply_stream,
     retrieve_context,
 )
+from api.services.memory import cancel_generation, track_generation
 from api.config.loader import CONFIG
 from api.tools.tools import TOOL_REGISTRY
 from api.tools.utils import get_default_tools_call
@@ -168,6 +169,51 @@ def test_get_chatbot_reply_llm_failure_skips_memory(
     assert response.reply == FALLBACK_REPLY
     mock_chat_memory.add_user_message.assert_not_called()
     mock_chat_memory.add_ai_message.assert_not_called()
+
+
+def test_get_chatbot_reply_cancelled_during_generation_skips_memory(
+    mock_get_session,
+    mock_retrieve_context,
+    mock_prompt_builder,
+    mock_llm_provider
+):
+    """A reply that arrives after it was cancelled is dropped."""
+    mock_chat_memory = MagicMock()
+    mock_get_session.return_value.chat_memory = mock_chat_memory
+    mock_retrieve_context.return_value = "Context"
+    mock_prompt_builder.return_value = "Built prompt"
+
+    def cancel_and_reply(**_kwargs):
+        cancel_generation("session-id")
+        return "Late answer"
+
+    mock_llm_provider.generate.side_effect = cancel_and_reply
+
+    with track_generation("session-id"):
+        response = get_chatbot_reply("session-id", "Query for the LLM")
+
+    assert response.reply == ""
+    mock_chat_memory.add_user_message.assert_not_called()
+    mock_chat_memory.add_ai_message.assert_not_called()
+
+
+def test_get_chatbot_reply_cancelled_before_generation_skips_the_model(
+    mock_get_session,
+    mock_retrieve_context,
+    mock_prompt_builder,
+    mock_llm_provider
+):
+    """The model is not called for a reply that was cancelled during retrieval."""
+    mock_chat_memory = MagicMock()
+    mock_get_session.return_value.chat_memory = mock_chat_memory
+    mock_retrieve_context.side_effect = lambda _: str(cancel_generation("session-id"))
+    mock_prompt_builder.return_value = "Built prompt"
+
+    with track_generation("session-id"):
+        get_chatbot_reply("session-id", "Query for the LLM")
+
+    mock_llm_provider.generate.assert_not_called()
+    mock_chat_memory.add_user_message.assert_not_called()
 
 
 def _run_stream(mocker, mock_llm_provider, tokens, error=None):

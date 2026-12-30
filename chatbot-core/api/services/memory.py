@@ -4,13 +4,14 @@ Provides utility functions for session lifecycle.
 """
 import asyncio
 import uuid
-from collections import Counter
+from collections import defaultdict
 from contextlib import contextmanager
 from datetime import datetime, timedelta
-from threading import Lock
+from threading import Event, Lock
 from typing import Optional
 from langchain_core.messages import BaseMessage, HumanMessage, AIMessage, SystemMessage
 from api.config.loader import CONFIG
+from api.services.cancellation import CURRENT_STOP
 from api.services.sessionmanager import(
     delete_session_file,
     load_session,
@@ -55,8 +56,8 @@ _ROLE_TO_MESSAGE_CLASS = {
     "assistant": AIMessage,
     "system": SystemMessage,
 }
-# sessionId --> number of replies currently being generated
-_generating = Counter()
+# sessionId --> stop events of the replies currently being generated
+_generating: defaultdict[str, set[Event]] = defaultdict(set)
 # Only guards _generating. Never held together with _lock, so that the two
 # cannot deadlock.
 _generating_lock = Lock()
@@ -163,7 +164,7 @@ def persist_session(session_id: str)-> None:
 
 def delete_session(session_id: str) -> bool:
     """
-    Delete a chat session and its persisted data.
+    Delete a chat session and its persisted data, and cancel its pending replies.
 
     Args:
     session_id (str): The session identifier.
@@ -171,6 +172,7 @@ def delete_session(session_id: str) -> bool:
     Returns:
         bool: True if the session existed and was deleted, False otherwise.
     """
+    cancel_generation(session_id)
     with _lock:
         if session_id is None:
             return True
@@ -201,19 +203,40 @@ def session_exists(session_id: str) -> bool:
 def track_generation(session_id: str):
     """
     Mark a session as generating a reply for the duration of the block.
+    The reply can be stopped with cancel_generation.
 
     Args:
         session_id (str): The session identifier.
     """
+    stop = Event()
     with _generating_lock:
-        _generating[session_id] += 1
+        _generating[session_id].add(stop)
+    token = CURRENT_STOP.set(stop)
     try:
         yield
     finally:
+        CURRENT_STOP.reset(token)
         with _generating_lock:
-            _generating[session_id] -= 1
-            if _generating[session_id] <= 0:
+            _generating[session_id].discard(stop)
+            if not _generating[session_id]:
                 del _generating[session_id]
+
+
+def cancel_generation(session_id: str) -> bool:
+    """
+    Cancel the replies that are being generated for a session.
+
+    Args:
+        session_id (str): The session identifier.
+
+    Returns:
+        bool: True if there was a reply to cancel, False otherwise.
+    """
+    with _generating_lock:
+        stops = list(_generating.get(session_id, ()))
+    for stop in stops:
+        stop.set()
+    return bool(stops)
 
 
 def is_generating(session_id: str) -> bool:
