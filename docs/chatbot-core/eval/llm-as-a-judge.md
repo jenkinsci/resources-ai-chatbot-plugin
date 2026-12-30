@@ -342,6 +342,29 @@ python3 chatbot-core/tests/eval/runners/generate_dashboard.py \
 
 The generator writes `artifacts/combined/evaluation-dashboard.html`. It uses the checked-out golden dataset by default. Pass `--goldens PATH` to use the dataset from a different checkout. Missing files and ambiguous duplicate IDs stop generation with a diagnostic. The HTML contains full answers and retrieved text, so share it with the same care as the original artifacts.
 
+### Compare two runs offline
+
+1. Extract the current and earlier `generated-responses-*` artifacts into separate folders.
+2. Open the current `evaluation-dashboard.html`, click **Compare runs** and select the earlier run's
+   `evaluation-dashboard.html` as the baseline. The browser reads the embedded JSON locally.
+3. Select a change count or filter by metric and change type. Open a case to inspect both runs'
+   answers, retrieved passages, scores and errors side by side. **Remove baseline** restores the single run.
+
+Values read from baseline to current. Each overview uses its own full run's reported statistics.
+Rate differences are in percentage points. Counts refer to individual metric results, so one case
+can contribute several changes. Filters can overlap.
+
+- **Newly failing** and **Recovered** show pass/fail transitions under the same score threshold.
+  A threshold change is flagged separately. Zero is a valid score. Missing and errored results have no numeric delta.
+- **Same answer, different score** includes score changes even when both results passed or both failed.
+  **Same inputs, different score** also requires identical questions, expected answers and retrieved
+  passages in the same order. This can help investigate judge variability, but does not establish its cause.
+- Cases are matched by ID and metric name. Cases present in only one run remain visible.
+  A changed question or expected answer prevents a direct score comparison for that ID.
+  Check warnings about model, threshold, coverage or metric differences before interpreting the results.
+
+Comparison is informational. It makes no model calls and has no effect on CI quality gates.
+
 ---
 
 ## 8. Troubleshooting
