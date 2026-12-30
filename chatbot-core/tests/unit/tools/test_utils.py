@@ -1,12 +1,14 @@
 """Unit tests for api/tools/utils.py."""
 
 import inspect
+import re
 from unittest.mock import MagicMock, patch, mock_open
 
 import pytest
 
 from api.tools.tools import TOOL_REGISTRY
 from api.tools.utils import (
+    CODE_BLOCK_PLACEHOLDER_PATTERN,
     make_placeholder_replacer,
     filter_retrieved_data,
     get_default_tools_call,
@@ -22,30 +24,51 @@ from api.tools.utils import (
 class TestMakePlaceholderReplacer:
     """Tests for the code block placeholder replacer factory."""
 
-    def test_returns_code_blocks_in_order(self):
-        """Test that each call returns the next code block."""
-        logger = MagicMock()
-        replace = make_placeholder_replacer(iter(["a", "b"]), "chunk-1", logger)
+    @staticmethod
+    def _apply(text, code_blocks, logger):
+        replace = make_placeholder_replacer(code_blocks, text, "chunk-1", logger)
+        return re.sub(CODE_BLOCK_PLACEHOLDER_PATTERN, replace, text)
 
-        assert replace(None) == "a"
-        assert replace(None) == "b"
+    def test_returns_code_blocks_in_order(self):
+        """Test that in-order placeholders get the code blocks in order."""
+        logger = MagicMock()
+
+        result = self._apply("[[CODE_BLOCK_0]] [[CODE_BLOCK_1]]", ["a", "b"], logger)
+
+        assert result == "a b"
         logger.warning.assert_not_called()
 
-    def test_returns_missing_code_when_exhausted(self):
-        """Test that a call after the last code block returns the fallback."""
+    def test_uses_placeholder_number_not_text_order(self):
+        """Test that an inline snippet before a fenced block gets its own code block."""
         logger = MagicMock()
-        replace = make_placeholder_replacer(iter(["a", "b"]), "chunk-1", logger)
-        replace(None)
-        replace(None)
 
-        assert replace(None) == "[MISSING_CODE]"
+        result = self._apply(
+            "[[CODE_SNIPPET_2]] [[CODE_BLOCK_0]] [[CODE_SNIPPET_3]] [[CODE_BLOCK_1]]",
+            ["block0", "block1", "snippet2", "snippet3"],
+            logger,
+        )
+
+        assert result == "snippet2 block0 snippet3 block1"
+        logger.warning.assert_not_called()
+
+    def test_numbers_need_not_start_at_zero(self):
+        """Test that a chunk's placeholders map by their position among its own numbers."""
+        result = self._apply("[[CODE_SNIPPET_9]] [[CODE_BLOCK_4]]", ["b4", "s9"], MagicMock())
+
+        assert result == "s9 b4"
+
+    def test_returns_missing_code_when_exhausted(self):
+        """Test that a placeholder without a code block returns the fallback."""
+        result = self._apply("[[CODE_BLOCK_0]] [[CODE_BLOCK_1]] [[CODE_BLOCK_2]]", ["a", "b"],
+                             MagicMock())
+
+        assert result == "a b [MISSING_CODE]"
 
     def test_logs_warning_when_exhausted(self):
         """Test that running out of code blocks logs a warning with the item id."""
         logger = MagicMock()
-        replace = make_placeholder_replacer(iter([]), "chunk-1", logger)
 
-        replace(None)
+        self._apply("[[CODE_BLOCK_0]]", [], logger)
 
         logger.warning.assert_called_once_with(
             "More placeholders than code blocks in chunk with ID %s", "chunk-1"
@@ -269,6 +292,38 @@ class TestExtractChunksContent:
         result = extract_chunks_content([chunk], MagicMock())
 
         assert result == "Build with mvn package and run java -jar jenkins.war"
+
+    def test_uses_placeholder_number_when_inline_code_precedes_fenced_block(self):
+        """Test that each placeholder gets its own code block when numbers are out of text order.
+
+        The Discourse chunker numbers fenced blocks before inline code, so an inline
+        snippet can come before a fenced block in the text but have a higher number.
+        code_blocks is stored sorted by placeholder number (issue #645).
+        """
+        chunk = {
+            "id": "chunk-1",
+            "chunk_text": (
+                "so that [[CODE_SNIPPET_3]] commands could run on the node:\n\n"
+                "[[CODE_BLOCK_0]]\n\n"
+                "It hangs after [[CODE_SNIPPET_4]] is executed:\n\n"
+                "[[CODE_BLOCK_1]]"
+            ),
+            "code_blocks": [
+                "pipeline { agent any }",
+                "process apparently never started",
+                "kubectl get pods",
+                "kubectl exec",
+            ],
+        }
+
+        result = extract_chunks_content([chunk], MagicMock())
+
+        assert result == (
+            "so that kubectl get pods commands could run on the node:\n\n"
+            "pipeline { agent any }\n\n"
+            "It hangs after kubectl exec is executed:\n\n"
+            "process apparently never started"
+        )
 
     def test_joins_chunks_with_blank_line(self):
         """Test that chunk texts are separated by a blank line."""
