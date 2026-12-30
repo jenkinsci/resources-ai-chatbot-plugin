@@ -59,7 +59,8 @@ class LiteLLMProvider(LLMProvider):
 
         Raises:
             RuntimeError: If the stream ends without a finish_reason, i.e. it
-                was cut before the model completed its reply.
+                was cut before the model completed its reply, or with the
+                finish_reason "length", i.e. it was cut off by the token limit.
         """
         response = await acompletion(
             **self._request_kwargs(prompt, max_tokens),
@@ -81,5 +82,10 @@ class LiteLLMProvider(LLMProvider):
             if content:
                 yield content
 
-        if finish_reason is None:
-            raise RuntimeError("model stream ended without a finish_reason")
+        if finish_reason is None or finish_reason == "length":
+            reason = (
+                "without a finish_reason"
+                if finish_reason is None
+                else f"with finish_reason {finish_reason!r}"
+            )
+            raise RuntimeError(f"model stream ended {reason}, reply is incomplete")

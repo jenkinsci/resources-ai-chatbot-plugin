@@ -105,3 +105,14 @@ def test_generate_stream_raises_when_stream_is_cut(monkeypatch):
 
     with pytest.raises(RuntimeError, match="without a finish_reason"):
         _collect_stream(monkeypatch, chunks)
+
+
+def test_generate_stream_raises_when_token_limit_is_reached(monkeypatch):
+    """A stream that ends with finish_reason "length" is cut off as well."""
+    chunks = [
+        _content_chunk("Partial"),
+        _content_chunk(" answer", finish_reason="length"),
+    ]
+
+    with pytest.raises(RuntimeError, match="'length'"):
+        _collect_stream(monkeypatch, chunks)
