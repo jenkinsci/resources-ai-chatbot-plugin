@@ -6,7 +6,7 @@
 
 The build failure diagnosis flow helps a user investigate a failed Jenkins build from its console page. The frontend detects a completed build with the `FAILURE` result, offers an analysis action, and reads the console output from the page.
 
-Before the log reaches the chatbot, the backend extracts the error sections most likely to explain the failure and redacts common secrets. The user can review or edit the prepared excerpt before sending it. The final request carries the excerpt in `log_context`, so the diagnosis prompt can prioritize the build output over unrelated retrieved documentation.
+Before the log reaches the chatbot, the backend extracts the error sections most likely to explain the failure and redacts common secrets. The user can review or edit the prepared excerpt before sending it. The final request carries the excerpt as an attached file, `jenkins-build.log`. The backend searches the documentation for the error in this file, and adds the file to the prompt.
 
 The preview endpoint is defined in [`chatbot-core/api/routes/chatbot.py`](../../chatbot-core/api/routes/chatbot.py). Log extraction and sanitization are implemented in [`chatbot-core/api/services/chat_service.py`](../../chatbot-core/api/services/chat_service.py), [`chatbot-core/api/tools/log_parser.py`](../../chatbot-core/api/tools/log_parser.py), and [`chatbot-core/api/tools/sanitizer.py`](../../chatbot-core/api/tools/sanitizer.py).
 
@@ -54,8 +54,8 @@ flowchart TD
     E --> F[Extract relevant error lines]
     F --> G[Redact secrets]
     G --> H[Show editable sanitized excerpt]
-    H --> I[Send message and log_context]
-    I --> J[Retrieve supporting Jenkins context]
+    H --> I[Send message and jenkins-build.log]
+    I --> J[Search the documentation for the error]
     J --> K[Use log-analysis prompt]
     K --> L[Return diagnosis]
 ```
@@ -88,16 +88,17 @@ The endpoint does not invoke the LLM. It prepares a preview only, allowing the u
 
 ### Diagnosis Request
 
-The normal message endpoint accepts an optional `log_context` field:
+The frontend sends the message and the excerpt to the upload endpoint, as form data:
 
-```json
-{
-  "message": "Analyze the provided failed Jenkins build logs.",
-  "log_context": "Sanitized relevant log excerpt"
-}
+```text
+POST /api/chatbot/sessions/{session_id}/message/upload
+
+message: Analyze this Jenkins Build Failure.
+         Build #42 (shop » main #42)
+files:   jenkins-build.log (the sanitized relevant log excerpt)
 ```
 
-`message` may be empty when `log_context` is present. In that case, the backend supplies the default build-analysis request message.
+The backend recognizes the excerpt by its file name, `BUILD_LOG_FILENAME` in [`chat_service.py`](../../chatbot-core/api/services/chat_service.py). It turns the excerpt into a short search query that names the error, like it does for a log pasted into the message. If no query can be generated, it searches for the message.
 
 ---
 
@@ -137,7 +138,7 @@ The instruction tells the model to:
 - use retrieved documentation only when it explains the log failure
 - state when the excerpt does not contain a specific error
 
-The service removes an exact duplicate of the attached excerpt from the normal user message before building the prompt. It adds the sanitized excerpt to the retrieval query, so retrieval can still find documentation relevant to the observed error.
+The frontend removes the excerpt from the message, because it sends it as a file.
 
 ---
 

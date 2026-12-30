@@ -50,6 +50,13 @@ async def lifespan(app_instance: FastAPI):  # pylint: disable=unused-argument
 
     refresh_graph_if_stale(logger)
 
+    # The provider is a module level singleton, so it has to be reopened if
+    # the app was already shut down once in this process.
+    # pylint: disable=import-outside-toplevel
+    from api.models.llama_cpp_provider import llm_provider
+    if llm_provider is not None:
+        llm_provider.open()
+
     # Startup: Create the cleanup task
     cleanup_task = asyncio.create_task(periodic_session_cleanup())
     logger.info("Application startup complete, background tasks initialized")
@@ -62,6 +69,9 @@ async def lifespan(app_instance: FastAPI):  # pylint: disable=unused-argument
         await cleanup_task
     except asyncio.CancelledError:
         pass
+
+    if llm_provider is not None:
+        llm_provider.close()
     logger.info("Application shutdown complete")
     logger.info("Background tasks stopped")
 

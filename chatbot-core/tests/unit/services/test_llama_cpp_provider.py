@@ -15,7 +15,7 @@ pytestmark = pytest.mark.skipif(
 def test_generate_success(mock_llama_class):
     """Test that generate returns expected text."""
     mock_instance = MagicMock()
-    mock_instance.return_value = {"choices": [{"text": "This is a test."}]}
+    mock_instance.return_value = iter([{"choices": [{"text": "This is a test."}]}])
     mock_llama_class.return_value = mock_instance
 
     provider = LlamaCppProvider()

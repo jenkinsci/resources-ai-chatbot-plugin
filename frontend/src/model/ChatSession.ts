@@ -5,10 +5,13 @@ import { type Message } from "./Message";
  */
 export interface ChatSession {
   id: string;
+  title?: string;
   messages: Message[];
   createdAt: string;
   isLoading: boolean;
   loadingStatus: string | null;
+  /** Text sent to the backend while its reply is pending. */
+  pendingRequest?: string;
 }
 
 /**
@@ -23,6 +26,7 @@ export const isChatSession = (obj: unknown): obj is ChatSession => {
 
   return (
     typeof o.id === "string" &&
+    (o.title === undefined || typeof o.title === "string") &&
     Array.isArray(o.messages) &&
     typeof o.createdAt === "string" &&
     typeof o.isLoading === "boolean" &&
