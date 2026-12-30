@@ -1,0 +1,25 @@
+{
+    "error": "ERROR: No artifacts found that match the file pattern",
+    "cases": {
+        "runner-missing": {
+            "settings": {
+                "RUNNER": "xunit-runner",
+                "REPORT_DIR": "reports",
+                "PATTERN": "reports/*.xml"
+            },
+            "fixed_by": "runner"
+        },
+        "pattern-wrong": {
+            "settings": {
+                "RUNNER": "run_suite",
+                "REPORT_DIR": "out",
+                "PATTERN": "reports/*.xml"
+            },
+            "fixed_by": "pattern"
+        }
+    },
+    "fixes": {
+        "runner": {"RUNNER": "run_suite"},
+        "pattern": {"PATTERN": "out/*.xml"}
+    }
+}

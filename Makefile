@@ -1,6 +1,6 @@
 .PHONY: all api setup-backend build-frontend test run-data-pipeline clean \
 	run-data-storage run-data-storage-plugins run-data-storage-docs run-data-storage-discourse \
-	run-data-graph run-data-graph-plugins sync-provider-env
+	run-data-graph run-data-graph-plugins sync-provider-env run-incident-check
 
 BACKEND_SHELL = cd chatbot-core && . ./venv/bin/activate && export PYTHONPATH=$$(pwd)
 
@@ -63,6 +63,11 @@ run-backend-tests: setup-backend
 	pytest tests/integration
 
 run-test: run-frontend-tests run-backend-tests
+
+# Needs Docker, but not the backend virtualenv
+run-incident-check:
+	@echo "### CHECKING JENKINS INCIDENTS ###"
+	@$(PYTHON) chatbot-core/tests/eval/incidents/recovery_check.py
 
 # DATA PIPELINE
 

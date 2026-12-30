@@ -1,0 +1,21 @@
+node {
+    stage('Prepare') {
+        writeFile file: 'run-tests.sh', text: '''#!/bin/sh
+set -e
+run_suite() {
+    mkdir -p "$1"
+    echo '<testsuite tests="1"><testcase name="starts"/></testsuite>' > "$1/results.xml"
+}
+echo "Running test suite"
+@RUNNER@ @REPORT_DIR@
+echo "Test suite finished"
+'''
+    }
+    stage('Test') {
+        try {
+            sh 'sh run-tests.sh'
+        } finally {
+            archiveArtifacts artifacts: '@PATTERN@'
+        }
+    }
+}

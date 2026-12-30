@@ -46,6 +46,7 @@ For installing the released plugin and configuring its backend, see the [plugin 
 Documentation for the main chatbot features is available here:
 
 - [LLM-as-a-Judge evaluation pipeline](chatbot-core/eval/llm-as-a-judge.md)
+- [Jenkins incident benchmark](chatbot-core/eval/incident-benchmark.md)
 - [GraphRAG documentation](chatbot-core/rag/graph.md)
 - [Diagnosis Agent documentation](chatbot-core/diagnosis-agent.md)
 - [Third-party provider integration](chatbot-core/litellm.md)
