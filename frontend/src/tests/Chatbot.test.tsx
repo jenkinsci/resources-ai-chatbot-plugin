@@ -4,6 +4,7 @@ import {
   screen,
   fireEvent,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { Chatbot } from "../components/Chatbot";
 import * as chatbotApi from "../api/chatbot";
@@ -30,14 +31,14 @@ jest.mock("../api/chatbot", () => ({
   createChatSession: jest.fn().mockResolvedValue("new-session-id"),
   deleteChatSession: jest.fn().mockResolvedValue(undefined),
   fetchSupportedExtensions: jest.fn().mockResolvedValue(null),
-  checkBackendHealth: jest.fn().mockResolvedValue(false),
+  checkBackendHealth: jest.fn().mockResolvedValue({ connected: false }),
+  createBotMessage: jest.fn((message: string) => ({
+    id: "bot-notice",
+    sender: "jenkins-bot",
+    text: message,
+  })),
   fetchProviders: jest.fn().mockResolvedValue([]),
   fetchSessionHistory: jest.fn(),
-  createBotMessage: (text: string) => ({
-    id: "recovered-msg",
-    sender: "jenkins-bot",
-    text,
-  }),
   validateFile: jest.fn().mockReturnValue({ isValid: true }),
   fileToAttachment: jest.fn().mockReturnValue({
     filename: "test.txt",
@@ -67,13 +68,12 @@ jest.mock("../components/Sidebar", () => ({
       <button onClick={onClose}>Close Sidebar</button>
       <button onClick={onCreateChat}>New Chat</button>
       <button onClick={() => onSwitchChat("session-1")}>Switch Chat</button>
-      <button onClick={() => openConfirmDeleteChatPopup("session-1")}>
-        Delete Chat
-      </button>
       {chatList.map((chat) => (
         <button
           key={chat.id}
-          onClick={() => openConfirmDeleteChatPopup(chat.id)}
+          onClick={(event) =>
+            openConfirmDeleteChatPopup(chat.id, event.currentTarget)
+          }
         >
           {`Delete ${chat.id}`}
         </button>
@@ -88,13 +88,25 @@ jest.mock("../components/Sidebar", () => ({
 }));
 
 jest.mock("../components/Header", () => ({
-  Header: ({ openSideBar, clearMessages, providers = [] }: HeaderProps) => (
+  Header: ({
+    currentSessionId,
+    openSideBar,
+    sidebarButtonRef,
+    clearMessages,
+  }: HeaderProps) => (
     <div data-testid="header">
-      <button onClick={openSideBar}>Open Sidebar</button>
-      <button onClick={() => clearMessages("session-1")}>Clear Chat</button>
-      {providers.map((provider) => (
-        <span key={provider.id}>{provider.label}</span>
-      ))}
+      <button ref={sidebarButtonRef} onClick={openSideBar}>
+        Open Sidebar
+      </button>
+      {currentSessionId && (
+        <button
+          onClick={(event) =>
+            clearMessages(currentSessionId, event.currentTarget)
+          }
+        >
+          Clear Chat
+        </button>
+      )}
     </div>
   ),
 }));
@@ -104,6 +116,8 @@ jest.mock("../components/Input", () => ({
     input,
     setInput,
     onSend,
+    modelPicker,
+    attachedFiles = [],
     onCancel,
     onFilesAttached,
     showBuildFailureAction,
@@ -119,6 +133,17 @@ jest.mock("../components/Input", () => ({
         onChange={(event) => setInput(event.target.value)}
       />
       <button onClick={() => setInput("Hello bot")}>Set Input</button>
+      <input
+        type="file"
+        aria-label="Attach test file"
+        onChange={(event) =>
+          onFilesAttached?.(Array.from(event.target.files ?? []))
+        }
+      />
+      {attachedFiles.map((file) => (
+        <span key={file.name}>{file.name}</span>
+      ))}
+      {modelPicker}
       <button onClick={onSend}>Send Message</button>
       <button onClick={onCancel}>Cancel Message</button>
       <button
@@ -138,7 +163,38 @@ jest.mock("../components/Messages", () => ({
   ),
 }));
 
+const loadSession = () => {
+  sessionStorage.setItem(
+    "chatbot-sessions",
+    JSON.stringify([
+      {
+        id: "session-1",
+        messages: [],
+        createdAt: "2024-01-01",
+        isLoading: false,
+        loadingStatus: null,
+      },
+    ]),
+  );
+  sessionStorage.setItem("chatbot-last-session-id", "session-1");
+};
+
+const pointer = (target: Element, type: string, clientX: number) => {
+  const event = new MouseEvent(type, { bubbles: true, clientX, clientY: 100 });
+  fireEvent(target, Object.assign(event, { pointerId: 1 }));
+};
+
 describe("Chatbot component", () => {
+  beforeAll(() => {
+    // jsdom exposes the element but does not implement the dialog methods.
+    HTMLDialogElement.prototype.showModal = function () {
+      this.open = true;
+    };
+    HTMLDialogElement.prototype.close = function () {
+      this.open = false;
+    };
+  });
+
   beforeEach(() => {
     jest.clearAllMocks();
     sessionStorage.clear();
@@ -158,17 +214,51 @@ describe("Chatbot component", () => {
     ).toBeInTheDocument();
   });
 
-  it("shows welcome page when no sessions exist", () => {
+  it("hides the launcher while open and restores it with focus on Escape", async () => {
     render(<Chatbot />);
-    fireEvent.click(
-      screen.getByRole("button", { name: getChatbotText("toggleButtonLabel") }),
+    const launcher = screen.getByRole("button", {
+      name: getChatbotText("toggleButtonLabel"),
+    });
+    expect(launcher).toHaveAttribute("aria-expanded", "false");
+
+    await act(async () => fireEvent.click(launcher));
+    const panel = screen.getByRole("region", {
+      name: getChatbotText("title"),
+    });
+    expect(launcher).toHaveAttribute("aria-expanded", "true");
+    expect(launcher).not.toBeVisible();
+    expect(panel).toHaveFocus();
+
+    fireEvent.keyDown(panel, { key: "Escape" });
+    expect(panel).not.toBeInTheDocument();
+    expect(launcher).toHaveAttribute("aria-expanded", "false");
+    expect(launcher).toBeVisible();
+    expect(launcher).toHaveFocus();
+  });
+
+  it("shows the welcome page without setup instructions when offline", async () => {
+    render(<Chatbot />);
+    await act(async () =>
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: getChatbotText("toggleButtonLabel"),
+        }),
+      ),
     );
+    expect(chatbotApi.checkBackendHealth).toHaveBeenCalled();
     expect(
       screen.getByText(getChatbotText("welcomeMessage")),
     ).toBeInTheDocument();
+    expect(
+      screen.getByRole("textbox", { name: "chat-input" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Assistant service unavailable")).toBeNull();
+    expect(screen.queryByText("make api")).toBeNull();
+    expect(screen.queryByRole("link", { name: "View setup guide" })).toBeNull();
   });
 
-  it("loads providers into the header", async () => {
+  it("loads providers into the composer", async () => {
+    loadSession();
     (chatbotApi.fetchProviders as jest.Mock).mockResolvedValueOnce([
       {
         id: "local",
@@ -189,9 +279,14 @@ describe("Chatbot component", () => {
       screen.getByRole("button", { name: getChatbotText("toggleButtonLabel") }),
     );
 
-    await waitFor(() => {
-      expect(screen.getByText("Groq API")).toBeInTheDocument();
+    const composer = within(screen.getByTestId("input"));
+    const picker = await composer.findByRole("button", {
+      name: "Select model provider",
     });
+    fireEvent.click(picker);
+    expect(
+      composer.getByRole("option", { name: "Groq API" }),
+    ).toBeInTheDocument();
   });
 
   it("creates a new chat when clicking create button", async () => {
@@ -199,13 +294,55 @@ describe("Chatbot component", () => {
     fireEvent.click(
       screen.getByRole("button", { name: getChatbotText("toggleButtonLabel") }),
     );
-    fireEvent.click(
-      screen.getByRole("button", { name: getChatbotText("createNewChat") }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Open Sidebar" }));
+    fireEvent.click(screen.getByText("New Chat"));
 
     await waitFor(() =>
       expect(screen.getByTestId("messages")).toBeInTheDocument(),
     );
+  });
+
+  it("opens a new chat and sends the selected suggestion", async () => {
+    render(<Chatbot />);
+    fireEvent.click(
+      screen.getByRole("button", { name: getChatbotText("toggleButtonLabel") }),
+    );
+    expect(screen.getByRole("img", { name: "Jenkins" })).toBeInTheDocument();
+    const prompt = getChatbotText("suggestPipelinePrompt");
+    fireEvent.click(screen.getByRole("button", { name: prompt }));
+
+    await waitFor(() =>
+      expect(chatbotApi.fetchChatbotReply).toHaveBeenCalledWith(
+        "new-session-id",
+        prompt,
+        expect.any(AbortSignal),
+      ),
+    );
+  });
+
+  it("cancels the first suggestion in its newly created chat", async () => {
+    let finish!: () => void;
+    jest.mocked(chatbotApi.fetchChatbotReply).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve(chatbotApi.createBotMessage("Late reply"));
+        }),
+    );
+    render(<Chatbot />);
+    fireEvent.click(
+      screen.getByRole("button", { name: getChatbotText("toggleButtonLabel") }),
+    );
+    const prompt = getChatbotText("suggestPipelinePrompt");
+    fireEvent.click(screen.getByRole("button", { name: prompt }));
+    await waitFor(() =>
+      expect(chatbotApi.fetchChatbotReply).toHaveBeenCalled(),
+    );
+    const signal = jest.mocked(chatbotApi.fetchChatbotReply).mock.calls[0][2];
+    expect(screen.getByTestId("messages")).toHaveTextContent("Loading...");
+    fireEvent.click(screen.getByText("Cancel Message"));
+    expect(signal?.aborted).toBe(true);
+    await act(async () => finish());
+    expect(screen.getByTestId("messages").textContent).toBe(prompt);
   });
 
   it("opens sidebar and switches chat", async () => {
@@ -235,20 +372,109 @@ describe("Chatbot component", () => {
   });
 
   it("deletes a chat", async () => {
+    loadSession();
     render(<Chatbot />);
     fireEvent.click(
       screen.getByRole("button", { name: getChatbotText("toggleButtonLabel") }),
     );
     fireEvent.click(screen.getByText("Open Sidebar"));
-    fireEvent.click(screen.getByText("Delete Chat"));
+    fireEvent.click(screen.getByText("Delete session-1"));
 
-    expect(screen.getByText(getChatbotText("popupTitle"))).toBeInTheDocument();
+    const dialog = screen.getByRole("dialog", {
+      name: getChatbotText("popupTitle"),
+    });
+    expect(dialog).toHaveAttribute("aria-modal", "true");
+    expect(
+      within(dialog).getByRole("button", {
+        name: getChatbotText("popupCancelButton"),
+      }),
+    ).toHaveFocus();
 
     fireEvent.click(screen.getByText(getChatbotText("popupDeleteButton")));
 
     await waitFor(() =>
       expect(chatbotApi.deleteChatSession).toHaveBeenCalledWith("session-1"),
     );
+    await waitFor(() => expect(dialog).not.toBeInTheDocument());
+    expect(screen.getByRole("button", { name: "Open Sidebar" })).toHaveFocus();
+  });
+
+  it("keeps pasted code in the chat when the local model cannot reply", async () => {
+    loadSession();
+    jest.mocked(chatbotApi.checkBackendHealth).mockResolvedValueOnce({
+      connected: true,
+      localModelAvailable: false,
+    });
+    render(<Chatbot />);
+    await act(async () =>
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: getChatbotText("toggleButtonLabel"),
+        }),
+      ),
+    );
+    const code = "pipeline { agent any; stages {} }";
+    fireEvent.change(screen.getByRole("textbox", { name: "chat-input" }), {
+      target: { value: code },
+    });
+    fireEvent.click(screen.getByText("Send Message"));
+
+    expect(screen.getByTestId("messages")).toHaveTextContent(code);
+    expect(screen.getByTestId("messages")).toHaveTextContent(
+      getChatbotText("localModelUnavailableMessage"),
+    );
+    expect(chatbotApi.fetchChatbotReply).not.toHaveBeenCalled();
+  });
+
+  it("preserves the message and attachments when retrying with another provider", async () => {
+    loadSession();
+    jest.mocked(chatbotApi.checkBackendHealth).mockResolvedValueOnce({
+      connected: true,
+      localModelAvailable: false,
+    });
+    jest.mocked(chatbotApi.fetchProviders).mockResolvedValueOnce([
+      { id: "local", label: "Local", model: "llama.cpp", configured: true },
+      { id: "groq", label: "Groq API", model: "llama", configured: true },
+    ]);
+    render(<Chatbot />);
+    await act(async () =>
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: getChatbotText("toggleButtonLabel"),
+        }),
+      ),
+    );
+    const composer = within(screen.getByTestId("input"));
+    const input = composer.getByRole("textbox", { name: "chat-input" });
+    const file = new File(["output"], "build.log", { type: "text/plain" });
+    fireEvent.change(input, { target: { value: "Analyze this output" } });
+    fireEvent.change(composer.getByLabelText("Attach test file"), {
+      target: { files: [file] },
+    });
+    fireEvent.click(composer.getByRole("button", { name: "Send Message" }));
+
+    expect(input).toHaveValue("Analyze this output");
+    expect(composer.getByText("build.log")).toBeInTheDocument();
+    expect(chatbotApi.fetchChatbotReplyWithFiles).not.toHaveBeenCalled();
+    expect(screen.getByTestId("messages")).toHaveTextContent(
+      getChatbotText("localModelUnavailableMessage"),
+    );
+
+    fireEvent.click(
+      composer.getByRole("button", { name: "Select model provider" }),
+    );
+    fireEvent.click(composer.getByRole("option", { name: "Groq API" }));
+    await act(async () =>
+      fireEvent.click(composer.getByRole("button", { name: "Send Message" })),
+    );
+    expect(chatbotApi.fetchChatbotReplyWithFiles).toHaveBeenCalledWith(
+      "session-1",
+      "Analyze this output",
+      [file],
+      expect.any(AbortSignal),
+      "groq",
+    );
+    expect(composer.queryByText("build.log")).not.toBeInTheDocument();
   });
 
   it("sends a message and shows bot reply", async () => {
@@ -563,40 +789,158 @@ describe("Chatbot component", () => {
     expect(sessionStorage.getItem("chatbot-last-session-id")).toBeDefined();
   });
 
-  it("logs error when createChatSession returns empty id", async () => {
-    const errorSpy = jest.spyOn(console, "error").mockImplementation(() => {});
-    (chatbotApi.createChatSession as jest.Mock).mockResolvedValueOnce("");
+  it("shows a failed creation attempt and lets the user retry", async () => {
+    jest.mocked(chatbotApi.createChatSession).mockResolvedValueOnce("");
 
     render(<Chatbot />);
     fireEvent.click(
       screen.getByRole("button", { name: getChatbotText("toggleButtonLabel") }),
     );
-    fireEvent.click(screen.getByText(getChatbotText("createNewChat")));
-
-    await waitFor(() => {
-      expect(errorSpy).toHaveBeenCalledWith(
-        "Add error showage for a couple of seconds.",
-      );
+    const newChat = screen.getByRole("button", {
+      name: getChatbotText("suggestPipelinePrompt"),
     });
+    fireEvent.click(newChat);
 
-    errorSpy.mockRestore();
+    expect(newChat).toBeDisabled();
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Couldn’t start a chat. Try again.",
+    );
+    expect(newChat).toBeEnabled();
+
+    fireEvent.click(newChat);
+    expect(await screen.findByTestId("messages")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
-  it("closes delete popup and resets sessionIdToDelete when cancel button is clicked", () => {
+  it("restores focus to the sidebar delete button on Cancel", async () => {
+    loadSession();
     render(<Chatbot />);
-    fireEvent.click(
-      screen.getByRole("button", { name: getChatbotText("toggleButtonLabel") }),
+    await act(async () =>
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: getChatbotText("toggleButtonLabel"),
+        }),
+      ),
     );
 
     fireEvent.click(screen.getByText("Open Sidebar"));
-    fireEvent.click(screen.getByText("Delete Chat"));
+    const trigger = screen.getByRole("button", { name: "Delete session-1" });
+    fireEvent.click(trigger);
 
-    expect(screen.getByText(getChatbotText("popupTitle"))).toBeInTheDocument();
+    const dialog = screen.getByRole("dialog", {
+      name: getChatbotText("popupTitle"),
+    });
+    fireEvent.click(
+      within(dialog).getByRole("button", {
+        name: getChatbotText("popupCancelButton"),
+      }),
+    );
+    expect(dialog).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
+    expect(chatbotApi.deleteChatSession).not.toHaveBeenCalled();
+  });
 
-    fireEvent.click(screen.getByText(getChatbotText("popupCancelButton")));
-    expect(
-      screen.queryByText(getChatbotText("popupTitle")),
-    ).not.toBeInTheDocument();
+  it("dismisses on native Escape and restores focus to the header button", async () => {
+    loadSession();
+    render(<Chatbot />);
+    await act(async () =>
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: getChatbotText("toggleButtonLabel"),
+        }),
+      ),
+    );
+    const trigger = screen.getByRole("button", { name: "Clear Chat" });
+    fireEvent.click(trigger);
+    const dialog = screen.getByRole("dialog");
+
+    const cancel = within(dialog).getByRole("button", {
+      name: getChatbotText("popupCancelButton"),
+    });
+    const confirm = within(dialog).getByRole("button", {
+      name: getChatbotText("popupDeleteButton"),
+    });
+    fireEvent.keyDown(cancel, { key: "Tab" });
+    expect(confirm).toHaveFocus();
+    fireEvent.keyDown(confirm, { key: "Tab", shiftKey: true });
+    expect(cancel).toHaveFocus();
+
+    fireEvent(dialog, new Event("cancel", { cancelable: true }));
+
+    expect(dialog).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
+    expect(chatbotApi.deleteChatSession).not.toHaveBeenCalled();
+  });
+
+  it("dismisses only for a click that starts and ends on the backdrop", async () => {
+    loadSession();
+    render(<Chatbot />);
+    await act(async () =>
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: getChatbotText("toggleButtonLabel"),
+        }),
+      ),
+    );
+    const trigger = screen.getByRole("button", { name: "Clear Chat" });
+    fireEvent.click(trigger);
+    const dialog = screen.getByRole("dialog");
+    jest.spyOn(dialog, "getBoundingClientRect").mockReturnValue({
+      left: 50,
+      top: 50,
+      right: 250,
+      bottom: 250,
+    } as DOMRect);
+
+    pointer(dialog, "pointerdown", 100);
+    pointer(dialog, "pointerup", 25);
+    fireEvent.click(dialog);
+    expect(dialog).toBeInTheDocument();
+
+    pointer(dialog, "pointerdown", 25);
+    pointer(dialog, "pointerup", 100);
+    fireEvent.click(dialog);
+    expect(dialog).toBeInTheDocument();
+
+    pointer(dialog, "pointerdown", 25);
+    pointer(dialog, "pointerup", 25);
+    fireEvent.click(dialog);
+    expect(dialog).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
+  });
+
+  it("only submits one delete while the confirmation is pending", async () => {
+    loadSession();
+    let finish!: () => void;
+    jest.mocked(chatbotApi.deleteChatSession).mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        finish = resolve;
+      }),
+    );
+    render(<Chatbot />);
+    await act(async () =>
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: getChatbotText("toggleButtonLabel"),
+        }),
+      ),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Clear Chat" }));
+    const dialog = screen.getByRole("dialog");
+    const confirm = within(dialog).getByRole("button", {
+      name: getChatbotText("popupDeleteButton"),
+    });
+
+    fireEvent.click(confirm);
+    expect(confirm).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(confirm);
+    fireEvent(dialog, new Event("cancel", { cancelable: true }));
+    expect(chatbotApi.deleteChatSession).toHaveBeenCalledTimes(1);
+    expect(dialog).toBeInTheDocument();
+
+    await act(async () => finish());
+    expect(dialog).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Open Sidebar" })).toHaveFocus();
   });
 
   describe("cancelling while two chats wait for a reply", () => {
@@ -652,6 +996,20 @@ describe("Chatbot component", () => {
         fireEvent.click(screen.getByText("Set Input"));
         fireEvent.click(screen.getByText("Send Message"));
       }
+    });
+
+    it("aborts only the deleted chat and keeps the active reply", async () => {
+      fireEvent.click(screen.getByText("Open Sidebar"));
+      fireEvent.click(screen.getByText("Delete session-1"));
+      await act(async () => {
+        fireEvent.click(screen.getByText(getChatbotText("popupDeleteButton")));
+      });
+      expect(signals.get("session-1")?.aborted).toBe(true);
+      expect(signals.get("session-2")?.aborted).toBe(false);
+      await act(async () => replies.get("session-2")?.());
+      expect(screen.getByTestId("messages").textContent).toBe(
+        "Hello bot,Reply in session-2",
+      );
     });
 
     it("only cancels the reply of the open chat", async () => {
