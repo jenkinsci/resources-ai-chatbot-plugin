@@ -343,7 +343,15 @@ def _reformulate_query(
     """
     fallback = query if fallback_query is None else fallback_query
     prompt = REFORMULATE_QUERY_PROMPT.format(query=query, context=context)
-    raw_output = generate_answer(prompt, max_tokens=MAX_REFORMULATED_QUERY_TOKENS)
+    raw_output, succeeded = _generate_answer_with_status(
+        prompt, max_tokens=MAX_REFORMULATED_QUERY_TOKENS
+    )
+    if not succeeded:
+        logger.warning(
+            "Query reformulation failed; keeping previous query."
+        )
+        return fallback
+
     rewritten = _normalize_reformulated_query(raw_output)
     if rewritten is None:
         logger.warning(
