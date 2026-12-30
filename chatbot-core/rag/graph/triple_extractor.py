@@ -25,6 +25,14 @@ KNOWN_HEADING_PATTERN = re.compile(
     re.IGNORECASE,
 )
 UNRESOLVED_SUBJECT_PATTERN = re.compile(r"^(?:it|they)\b", re.IGNORECASE)
+# Matches a negation right before a relation, as in "does not directly require".
+# Only these adverbs may come in between, because after others, as in "not merely
+# requires X", X is still required.
+NEGATED_RELATION_PREFIX_PATTERN = re.compile(
+    r"(?:\b(?:not|never|cannot|no longer)|n['\u2019]t)"
+    r"(?:\s+(?:an?|actually|currently|directly|necessarily|really|strictly)){0,2}\s+$",
+    re.IGNORECASE,
+)
 CHANGELOG_HEADING_PATTERN = re.compile(
     r"^(?:changelog|release notes?|version history)\b",
     re.IGNORECASE,
@@ -390,6 +398,42 @@ def has_valid_relation_subject(sentence: str, relation_start: int) -> bool:
     return not UNRESOLVED_SUBJECT_PATTERN.match(subject)
 
 
+def is_negated_relation(sentence: str, relation_start: int) -> bool:
+    """
+    Check whether a relation phrase is directly negated.
+
+    Args:
+        sentence (str): Sentence containing the relation phrase.
+        relation_start (int): Start offset of the relation phrase.
+
+    Returns:
+        bool: True for wording such as "does not require".
+    """
+    return bool(NEGATED_RELATION_PREFIX_PATTERN.search(sentence[:relation_start]))
+
+
+def find_target_end(sentence: str, relation_end: int) -> int:
+    """
+    Find where the targets of a relation phrase must end.
+
+    Args:
+        sentence (str): Sentence containing the relation phrase.
+        relation_end (int): End offset of the relation phrase.
+
+    Returns:
+        int: Start of the next negated relation, or the sentence length.
+    """
+    return min(
+        (
+            match.start()
+            for _, pattern in RELATION_PATTERNS
+            for match in pattern.finditer(sentence, relation_end)
+            if is_negated_relation(sentence, match.start())
+        ),
+        default=len(sentence),
+    )
+
+
 def is_changelog_span(text: str) -> bool:
     """
     Identify spans that describe historical release changes.
@@ -440,10 +484,12 @@ def extract_triples_from_sentence(
         for match in pattern.finditer(sentence):
             if not has_valid_relation_subject(sentence, match.start()):
                 continue
+            if is_negated_relation(sentence, match.start()):
+                continue
 
             evidence_text = sentence
             target_entities = resolve_target_entities(
-                sentence[match.end():],
+                sentence[match.end():find_target_end(sentence, match.end())],
                 plugin_lookup,
             )
             if not target_entities and relation == GraphRelationType.OPTIONAL_DEPENDS_ON.value:

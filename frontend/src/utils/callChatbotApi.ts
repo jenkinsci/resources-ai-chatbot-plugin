@@ -7,6 +7,7 @@ import { API_BASE_URL } from "../config";
  * @param options - Fetch options like method, headers, body
  * @param fallbackErrorValue - Value to return in case of failure
  * @param timeoutMs - Value of the timeout after which the request is aborted
+ * @param onHttpError - Optional handler for structured HTTP errors
  * @returns A Promise resolving to the parsed JSON or fallback value
  */
 export const callChatbotApi = async <T>(
@@ -14,6 +15,7 @@ export const callChatbotApi = async <T>(
   options: RequestInit,
   fallbackErrorValue: T,
   timeoutMs: number,
+  onHttpError?: (response: Response) => Promise<T>,
 ): Promise<T> => {
   const callerSignal = options.signal;
   const timeoutSignal = AbortSignal.timeout(timeoutMs);
@@ -28,6 +30,7 @@ export const callChatbotApi = async <T>(
     });
 
     if (!response.ok) {
+      if (onHttpError) return await onHttpError(response);
       console.error(`API error: ${response.status} ${response.statusText}`);
       return fallbackErrorValue;
     }

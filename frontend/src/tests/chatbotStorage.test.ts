@@ -7,6 +7,7 @@ import {
   rememberChat,
 } from "../utils/chatbotStorage";
 import { type ChatSession } from "../model/ChatSession";
+import { type FileAttachment } from "../model/Message";
 
 describe("storageUtils", () => {
   const mockSessions: ChatSession[] = [
@@ -57,6 +58,29 @@ describe("storageUtils", () => {
         { ...interruptedSession, isLoading: false, loadingStatus: null },
         mockSessions[0],
       ]);
+    });
+
+    it("drops the image preview links, which end with the page", () => {
+      const image: FileAttachment = {
+        filename: "error.png",
+        type: "image",
+        size: 100,
+        mimeType: "image/png",
+      };
+      const sessionWithFile = (file: FileAttachment): ChatSession => ({
+        ...mockSessions[0],
+        messages: [
+          { id: "message-1", sender: "user", text: "Hello", files: [file] },
+        ],
+      });
+      sessionStorage.setItem(
+        "chatbot-sessions",
+        JSON.stringify([
+          sessionWithFile({ ...image, previewUrl: "blob:http://localhost/1" }),
+        ]),
+      );
+
+      expect(loadChatbotSessions()).toEqual([sessionWithFile(image)]);
     });
 
     it("keeps the loading state of a session with a pending request", () => {
