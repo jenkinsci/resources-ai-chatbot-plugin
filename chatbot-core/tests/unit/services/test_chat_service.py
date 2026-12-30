@@ -6,6 +6,7 @@ import logging
 import threading
 from types import MappingProxyType
 from unittest.mock import MagicMock, create_autospec
+import numpy as np
 import pytest
 from api.services import chat_service
 from api.services.chat_service import (
@@ -272,6 +273,38 @@ def test_get_chatbot_reply_stream_does_not_block_event_loop(mocker, mock_llm_pro
 
     assert loop_ran_during_retrieval is True
     assert tokens == ["ok"]
+
+
+def test_retrieve_context_embeds_once_per_request(mocker):
+    """Search every source, even when another request asks the same question."""
+    query = "How do I run a pipeline?"
+    encode = mocker.patch.object(
+        chat_service.EMBEDDING_MODEL, "encode", return_value=np.array([[0.1, 0.2]])
+    )
+    index = mocker.Mock(ntotal=1)
+    index.search.return_value = ([[0.0]], [[0]])
+    mocker.patch(
+        "rag.retriever.retrieve.load_vector_index",
+        return_value=(index, [{"id": "doc", "chunk_text": "Use a Jenkinsfile."}]),
+    )
+    mocker.patch.object(chat_service, "build_graph_runtime_context", return_value="")
+
+    for request in (1, 2):
+        assert retrieve_context(query) == expected_context_for_all_sources("Use a Jenkinsfile.")
+        assert encode.call_count == request
+        assert index.search.call_count == request * len(CONFIG["tool_names"])
+
+
+def test_retrieve_context_skips_embedding_without_indexes(mocker):
+    """No source can use the vector when the indexes are missing."""
+    encode = mocker.patch.object(chat_service.EMBEDDING_MODEL, "encode")
+    mocker.patch("rag.retriever.retrieve.load_vector_index", return_value=(None, []))
+    mocker.patch.object(chat_service, "build_graph_runtime_context", return_value="")
+
+    result = retrieve_context("How do I run a pipeline?")
+
+    assert result == CONFIG["retrieval"]["empty_context_message"]
+    encode.assert_not_called()
 
 
 def test_retrieve_context_with_placeholders(mock_get_relevant_documents):
