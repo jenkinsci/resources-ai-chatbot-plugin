@@ -84,9 +84,13 @@ See [docs/README.md](docs/README.md) for detailed explanations.
 
 ## 🎥 Setup Video Tutorial
 
-[![Local Setup Video Tutorial](https://img.youtube.com/vi/1DnMNA4aLyE/0.jpg)](https://youtu.be/1DnMNA4aLyE)
+### How to Set It Up Locally (from GitHub)
 
-The tutorial shows how to fork the repo, set up the backend, download the LLM model, run the frontend, and verify the chatbot works.
+[![How to Set It Up Locally (from GitHub)](https://img.youtube.com/vi/Dc-TSGFXtig/0.jpg)](https://youtu.be/Dc-TSGFXtig)
+
+### How to Install It in Jenkins (through Manage Jenkins)
+
+[![How to Install It in Jenkins (through Manage Jenkins)](https://img.youtube.com/vi/0Rcm1oXtaiY/0.jpg)](https://youtu.be/0Rcm1oXtaiY)
 
 ## Troubleshooting
 
