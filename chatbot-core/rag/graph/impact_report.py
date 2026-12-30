@@ -2,7 +2,7 @@
 
 import re
 from collections import Counter
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from itertools import zip_longest
@@ -12,9 +12,10 @@ _VERSION_PATTERN = re.compile(
     r"([0-9]+(?:\.[0-9]+)*)(?:-([0-9]+(?:\.[0-9]+)*))?([.-]?[A-Za-z].*)?"
 )
 
+_USAGE_LIMIT = "It does not check whether Pipelines or jobs use the plugin."
 _SCOPE_STATEMENT = (
     "This report uses only the supplied inventory and its declared dependencies. "
-    "It does not check whether Pipelines or jobs use the plugin."
+    f"{_USAGE_LIMIT}"
 )
 
 
@@ -244,6 +245,66 @@ class InventoryUnknown:
     minimum_version: str | None = None
 
 
+class VersionStatus(str, Enum):
+    """How the Update Center release relates to the installed plugin."""
+
+    MATCH = "match"
+    VERSION_MISMATCH = "version_mismatch"
+    MISSING_METADATA = "missing_metadata"
+    UNKNOWN_INSTALLED_VERSION = "unknown_installed_version"
+
+
+@dataclass(frozen=True)
+class UpdateCenterEvidence:
+    """Release labels for one installed plugin. No compatibility is inferred."""
+
+    plugin_id: str
+    installed_version: str | None
+    update_center_version: str | None
+    status: VersionStatus = field(init=False)
+
+    def __post_init__(self) -> None:
+        """Compare exact release labels, including Jenkins build suffixes."""
+        if self.update_center_version is None:
+            status = VersionStatus.MISSING_METADATA
+        elif self.installed_version is None:
+            status = VersionStatus.UNKNOWN_INSTALLED_VERSION
+        elif self.installed_version == self.update_center_version:
+            status = VersionStatus.MATCH
+        else:
+            status = VersionStatus.VERSION_MISMATCH
+        object.__setattr__(self, "status", status)
+
+
+def _evidence_summary(selected_id: str, evidence: tuple[UpdateCenterEvidence, ...]) -> str:
+    """Show at most one example per finding, preferring the selected plugin."""
+    sentences = [
+        "Impact uses only the supplied inventory and its declared dependencies.",
+        _USAGE_LIMIT,
+        "Update Center versions are for reference only.",
+    ]
+    # Both versions can be missing for the same plugin. Count each gap independently.
+    findings = (
+        ("Version mismatches", [r for r in evidence if r.status == VersionStatus.VERSION_MISMATCH]),
+        ("Missing metadata", [r for r in evidence if r.update_center_version is None]),
+        ("Unknown installed versions", [r for r in evidence if r.installed_version is None]),
+    )
+    for label, rows in findings:
+        if not rows:
+            continue
+        row = next((r for r in rows if r.plugin_id == selected_id), rows[0])
+        example = row.plugin_id
+        if row.status == VersionStatus.VERSION_MISMATCH:
+            example += (
+                f" (installed {row.installed_version!r}, "
+                f"Update Center {row.update_center_version!r})"
+            )
+        sentences.append(f"{label}: {len(rows)} — {example}.")
+    if all(not rows for _, rows in findings):
+        sentences.append("All compared versions match.")
+    return " ".join(sentences)
+
+
 @dataclass(frozen=True)
 class PluginImpactReport:  # pylint: disable=too-many-instance-attributes
     """
@@ -264,6 +325,8 @@ class PluginImpactReport:  # pylint: disable=too-many-instance-attributes
             through an absent plugin cannot be followed.
         unknowns (tuple[InventoryUnknown, ...]): Every fact the whole inventory
             leaves open, sorted by plugin ID, dependency ID and reason.
+        update_center_evidence: Optional version comparisons for the selected
+            plugin and its installed dependents, sorted by plugin ID.
         summary (str): Number of dependents per impact, what can make them wrong,
             number of unknowns, and what the report does not cover. Always set
             from the other fields.
@@ -276,6 +339,7 @@ class PluginImpactReport:  # pylint: disable=too-many-instance-attributes
     edges: tuple[DependencyEdge, ...]
     absent_dependencies: tuple[DependencyEdge, ...]
     unknowns: tuple[InventoryUnknown, ...]
+    update_center_evidence: tuple[UpdateCenterEvidence, ...] = ()
     summary: str = field(init=False)
 
     def __post_init__(self) -> None:
@@ -297,7 +361,10 @@ class PluginImpactReport:  # pylint: disable=too-many-instance-attributes
             sentences.append(f"Impacts that can be stronger than shown: {uncertain}.")
         if self.unknowns:
             sentences.append(f"Unknowns in the inventory: {len(self.unknowns)}.")
-        sentences.append(_SCOPE_STATEMENT)
+        if self.update_center_evidence:
+            sentences.append(_evidence_summary(self.plugin_id, self.update_center_evidence))
+        else:
+            sentences.append(_SCOPE_STATEMENT)
         object.__setattr__(self, "summary", " ".join(sentences))
 
     @property
@@ -662,6 +729,8 @@ def _find_version_unknowns(
 def _collect_unknowns(
     inventory: Iterable[InventoryPlugin],
     plugin_id: str,
+    entry_counts: Counter[str],
+    version_by_id: dict[str, str | None],
 ) -> list[InventoryUnknown]:
     """
     Collect every distinct unknown in the inventory.
@@ -669,17 +738,13 @@ def _collect_unknowns(
     Args:
         inventory (Iterable[InventoryPlugin]): Plugins on one controller.
         plugin_id (str): Plugin ID of the selected plugin.
+        entry_counts: Number of inventory entries per plugin.
+        version_by_id: Installed versions for plugins with a unique entry.
 
     Returns:
         list[InventoryUnknown]: Unknowns sorted by plugin ID, dependency ID,
             reason and minimum version.
     """
-    entry_counts = Counter(plugin.plugin_id for plugin in inventory)
-    version_by_id = {
-        plugin.plugin_id: plugin.version
-        for plugin in inventory
-        if entry_counts[plugin.plugin_id] == 1
-    }
     unknowns = {
         InventoryUnknown(duplicate_id, UnknownReason.DUPLICATE_ENTRY)
         for duplicate_id, count in entry_counts.items()
@@ -701,9 +766,44 @@ def _collect_unknowns(
     )
 
 
+def _version_label(value: object) -> str | None:
+    """Ignore empty or non-string release labels."""
+    if not isinstance(value, str):
+        return None
+    return value.strip() or None
+
+
+def _update_center_evidence(
+    snapshot: Mapping[str, object] | None,
+    plugin_ids: set[str],
+    version_by_id: dict[str, str | None],
+) -> tuple[UpdateCenterEvidence, ...]:
+    """Read only the source release label, never a dependency's minimum version."""
+    if snapshot is None:
+        return ()
+    plugins = snapshot.get("plugins") if isinstance(snapshot, Mapping) else None
+    if not isinstance(plugins, Mapping):
+        raise ValueError("Update Center snapshot must contain a plugins map")
+
+    rows = []
+    for plugin_id in sorted(plugin_ids):
+        entry = plugins.get(plugin_id)
+        release = entry.get("version") if isinstance(entry, Mapping) else None
+        rows.append(
+            UpdateCenterEvidence(
+                plugin_id=plugin_id,
+                installed_version=_version_label(version_by_id.get(plugin_id)),
+                update_center_version=_version_label(release),
+            )
+        )
+    return tuple(rows)
+
+
 def build_impact_report(
     inventory: Iterable[InventoryPlugin],
     plugin_id: str,
+    *,
+    update_center: Mapping[str, object] | None = None,
 ) -> PluginImpactReport:
     """
     Report which plugins are affected when the selected plugin is disabled.
@@ -711,6 +811,8 @@ def build_impact_report(
     Args:
         inventory (Iterable[InventoryPlugin]): Plugins on one controller.
         plugin_id (str): Plugin ID of the selected plugin.
+        update_center: Optional decoded local Update Center snapshot. Only
+            installed declarations determine impact, even for matching versions.
 
     Returns:
         PluginImpactReport: Affected plugins and the dependencies between them.
@@ -718,7 +820,7 @@ def build_impact_report(
     Raises:
         ValueError: If the selected plugin ID is not a non-empty string without
             whitespace, or if the inventory does not contain only
-            InventoryPlugin entries.
+            InventoryPlugin entries, or if a snapshot lacks a plugins map.
     """
     _require_plugin_id(plugin_id)
     inventory = _to_entry_tuple(inventory, InventoryPlugin, "inventory")
@@ -729,6 +831,16 @@ def build_impact_report(
         dependents[understated_id] = replace(
             dependents[understated_id], may_be_stronger=True
         )
+
+    entry_counts = Counter(plugin.plugin_id for plugin in inventory)
+    version_by_id = {
+        plugin.plugin_id: plugin.version
+        for plugin in inventory
+        if entry_counts[plugin.plugin_id] == 1
+    }
+    affected_ids = set(dependents)
+    if plugin_id in enabled_by_id:
+        affected_ids.add(plugin_id)
 
     return PluginImpactReport(
         plugin_id=plugin_id,
@@ -744,5 +856,6 @@ def build_impact_report(
         absent_dependencies=tuple(
             edge for edge in edges if edge.target_id not in enabled_by_id
         ),
-        unknowns=tuple(_collect_unknowns(inventory, plugin_id)),
+        unknowns=tuple(_collect_unknowns(inventory, plugin_id, entry_counts, version_by_id)),
+        update_center_evidence=_update_center_evidence(update_center, affected_ids, version_by_id),
     )
