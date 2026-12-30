@@ -39,6 +39,8 @@ from api.models.schemas import (
     ChatResponse,
     LogPreviewRequest,
     LogPreviewResponse,
+    PipelineValidateRequest,
+    PipelineValidateResponse,
     DeleteResponse,
     MessageHistoryResponse,
     SessionResponse,
@@ -61,6 +63,8 @@ from api.services.memory import (
     session_exists,
     persist_session,
     init_session,
+    is_generating,
+    track_generation,
 )
 from api.services.file_service import (
     process_uploaded_file,
@@ -68,6 +72,7 @@ from api.services.file_service import (
     FileProcessingError,
 )
 from api.services.chat_validator import ChatMessageError, parse_websocket_message
+from api.tools.pipeline_validator import validate_pipeline_syntax
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.DEBUG)
@@ -113,8 +118,9 @@ async def _process_uploaded_files(
     for upload_file in files:
         try:
             content = await upload_file.read()
-            processed = process_uploaded_file(
-                content, upload_file.filename or "unknown"
+            # Reading a log of several MB takes a moment, so it runs off the event loop.
+            processed = await asyncio.to_thread(
+                process_uploaded_file, content, upload_file.filename or "unknown"
             )
             processed_files.append(FileAttachment(**processed))
         except FileProcessingError as exc:
@@ -139,6 +145,13 @@ async def _process_uploaded_files(
 def log_preview(request: LogPreviewRequest) -> LogPreviewResponse:
     """Extract and sanitize Jenkins output without invoking the LLM."""
     return LogPreviewResponse(preview=prepare_log_context(request.log_text))
+
+
+@router.post("/pipeline/validate", response_model=PipelineValidateResponse)
+def validate_pipeline(request: PipelineValidateRequest) -> PipelineValidateResponse:
+    """Run structural checks on a Declarative or Scripted Jenkinsfile."""
+    result = validate_pipeline_syntax(request.pipeline_content)
+    return PipelineValidateResponse(**result.to_dict())
 
 
 @router.get("/providers", response_model=ProvidersResponse)
@@ -206,7 +219,9 @@ async def chatbot_stream(websocket: WebSocket, session_id: str):
                 continue
 
             try:
-                with provider_manager.activate(chat_request.provider):
+                with provider_manager.activate(
+                    chat_request.provider
+                ), track_generation(session_id):
                     async for token in get_chatbot_reply_stream(
                         session_id,
                         chat_request.message,
@@ -315,8 +330,12 @@ def get_chat_history(session_id: str):
         session_id (str): The session identifier.
 
     Returns:
-        MessageHistoryResponse: The session ID and message list.
+        MessageHistoryResponse: The session ID, the message list and
+            whether a reply is still being generated.
     """
+    # Read before the messages: a reply that finishes in between is then
+    # reported as generating, instead of as finished but missing.
+    generating = is_generating(session_id)
     session = get_session(session_id)
     if not session:
         raise HTTPException(
@@ -331,6 +350,7 @@ def get_chat_history(session_id: str):
     return MessageHistoryResponse(
         session_id=session_id,
         messages=messages,
+        generating=generating,
     )
 
 
@@ -362,7 +382,7 @@ def chatbot_reply(session_id: str, request: ChatRequest, _background_tasks: Back
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    with provider_manager.activate_provider(provider):
+    with provider_manager.activate_provider(provider), track_generation(session_id):
         reply = get_chatbot_reply(session_id, message)
     _background_tasks.add_task(
         persist_session,
@@ -441,7 +461,7 @@ async def chatbot_reply_with_files(
         else "Please analyze the attached file(s)."
     )
 
-    with provider_manager.activate_provider(selected_provider):
+    with provider_manager.activate_provider(selected_provider), track_generation(session_id):
         reply = await asyncio.to_thread(
             get_chatbot_reply,
             session_id,

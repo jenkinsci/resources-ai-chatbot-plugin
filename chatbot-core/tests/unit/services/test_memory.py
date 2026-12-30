@@ -5,7 +5,6 @@ import uuid
 from datetime import datetime, timedelta
 
 import pytest
-from langchain.memory import ConversationBufferMemory
 
 from api.prompts.prompt_builder import build_prompt
 from api.services import memory
@@ -29,7 +28,7 @@ def test_get_session_returns_existing_session():
     session_id = memory.init_session()
     session = memory.get_session(session_id)
 
-    assert isinstance(session, ConversationBufferMemory)
+    assert isinstance(session, memory.ChatMemory)
     assert session is memory.get_session(session_id)
 
 
@@ -219,3 +218,23 @@ def test_set_last_accessed_updates_timestamp_for_in_memory_session():
 
     assert result is True
     assert memory.get_last_accessed(session_id) == new_ts
+
+
+def test_track_generation_marks_session_until_all_replies_finish():
+    """Test that a session is generating while any of its replies is pending."""
+    with memory.track_generation("session-a"):
+        with memory.track_generation("session-a"):
+            assert memory.is_generating("session-a")
+        assert memory.is_generating("session-a")
+        assert not memory.is_generating("session-b")
+
+    assert not memory.is_generating("session-a")
+
+
+def test_track_generation_is_cleared_after_an_error():
+    """Test that a failed reply does not leave the session as generating."""
+    with pytest.raises(RuntimeError):
+        with memory.track_generation("session-a"):
+            raise RuntimeError("generation failed")
+
+    assert not memory.is_generating("session-a")

@@ -1,4 +1,9 @@
 import { type Message, type FileAttachment } from "../model/Message";
+import {
+  HISTORY_ERROR,
+  type HistoryError,
+  type SessionHistory,
+} from "../model/SessionHistory";
 import { getChatbotText } from "../data/chatbotTexts";
 import { v4 as uuidv4 } from "uuid";
 import { CHATBOT_API_TIMEOUTS_MS, API_BASE_URL } from "../config";
@@ -17,6 +22,60 @@ export interface SupportedExtensions {
 interface LogPreviewResponse {
   preview: string;
 }
+
+/**
+ * Result of the backend's best-effort structural checks.
+ */
+export interface PipelineValidationResponse {
+  is_valid: boolean;
+  pipeline_type: string;
+  errors: string[];
+  warnings: string[];
+  suggestions: string[];
+  stages: string[];
+}
+
+type PipelineValidationResult =
+  PipelineValidationResponse | { maxLength: number } | null;
+
+/**
+ * Check Jenkinsfile structure and report the API's input limit when exceeded.
+ *
+ * @param pipelineContent - Full Jenkinsfile or pipeline code snippet
+ * @returns Structured validation outcome
+ */
+export const validatePipeline = async (
+  pipelineContent: string,
+  signal?: AbortSignal,
+): Promise<PipelineValidationResult> => {
+  return await callChatbotApi<PipelineValidationResult>(
+    "pipeline/validate",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ pipeline_content: pipelineContent }),
+      ...(signal && { signal }),
+    },
+    null,
+    CHATBOT_API_TIMEOUTS_MS.CREATE_SESSION,
+    async (response) => {
+      if (response.status !== 422) return null;
+
+      const { detail } = await response.json();
+      if (!Array.isArray(detail)) return null;
+      const error = detail.find(
+        (entry) =>
+          entry?.type === "string_too_long" &&
+          entry.loc?.[0] === "body" &&
+          entry.loc?.[1] === "pipeline_content",
+      );
+      const maxLength = error?.ctx?.max_length;
+      return Number.isSafeInteger(maxLength) && maxLength > 0
+        ? { maxLength }
+        : null;
+    },
+  );
+};
 
 /**
  * Extracts and sanitizes Jenkins console output for display before analysis.
@@ -39,22 +98,32 @@ export const fetchLogPreview = async (logText: string): Promise<string> => {
   return data.preview;
 };
 
-/**
- * Checks whether the chatbot backend is reachable.
- *
- * @returns A Promise resolving to true when the backend health endpoint responds successfully
- */
-export const checkBackendHealth = async (): Promise<boolean> => {
+export interface BackendHealth {
+  connected: boolean;
+  localModelAvailable?: boolean;
+}
+
+/** Checks the API connection and the local model's readiness. */
+export const checkBackendHealth = async (): Promise<BackendHealth> => {
   try {
     const response = await fetch(`${API_BASE_URL}/health`, {
       method: "GET",
       signal: AbortSignal.timeout(CHATBOT_API_TIMEOUTS_MS.CREATE_SESSION),
     });
 
-    return response.ok;
+    if (!response.ok) {
+      return { connected: false };
+    }
+    const health = await response.json().catch(() => null);
+    return {
+      connected: true,
+      ...(typeof health?.llm_available === "boolean" && {
+        localModelAvailable: health.llm_available,
+      }),
+    };
   } catch (error: unknown) {
     console.error("Failed to check chatbot backend health:", error);
-    return false;
+    return { connected: false };
   }
 };
 
@@ -96,6 +165,14 @@ export const createChatSession = async (): Promise<string> => {
 
   return data.session_id;
 };
+function messageFromReply(reply: unknown): Message {
+  return createBotMessage(
+    typeof reply === "string" && reply.trim()
+      ? reply
+      : getChatbotText("errorMessage"),
+  );
+}
+
 /**
  * Sends the user's message to the backend chatbot API and returns the bot's response.
  * If the API call fails or returns an invalid response, a fallback error message is used.
@@ -126,8 +203,42 @@ export const fetchChatbotReply = async (
     CHATBOT_API_TIMEOUTS_MS.GENERATE_MESSAGE,
   );
 
-  const botReply = data.reply || getChatbotText("errorMessage");
-  return createBotMessage(botReply);
+  return messageFromReply(data?.reply);
+};
+
+/**
+ * Fetches the messages the backend stored for a session.
+ *
+ * @param sessionId - The session id of the chat
+ * @param signal - Signal used to cancel the request
+ * @returns The history, or the reason why it could not be loaded
+ */
+export const fetchSessionHistory = async (
+  sessionId: string,
+  signal: AbortSignal,
+): Promise<SessionHistory | HistoryError> => {
+  try {
+    const response = await fetch(
+      `${API_BASE_URL}/api/chatbot/sessions/${sessionId}/message`,
+      {
+        method: "GET",
+        signal: AbortSignal.any([
+          signal,
+          AbortSignal.timeout(CHATBOT_API_TIMEOUTS_MS.FETCH_HISTORY),
+        ]),
+      },
+    );
+
+    if (response.status === 404) {
+      return HISTORY_ERROR.NOT_FOUND;
+    }
+    return response.ok ? await response.json() : HISTORY_ERROR.UNAVAILABLE;
+  } catch (error: unknown) {
+    if (!signal.aborted) {
+      console.error("Failed to fetch the chat history:", error);
+    }
+    return HISTORY_ERROR.UNAVAILABLE;
+  }
 };
 
 /**
@@ -181,8 +292,7 @@ export const fetchChatbotReplyWithFiles = async (
     }
 
     const data = await response.json();
-    const botReply = data.reply || getChatbotText("errorMessage");
-    return createBotMessage(botReply);
+    return messageFromReply(data?.reply);
   } catch (error: unknown) {
     if (error instanceof DOMException && error.name === "AbortError") {
       if (signal.aborted) {

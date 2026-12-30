@@ -1,13 +1,17 @@
 import {
+  checkBackendHealth,
   createBotMessage,
   createChatSession,
   fetchChatbotReply,
   deleteChatSession,
   fetchChatbotReplyWithFiles,
   fetchProviders,
+  validatePipeline,
+  fetchSessionHistory,
 } from "../api/chatbot";
 
 import { callChatbotApi } from "../utils/callChatbotApi";
+import { HISTORY_ERROR } from "../model/SessionHistory";
 import { getChatbotText } from "../data/chatbotTexts";
 import { API_BASE_URL, CHATBOT_API_TIMEOUTS_MS } from "../config";
 
@@ -27,6 +31,27 @@ jest.mock("../data/chatbotTexts", () => ({
 globalThis.fetch = jest.fn();
 
 describe("chatbotApi", () => {
+  describe("checkBackendHealth", () => {
+    it("distinguishes a reachable API from an unloaded local model", async () => {
+      (fetch as jest.Mock).mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ status: "healthy", llm_available: false }),
+      });
+      await expect(checkBackendHealth()).resolves.toEqual({
+        connected: true,
+        localModelAvailable: false,
+      });
+    });
+
+    it("supports a health endpoint without model readiness", async () => {
+      (fetch as jest.Mock).mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ status: "healthy" }),
+      });
+      await expect(checkBackendHealth()).resolves.toEqual({ connected: true });
+    });
+  });
+
   describe("createBotMessage", () => {
     it("creates a bot message with text", () => {
       const message = createBotMessage("Hello world");
@@ -112,6 +137,16 @@ describe("chatbotApi", () => {
       });
     });
 
+    it.each(["  \n", null, {}])(
+      "provides visible feedback for an unusable reply %j",
+      async (reply) => {
+        (callChatbotApi as jest.Mock).mockResolvedValueOnce({ reply });
+        expect((await fetchChatbotReply("session-xyz", "Hi")).text).toBe(
+          "Fallback error message",
+        );
+      },
+    );
+
     it("includes the selected hosted provider in the request", async () => {
       (callChatbotApi as jest.Mock).mockResolvedValueOnce({
         reply: "Hosted reply",
@@ -127,6 +162,51 @@ describe("chatbotApi", () => {
         {},
         expect.any(Number),
       );
+    });
+  });
+
+  describe("fetchSessionHistory", () => {
+    const fetchHistory = () =>
+      fetchSessionHistory("session-xyz", new AbortController().signal);
+
+    it("returns the history of the session", async () => {
+      const history = {
+        messages: [{ role: "human", content: "Hello" }],
+        generating: true,
+      };
+      (globalThis.fetch as jest.Mock).mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => history,
+      });
+
+      await expect(fetchHistory()).resolves.toEqual(history);
+      expect(globalThis.fetch).toHaveBeenCalledWith(
+        `${API_BASE_URL}/api/chatbot/sessions/session-xyz/message`,
+        expect.objectContaining({ method: "GET" }),
+      );
+    });
+
+    it.each([
+      [404, HISTORY_ERROR.NOT_FOUND],
+      [500, HISTORY_ERROR.UNAVAILABLE],
+    ])("maps HTTP %i to %s", async (status, expected) => {
+      (globalThis.fetch as jest.Mock).mockResolvedValueOnce({
+        ok: false,
+        status,
+      });
+
+      await expect(fetchHistory()).resolves.toBe(expected);
+    });
+
+    it("returns unavailable when the backend cannot be reached", async () => {
+      const consoleErrorSpy = jest.spyOn(console, "error").mockImplementation();
+      (globalThis.fetch as jest.Mock).mockRejectedValueOnce(
+        new TypeError("Failed to fetch"),
+      );
+
+      await expect(fetchHistory()).resolves.toBe(HISTORY_ERROR.UNAVAILABLE);
+      consoleErrorSpy.mockRestore();
     });
   });
 
@@ -401,6 +481,73 @@ describe("chatbotApi", () => {
       expect(fetchCall[1]?.body).toBeInstanceOf(FormData);
       expect((fetchCall[1]?.body as FormData).get("log_context")).toBeNull();
       expect((fetchCall[1]?.body as FormData).get("files")).toBe(files[0]);
+    });
+  });
+
+  describe("validatePipeline", () => {
+    it("calls pipeline/validate endpoint with pipeline content", async () => {
+      const mockResult = {
+        is_valid: true,
+        pipeline_type: "declarative",
+        errors: [],
+        warnings: [],
+        suggestions: [],
+        stages: ["Build"],
+      };
+      (callChatbotApi as jest.Mock).mockResolvedValueOnce(mockResult);
+
+      const result = await validatePipeline("pipeline { agent any stages {} }");
+
+      expect(result).toEqual(mockResult);
+      expect(callChatbotApi).toHaveBeenCalledWith(
+        "pipeline/validate",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            pipeline_content: "pipeline { agent any stages {} }",
+          }),
+        },
+        null,
+        expect.any(Number),
+        expect.any(Function),
+      );
+    });
+
+    it("forwards cancellation and returns a distinct unavailable result", async () => {
+      const { signal } = new AbortController();
+      (callChatbotApi as jest.Mock).mockResolvedValueOnce(null);
+      await expect(validatePipeline("node {}", signal)).resolves.toBeNull();
+      expect(callChatbotApi).toHaveBeenCalledWith(
+        "pipeline/validate",
+        expect.objectContaining({ signal }),
+        null,
+        expect.any(Number),
+        expect.any(Function),
+      );
+    });
+
+    it("recognizes an oversized pipeline from the field-specific 422 response", async () => {
+      jest
+        .mocked(callChatbotApi)
+        .mockImplementationOnce(
+          async (_path, _request, _fallback, _timeout, onHttpError) =>
+            onHttpError?.({
+              status: 422,
+              json: async () => ({
+                detail: [
+                  {
+                    type: "string_too_long",
+                    loc: ["body", "pipeline_content"],
+                    ctx: { max_length: 100_000 },
+                  },
+                ],
+              }),
+            } as Response),
+        );
+      await expect(validatePipeline("node {}")).resolves.toEqual({
+        maxLength: 100_000,
+      });
     });
   });
 });

@@ -39,6 +39,33 @@ DOCKER_PASSWORD_PATTERN = re.compile(
     re.IGNORECASE | re.VERBOSE,
 )
 
+# A value that only refers to a variable, such as $TOKEN or ${NPM_TOKEN}, is not a secret.
+VARIABLE_REFERENCE_PATTERN = re.compile(r"\$(?:\w+|\{\w+\})")
+
+# npm registry credentials from .npmrc or npm config set, e.g.
+# //registry.npmjs.org/:_authToken=npm_xxx or _auth=base64(user:password). Registry-scoped
+# keys (after "/:") may use "=" or a space; an unscoped key must start a line and use "=".
+NPM_CREDENTIAL_PATTERN = re.compile(
+    r"""
+    (?P<prefix>
+        (?<=/:)_(?:authToken|auth|password)(?:[ \t]*=[ \t]*|[ \t]+)
+        |
+        ^[ \t]*_(?:authToken|auth|password)[ \t]*=[ \t]*
+    )
+    (?!\[REDACTED)
+    (?P<value>
+        "(?:\\.|[^"\\\r\n])*"
+        |
+        '[^'\r\n]*'
+        |
+        \$\{\w+\}
+        |
+        [^\s"'`;&|,)\]}]+
+    )
+    """,
+    re.VERBOSE | re.MULTILINE,
+)
+
 # Options like --token=x and -Dpassword=x; only the "=" form, to keep chat text intact.
 CLI_OPTION_SECRET_PATTERN = re.compile(
     r"""
@@ -59,30 +86,85 @@ CLI_OPTION_SECRET_PATTERN = re.compile(
     re.IGNORECASE | re.VERBOSE,
 )
 
-# Assignments in shell, Jenkins echo, JSON-like, and config-like output.
-SECRET_ASSIGNMENT_PATTERN = re.compile(
+# Options that take a user:password pair, such as --user (curl, wget), --proxy-user,
+# --auth (HTTPie) and -u, also when -u ends a group of short flags such as -fsSLu.
+# Only the part after the first colon is redacted.
+CLI_CREDENTIAL_OPTION_PATTERN = re.compile(
     r"""
-    (?P<prefix>
-        (?:^|[\s{,])
-        (?:\+\s*)?
-        (?:export\s+)?
-        (?:\d+:\s*)?
-        (?P<name_quote>["']?)
-        (?P<name>[A-Za-z_][A-Za-z0-9_.-]*)
-        (?P=name_quote)
-        \s*[:=]\s*
+    (?<![\w-])
+    (?:
+        --(?:proxy-user|user|auth)(?:[ \t]*=[ \t]*|[ \t]+)
+        |
+        -[A-Za-z]*u[ \t]*
     )
     (?P<value>
         "(?:\\.|[^"\\\r\n])*"
         |
-        '(?:\\.|[^'\\\r\n])*'
+        '[^'\r\n]*'
         |
-        \${[^}\r\n]*}
-        |
-        [^\r\n,;&}\]\[]+
+        [^\s"'`;&|)]+
     )
     """,
+    re.VERBOSE,
+)
+
+# Assignments in shell, Jenkins echo, JSON-like, and config-like output. The name and the
+# value are matched separately, so a secret inside the value of another label is still found.
+ASSIGNMENT_NAME_PATTERN = re.compile(
+    r"""
+    (?:^|[\s{,])
+    (?:\+\s*)?
+    (?:export\s+)?
+    (?:\d+:\s*)?
+    (?P<name_quote>["']?)
+    (?P<name>[A-Za-z_][A-Za-z0-9_.-]*)
+    (?P=name_quote)
+    \s*[:=]\s*
+    """,
     re.IGNORECASE | re.VERBOSE,
+)
+ASSIGNMENT_VALUE_PATTERN = re.compile(
+    r"""
+    # A quoted string before a colon is a label, so it is not the whole value.
+    "(?:\\.|[^"\\\r\n])*"(?![ \t]*:)
+    |
+    '(?:\\.|[^'\\\r\n])*'(?![ \t]*:)
+    |
+    \${[^}\r\n]*}
+    |
+    (?:
+        # A quoted part or ${...}, such as -p "a,b", may contain characters that end the value.
+        (?<=[\s:=])(?:"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*')
+        |
+        \${[^{}\r\n]*}
+        |
+        [^\r\n,;&}\]\[]
+    )+
+    """,
+    re.IGNORECASE | re.VERBOSE,
+)
+# Known labels that may follow a secret name on a later line and must stay readable. Any
+# other label there is redacted, because it can be a secret, e.g. "admin: hunter2".
+KNOWN_LABEL_PATTERN = re.compile(
+    r"""
+    # Labels with nothing after them: JCasC blocks and the sections of build_prompt().
+    (?:-[ \t]+)?
+    (?P<block_quote>["']?)
+    (?:
+        system|domain|credentials|domainCredentials|usernamePassword|
+        basicSSHUserPrivateKey|string|file|aws|certificate|directEntry|
+        Context[ ]\(Documentation[ ]&[ ]Knowledge[ ]Base\)|
+        User-Provided[ ]Log[ ]Data|User[ ]Question|Answer
+    )
+    (?P=block_quote):[ \t]*(?:[\r\n]|\Z)
+    |
+    # JCasC fields. "password" is a secret name itself, so its value is still redacted.
+    (?:-[ \t]+)?(?P<field_quote>["']?)(?:id|scope|password)(?P=field_quote):(?=\s|\Z)
+    |
+    # Chat turns in build_prompt() start at the beginning of the line.
+    (?<=\n)(?:User|Jenkins[ ]Assistant):(?=\s|\Z)
+    """,
+    re.VERBOSE,
 )
 
 REDACTION_PATTERNS = (
@@ -95,9 +177,9 @@ REDACTION_PATTERNS = (
         ),
         r"\1[REDACTED]",
     ),
-    # Passwords embedded in URLs, for example https://user:pass@example.com.
+    # Passwords embedded in URLs, e.g. https://user:p@ss@example.com (up to the last "@").
     (
-        re.compile(r"(?i)(\b[a-z][a-z0-9+.-]*://[^/\s:@]+:)([^@\s/]+)(@)"),
+        re.compile(r"(?i)(\b[a-z][a-z0-9+.-]*://[^/\s:@]+:)([^\s/?#'\"]+)(@)"),
         r"\1[REDACTED]\3",
     ),
     # Sensitive query-string values while preserving surrounding params.
@@ -157,27 +239,46 @@ def _is_secret_assignment_name(name: str) -> bool:
     return bool(SECRET_NAME_RE.search(_normalize_assignment_name(name)))
 
 
-def _redact_assignment(match: re.Match[str]) -> str:
+def _redact_assignments(text: str) -> str:
     """
-    Redact a secret assignment while preserving simple quote style.
+    Redact secret assignments while preserving simple quote style.
 
     Args:
-        match (re.Match[str]): Regex match for a secret assignment.
+        text (str): Text that may contain ``name=value`` or ``name: value`` pairs.
 
     Returns:
-        str: Assignment with its value redacted.
+        str: Text with the values of secret-related names redacted.
     """
-    prefix = match.group("prefix")
-    value = match.group("value")
-    if not _is_secret_assignment_name(match.group("name")):
-        return match.group(0)
+    parts = []
+    copied_until = 0
+    position = 0
+    while name_match := ASSIGNMENT_NAME_PATTERN.search(text, position):
+        # Continue right after the name: the next name needs the space after the separator.
+        position = name_match.end("name")
+        if not _is_secret_assignment_name(name_match.group("name")):
+            continue
 
-    if value.startswith('"') and value.endswith('"'):
-        return f'{prefix}"[REDACTED]"'
-    if value.startswith("'") and value.endswith("'"):
-        return f"{prefix}'[REDACTED]'"
+        # A known label on a later line is not the value, e.g. "credentials:" above "system:".
+        on_later_line = "\n" in text[position:name_match.end()]
+        if on_later_line and KNOWN_LABEL_PATTERN.match(text, name_match.end()):
+            continue
 
-    return f"{prefix}[REDACTED]"
+        value_match = ASSIGNMENT_VALUE_PATTERN.match(text, name_match.end())
+        if not value_match or value_match.start() < copied_until:
+            continue
+
+        value = value_match.group()
+        quote = value[0] if value[0] in "\"'" and value.endswith(value[0]) else ""
+        parts.append(text[copied_until:value_match.start()])
+        parts.append(f"{quote}[REDACTED]{quote}")
+        copied_until = position = value_match.end()
+        # The value can end with a name that has its own value below, e.g. "db_token:".
+        if value.rstrip().endswith(":"):
+            last_word = value.split()[-1]
+            position = value_match.start() + len(value.rstrip()) - len(last_word) - 1
+
+    parts.append(text[copied_until:])
+    return "".join(parts)
 
 
 def _redact_docker_password(match: re.Match[str]) -> str:
@@ -216,6 +317,64 @@ def _redact_cli_option(match: re.Match[str]) -> str:
     return _redact_docker_password(match)
 
 
+def _is_variable_reference(value: str) -> bool:
+    """
+    Check whether a value only refers to a shell variable.
+
+    Args:
+        value (str): Option or assignment value, without quotes.
+
+    Returns:
+        bool: True for values such as ``$TOKEN`` or ``${NPM_TOKEN}``.
+    """
+    return bool(VARIABLE_REFERENCE_PATTERN.fullmatch(value))
+
+
+def _redact_cli_credential(match: re.Match[str]) -> str:
+    """
+    Redact the password of a ``user:password`` command-line option value.
+
+    Args:
+        match (re.Match[str]): Regex match for a credential option.
+
+    Returns:
+        str: Option with only the part after the first colon redacted, or the
+            original text when there is no password, it is a variable, the
+            value is a URL (scheme://...), or it is a numeric uid:gid pair.
+    """
+    value = match.group("value")
+    quote = value[0] if value[0] in "\"'" else ""
+    inner = value[1:-1] if quote else value
+    user, separator, password = inner.partition(":")
+    if not separator or not password:
+        return match.group(0)
+    if (
+        password.startswith("//")
+        or _is_variable_reference(password)
+        or (user.isdigit() and password.isdigit())
+    ):
+        return match.group(0)
+
+    prefix = match.group(0)[: match.start("value") - match.start()]
+    return f"{prefix}{quote}{user}:[REDACTED]{quote}"
+
+
+def _redact_npm_credential(match: re.Match[str]) -> str:
+    """
+    Redact an npm registry credential unless it only refers to a variable.
+
+    Args:
+        match (re.Match[str]): Regex match for an npm credential setting.
+
+    Returns:
+        str: Setting with its value redacted.
+    """
+    value = match.group("value")
+    if _is_variable_reference(value.strip("\"'")):
+        return match.group(0)
+    return _redact_docker_password(match)
+
+
 def sanitize_logs(log_text: str) -> str:
     """
     Redact common secrets from Jenkins console log text.
@@ -230,16 +389,22 @@ def sanitize_logs(log_text: str) -> str:
         return ""
 
     sanitized_text = PRIVATE_KEY_PATTERN.sub("[REDACTED_PRIVATE_KEY]", log_text)
-    sanitized_text = SECRET_ASSIGNMENT_PATTERN.sub(
-        _redact_assignment,
-        sanitized_text,
-    )
+    sanitized_text = _redact_assignments(sanitized_text)
     sanitized_text = DOCKER_PASSWORD_PATTERN.sub(
         _redact_docker_password,
         sanitized_text,
     )
     sanitized_text = CLI_OPTION_SECRET_PATTERN.sub(
         _redact_cli_option,
+        sanitized_text,
+    )
+
+    sanitized_text = CLI_CREDENTIAL_OPTION_PATTERN.sub(
+        _redact_cli_credential,
+        sanitized_text,
+    )
+    sanitized_text = NPM_CREDENTIAL_PATTERN.sub(
+        _redact_npm_credential,
         sanitized_text,
     )
 

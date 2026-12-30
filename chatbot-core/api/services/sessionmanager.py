@@ -40,7 +40,7 @@ def _load_session_from_json(session_id: str) -> list:
     try:
         with open(path, "r", encoding="utf-8") as f:
             payload = json.load(f)
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         logger.warning(
             "Failed to load persisted session '%s' from disk: %s",
             session_id,
