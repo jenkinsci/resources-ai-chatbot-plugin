@@ -98,3 +98,16 @@ def test_extract_chunks_skips_repeated_chunks(mock_process_page):
     result = extract_chunks(docs)
 
     assert result == [first, other_code]
+
+
+@patch("data.chunking.extract_chunk_docs.process_page")
+def test_extract_chunks_ignores_placeholder_numbers(mock_process_page):
+    """Test extract_chunks skips a repeat whose code block only has another number."""
+    first = {"id": "1", "chunk_text": "Run [[CODE_BLOCK_3]]", "code_blocks": ["git init"]}
+    repeat = {"id": "2", "chunk_text": "Run [[CODE_BLOCK_9]]", "code_blocks": ["git init"]}
+    other_code = {"id": "3", "chunk_text": "Run [[CODE_BLOCK_12]]", "code_blocks": ["git clone"]}
+    mock_process_page.return_value = [first, repeat, other_code]
+
+    result = extract_chunks({"http://a": "<html></html>"})
+
+    assert result == [first, other_code]

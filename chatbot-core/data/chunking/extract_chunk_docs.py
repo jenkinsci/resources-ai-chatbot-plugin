@@ -2,6 +2,7 @@
 # pylint: disable=R0801
 
 import os
+import re
 from bs4 import BeautifulSoup
 from data.chunking.chunking_utils import(
     extract_code_blocks,
@@ -94,7 +95,8 @@ def extract_chunks(docs):
     for url, html in docs.items():
         page_chunks = process_page(url, html, text_splitter)
         for chunk in page_chunks:
-            content = (chunk["chunk_text"], tuple(chunk["code_blocks"]))
+            text = re.sub(CODE_BLOCK_PLACEHOLDER_PATTERN, "[[CODE_BLOCK]]", chunk["chunk_text"])
+            content = (text, tuple(chunk["code_blocks"]))
             if content in seen:
                 continue
             seen.add(content)
