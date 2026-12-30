@@ -282,6 +282,22 @@ def test_error_mid_stream_raises_and_frees_lock(provider):
     assert _is_idle(provider)
 
 
+def test_error_before_first_token_raises_and_frees_lock(provider):
+    """A failure before any token propagates and frees the lock."""
+    provider.llm = FakeLlama(provider.lock, fail_at=0)
+    tokens = []
+
+    async def main():
+        async for token in provider.generate_stream("p", 10):
+            tokens.append(token)
+
+    with pytest.raises(RuntimeError, match="boom"):
+        asyncio.run(main())
+
+    assert not tokens
+    assert _is_idle(provider)
+
+
 def test_client_leaving_early_stops_generation_and_frees_lock(provider):
     """Closing the stream stops generation after the current token."""
     allowed = threading.Semaphore(1)
