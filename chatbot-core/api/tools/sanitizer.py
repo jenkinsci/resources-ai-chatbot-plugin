@@ -130,8 +130,9 @@ ASSIGNMENT_VALUE_PATTERN = re.compile(
     |
     '(?:\\.|[^'\\\r\n])*'(?![ \t]*:)
     |
-    \${[^}\r\n]*}
-    |
+    # An unquoted value may start with ${...}. The text after the "}" is part of the value.
+    (?=[^\r\n,;&}\]\[])
+    (?:\${[^}\r\n]*})?
     (?:
         # A quoted part or ${...}, such as -p "a,b", may contain characters that end the value.
         (?<=[\s:=])(?:"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*')
@@ -139,7 +140,7 @@ ASSIGNMENT_VALUE_PATTERN = re.compile(
         \${[^{}\r\n]*}
         |
         [^\r\n,;&}\]\[]
-    )+
+    )*
     """,
     re.IGNORECASE | re.VERBOSE,
 )
