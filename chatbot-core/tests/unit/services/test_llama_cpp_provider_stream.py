@@ -266,13 +266,19 @@ def test_stream_waits_for_a_blocking_generate_call(provider):
     assert _is_idle(provider)
 
 
-def test_error_mid_stream_returns_fallback_and_frees_lock(provider):
-    """A failure mid-stream yields the fallback text and frees the lock."""
+def test_error_mid_stream_raises_and_frees_lock(provider):
+    """A failure mid-stream propagates after earlier tokens and frees the lock."""
     provider.llm = FakeLlama(provider.lock, fail_at=1)
+    tokens = []
 
-    tokens = asyncio.run(_collect(provider))
+    async def main():
+        async for token in provider.generate_stream("p", 10):
+            tokens.append(token)
 
-    assert tokens == ["t0 ", "Sorry, an unexpected error occurred."]
+    with pytest.raises(RuntimeError, match="boom"):
+        asyncio.run(main())
+
+    assert tokens == ["t0 "]
     assert _is_idle(provider)
 
 
@@ -446,18 +452,17 @@ class _NoThreadExecutor(ThreadPoolExecutor):
     reason="needs CPython's ThreadPoolExecutor internals",
 )
 def test_worker_start_failure_does_not_leave_a_queued_acquire(provider):
-    """A failed thread start falls back, and the next stream still works."""
+    """A failed thread start propagates, and the next stream still works."""
     provider.llm = FakeLlama(provider.lock)
     provider._stream_executor = _NoThreadExecutor(max_workers=1)
 
     async def main():
-        first = await _collect(provider)
-        second = await asyncio.wait_for(_collect(provider), TIMEOUT)
-        return first, second
+        with pytest.raises(RuntimeError, match="can't start new thread"):
+            await _collect(provider)
+        return await asyncio.wait_for(_collect(provider), TIMEOUT)
 
-    first, second = asyncio.run(main())
+    second = asyncio.run(main())
 
-    assert first == ["Sorry, an unexpected error occurred."]
     assert second == ["t0 ", "t1 ", "t2 "]
     assert _is_idle(provider)
 
@@ -564,9 +569,8 @@ def test_stream_ends_when_the_worker_job_exits_without_a_result(provider):
     provider.llm = FakeLlama(provider.lock)
     provider._produce = lambda _job: None
 
-    tokens = asyncio.run(asyncio.wait_for(_collect(provider), TIMEOUT))
-
-    assert tokens == ["Sorry, an unexpected error occurred."]
+    with pytest.raises(RuntimeError, match="stopped"):
+        asyncio.run(asyncio.wait_for(_collect(provider), TIMEOUT))
     assert _is_idle(provider)
 
 
@@ -644,7 +648,7 @@ def test_timeout_setting_falls_back_on_invalid_values(monkeypatch, value):
 
 
 def test_close_cancels_queued_streams_and_ends_the_worker(provider):
-    """The running stream finishes, the queued one never starts, the thread exits."""
+    """The running stream finishes, the queued one fails, the thread exits."""
     pause = Pause()
     provider.llm = FakeLlama(provider.lock, tokens=2, pause=pause)
 
@@ -656,13 +660,13 @@ def test_close_cancels_queued_streams_and_ends_the_worker(provider):
         workers = list(provider._stream_executor._threads)
         provider.close()
         pause.go.set()
-        replies = await asyncio.wait_for(asyncio.gather(running, queued), TIMEOUT)
+        running_tokens = await asyncio.wait_for(running, TIMEOUT)
+        with pytest.raises(RuntimeError):
+            await asyncio.wait_for(queued, TIMEOUT)
         await _wait_for(lambda: not any(worker.is_alive() for worker in workers))
-        return replies
+        return running_tokens
 
-    assert asyncio.run(main()) == [
-        ["t0 ", "t1 "], ["Sorry, an unexpected error occurred."]
-    ]
+    assert asyncio.run(main()) == ["t0 ", "t1 "]
     assert provider.llm.calls == ["a"]
     assert _is_idle(provider)
 
@@ -673,7 +677,8 @@ def test_streams_after_close_fail_without_starting_a_new_worker(provider):
     provider.close()
     executor = provider._stream_executor
 
-    assert asyncio.run(_collect(provider)) == ["Sorry, an unexpected error occurred."]
+    with pytest.raises(RuntimeError, match="closed"):
+        asyncio.run(_collect(provider))
     assert provider._stream_executor is executor
     assert not provider.llm.calls
 
@@ -700,3 +705,40 @@ def test_open_and_close_without_llama_cpp_do_not_raise(monkeypatch):
     provider.close()
     provider.open()
     assert provider._stream_executor is None
+
+
+def test_generate_and_stream_raise_when_llama_cpp_unavailable(monkeypatch):
+    """Missing llama-cpp-python raises ImportError in both generate and generate_stream."""
+    monkeypatch.setattr(lcp, "LLAMA_CPP_AVAILABLE", False)
+
+    provider = lcp.LlamaCppProvider()
+    with pytest.raises(ImportError, match="llama-cpp-python is not installed"):
+        provider.generate("Prompt", max_tokens=10)
+
+    with pytest.raises(ImportError, match="llama-cpp-python is not installed"):
+        asyncio.run(_collect(provider))
+
+
+def test_generate_and_stream_raise_runtime_error_on_value_error(provider):
+    """ValueError from the underlying model raises RuntimeError in both paths."""
+    def fail_value_error(**_kwargs):
+        raise ValueError("Invalid path")
+
+    provider.llm = fail_value_error
+
+    with pytest.raises(RuntimeError, match="LLM model could not be initialized"):
+        provider.generate("Prompt", max_tokens=10)
+    assert _is_idle(provider)
+
+    with pytest.raises(RuntimeError, match="LLM model could not be initialized"):
+        asyncio.run(_collect(provider))
+    assert _is_idle(provider)
+
+
+def test_generate_propagates_runtime_error(provider):
+    """Runtime errors during normal generation propagate instead of returning fallback."""
+    provider.llm = FakeLlama(provider.lock, fail_at=1)
+
+    with pytest.raises(RuntimeError, match="boom"):
+        provider.generate("Prompt", max_tokens=10)
+    assert _is_idle(provider)

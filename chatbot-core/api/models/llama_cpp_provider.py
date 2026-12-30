@@ -266,7 +266,7 @@ class LlamaCppProvider(LLMProvider if LLAMA_CPP_AVAILABLE else object):
                 "Unexpected error during LLM generation: %s",
                 exc,
             )
-            return "Sorry, something went wrong during generation."
+            raise
 
         finally:
             self.lock.release()
@@ -282,11 +282,10 @@ class LlamaCppProvider(LLMProvider if LLAMA_CPP_AVAILABLE else object):
             max_tokens: Maximum tokens to generate
         """
         if not LLAMA_CPP_AVAILABLE:
-            yield (
-                "[llama-cpp-python is not installed. "
-                "No LLM streaming available.]"
+            raise ImportError(
+                "llama-cpp-python is not installed. "
+                "LlamaCppProvider is unavailable."
             )
-            return
 
         loop = asyncio.get_running_loop()
         chunks: asyncio.Queue = asyncio.Queue()
@@ -327,16 +326,19 @@ class LlamaCppProvider(LLMProvider if LLAMA_CPP_AVAILABLE else object):
 
         except ValueError as exc:
             logger.error("Invalid model configuration: %s", exc)
-            yield "Sorry, model configuration error."
+            raise RuntimeError(
+                "LLM model could not be initialized. "
+                "Check the model path."
+            ) from exc
 
-        except Exception :  # pylint: disable=broad-exception-caught
+        except Exception:  # pylint: disable=broad-exception-caught
             logger.error(
                 "Unexpected error during LLM streaming. "
                 "Prompt preview: %s...",
                 prompt[:100],
                 exc_info=True,
             )
-            yield "Sorry, an unexpected error occurred."
+            raise
 
         finally:
             # The worker stops after the chunk it is on, then closes the

@@ -42,12 +42,11 @@ def test_generate_invalid_model_config(mock_llama_class):
 
 @patch("api.models.llama_cpp_provider.Llama")
 def test_generate_generic_exception(mock_llama_class):
-    """Test that generate returns fallback message on error."""
+    """Test that generate propagates unexpected model errors."""
     mock_instance = MagicMock()
-    mock_instance.side_effect = Exception("Exc")
+    mock_instance.side_effect = RuntimeError("Exc")
     mock_llama_class.return_value = mock_instance
 
     provider = LlamaCppProvider()
-    result = provider.generate("Prompt", max_tokens=10)
-
-    assert "Sorry, something went wrong during generation." in result
+    with pytest.raises(RuntimeError, match="Exc"):
+        provider.generate("Prompt", max_tokens=10)
