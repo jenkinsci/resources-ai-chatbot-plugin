@@ -4,14 +4,20 @@ to retrieve relevant document chunks based on a query vector.
 """
 
 import os
+from threading import Lock
 import numpy as np
 from rag.vectorstore.vectorstore_utils import load_faiss_index, load_metadata
 
 VECTOR_STORE_DIR = os.path.join(os.path.dirname(__file__), "..", "..", "data", "embeddings")
 
+# index path --> (file change times, index, metadata)
+_loaded_indexes = {}
+_load_lock = Lock()
+
 def load_vector_index(logger, source_name):
     """
     Load the FAISS index and associated metadata from disk.
+    They stay in memory and are read again only after one of the files changes.
 
     Args:
         logger (logging.Logger): Logger for status and error messages.
@@ -26,8 +32,19 @@ def load_vector_index(logger, source_name):
     index_path = os.path.join(VECTOR_STORE_DIR, f"{source_name}_index.idx")
     metadata_path = os.path.join(VECTOR_STORE_DIR, f"{source_name}_metadata.json")
 
-    index = load_faiss_index(index_path, logger)
-    metadata = load_metadata(metadata_path, logger)
+    with _load_lock:
+        changed_at = [
+            os.path.exists(path) and os.path.getmtime(path)
+            for path in (index_path, metadata_path)
+        ]
+        loaded = _loaded_indexes.get(index_path)
+        if loaded and loaded[0] == changed_at:
+            return loaded[1], loaded[2]
+
+        index = load_faiss_index(index_path, logger)
+        metadata = load_metadata(metadata_path, logger)
+        if index is not None and metadata is not None:
+            _loaded_indexes[index_path] = (changed_at, index, metadata)
 
     return index, metadata
 
