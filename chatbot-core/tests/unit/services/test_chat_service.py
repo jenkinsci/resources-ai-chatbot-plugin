@@ -837,6 +837,9 @@ def chat_with(*questions):
     ([GIT_QUESTION], "What about agents?"),
     (["How do I back up Jenkins?", GIT_QUESTION], "Can I remove it?"),
     ([GIT_QUESTION, "And what depends on it?"], "Is it safe to remove?"),
+    ([GIT_QUESTION], "How do I set up one?"),
+    ([GIT_QUESTION], "Can I load one dynamically?"),
+    ([GIT_QUESTION], "How do I configure these in a folder?"),
 ])
 def test_follow_up_is_searched_with_the_earlier_question(
     mock_get_session, mock_retrieve_context, mock_llm_provider, earlier_questions, message
@@ -856,6 +859,11 @@ def test_follow_up_is_searched_with_the_earlier_question(
     ([GIT_QUESTION], "How do I back up Jenkins?"),
     ([GIT_QUESTION], "How do I edit a commit message?"),
     ([GIT_QUESTION], "Is there a way to back up Jenkins?"),
+    ([GIT_QUESTION], "How do I set up one agent?"),
+    ([GIT_QUESTION], "How do I configure these plugins?"),
+    ([GIT_QUESTION], "Why are there no free executors?"),
+    ([GIT_QUESTION], "What happens when there are no agents?"),
+    ([GIT_QUESTION], "How do users change their password?"),
     ([], "What does it do?"),
     ([GIT_QUESTION, PASTED_LOG], "How do I fix it?"),
 ])

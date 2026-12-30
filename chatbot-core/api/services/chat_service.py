@@ -55,9 +55,12 @@ SOURCE_TOP_K_CONFIG_KEYS = {
     "docs": "top_k_docs",
     "discourse": "top_k_discourse",
 }
-FOLLOW_UP_WORDS = {
-    "it", "its", "they", "them", "their", "these", "those", "there",
-    "one", "ones", "afterwards",
+FOLLOW_UP_WORDS = {"it", "they", "them", "afterwards"}
+# These only point back when no noun follows: "set up one", but not "set up one agent"
+WORDS_BEFORE_NOUN = {"one", "ones", "these", "those", "there"}
+WORDS_THAT_ARE_NO_NOUN = {
+    "", ".", ",", "?", "!", "in", "on", "for", "from", "with", "without",
+    "is", "are", "and", "or", "if", "when", "again", "instead", "too",
 }
 MAX_QUESTION_CHARS = 500
 
@@ -702,14 +705,19 @@ def _is_follow_up(message: str) -> bool:
         return False
 
     text = message.lower()
-    for phrase in ("is there", "are there", "is it possible"):
-        text = text.replace(phrase, "")
-
+    text = re.sub(r"\b(is there|are there|there is|there are|is it possible)\b", "", text)
     if text.startswith(("and ", "what about ", "how about ")):
         return True
 
-    words = re.findall(r"\w+", text)
-    return any(word in FOLLOW_UP_WORDS for word in words)
+    words = re.findall(r"\w+|[^\w\s]", text)
+    for word, next_word in zip(words, words[1:] + [""]):
+        if word in FOLLOW_UP_WORDS:
+            return True
+        no_noun_follows = next_word in WORDS_THAT_ARE_NO_NOUN or next_word.endswith("ly")
+        if word in WORDS_BEFORE_NOUN and no_noun_follows:
+            return True
+
+    return False
 
 
 def _find_earlier_question(memory) -> str:
