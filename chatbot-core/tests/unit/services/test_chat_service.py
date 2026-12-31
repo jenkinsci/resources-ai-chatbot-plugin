@@ -15,6 +15,7 @@ from api.services.chat_service import (
     retrieve_context,
 )
 from api.config.loader import CONFIG
+from api.prompts.prompts import LOG_ANALYSIS_INSTRUCTION, SYSTEM_INSTRUCTION
 from api.tools.tools import TOOL_REGISTRY
 from api.tools.utils import get_default_tools_call
 
@@ -581,7 +582,7 @@ PASTED_LOG = "\n".join(
 def test_pasted_log_is_searched_with_generated_query(
     mock_get_session, mock_retrieve_context, mock_prompt_builder, mock_llm_provider, mocker
 ):
-    """A pasted log is searched with the short query; the prompt keeps the full paste."""
+    """A pasted log is searched with the short query; the prompt gets it as the log."""
     mock_get_session.return_value.chat_memory = mocker.MagicMock()
     mock_retrieve_context.return_value = "Context"
     mock_prompt_builder.return_value = "Built prompt"
@@ -591,7 +592,8 @@ def test_pasted_log_is_searched_with_generated_query(
 
     assert response.reply == "Answer"
     mock_retrieve_context.assert_called_once_with("NullPointerException BUILD FAILURE")
-    assert mock_prompt_builder.call_args[0][0] == PASTED_LOG
+    assert mock_prompt_builder.call_args[0][0] == chat_service.BUILD_LOG_QUESTION
+    assert mock_prompt_builder.call_args.kwargs["log_context"] == PASTED_LOG
     query_prompt = mock_llm_provider.generate.call_args_list[0].kwargs["prompt"]
     assert "step 0" not in query_prompt
     assert "NullPointerException" in query_prompt
@@ -690,7 +692,7 @@ def attach(content, filename="jenkins-build.log"):
 def test_attached_build_log_is_searched_with_generated_query(
     mock_get_session, mock_retrieve_context, mock_prompt_builder, mock_llm_provider, mocker
 ):
-    """An attached build log is searched like a pasted one; the prompt keeps message and file."""
+    """An attached build log is searched like a pasted one; the prompt keeps message and log."""
     mock_get_session.return_value.chat_memory = mocker.MagicMock()
     mock_retrieve_context.return_value = "Context"
     mock_prompt_builder.return_value = "Built prompt"
@@ -705,7 +707,72 @@ def test_attached_build_log_is_searched_with_generated_query(
     assert "NullPointerException" in query_prompt
     prompt_message, prompt_context = mock_prompt_builder.call_args[0][:2]
     assert prompt_message == ANALYZE_BUILD_MESSAGE
-    assert PASTED_LOG in prompt_context
+    assert PASTED_LOG not in prompt_context
+    assert mock_prompt_builder.call_args.kwargs["log_context"] == PASTED_LOG
+
+
+@pytest.mark.parametrize("case", [
+    (PASTED_LOG, None, True),
+    (f"Which plugin fails here?\n{PASTED_LOG}", None, True),
+    (ANALYZE_BUILD_MESSAGE, [attach(PASTED_LOG)], True),
+    (ANALYZE_BUILD_MESSAGE, [attach("stage('Build')", "deploy.groovy"), attach(PASTED_LOG)], True),
+    (ANALYZE_BUILD_MESSAGE, [attach(" \n")], False),
+    ("How do I add a stage?", None, False),
+    ("How do I add a stage?", [attach(PASTED_LOG, "deploy.groovy")], False),
+], ids=["pasted", "pasted with a question", "attached", "attached with another file",
+        "empty log", "question", "other file"])
+def test_build_log_gets_the_log_analysis_instruction(
+    mock_get_session, mock_retrieve_context, mock_llm_provider, case
+):
+    """The final prompt has the log once, with the instruction for logs, and drops nothing."""
+    message, files, is_log = case
+    chat_memory = MagicMock(messages=[])
+    mock_get_session.return_value.chat_memory = chat_memory
+    mock_retrieve_context.return_value = "Context"
+    mock_llm_provider.generate.return_value = "Answer"
+
+    get_chatbot_reply("session-id", message, files)
+
+    prompt = mock_llm_provider.generate.call_args.kwargs["prompt"]
+    assert (LOG_ANALYSIS_INSTRUCTION.strip() in prompt) == is_log
+    assert (SYSTEM_INSTRUCTION.strip() in prompt) != is_log
+    assert message.strip() in prompt
+    for file in files or []:
+        assert prompt.count(file.content.strip()) == 1 or not file.content.strip()
+    assert prompt.count("NullPointerException at Foo.bar") == (
+        1 if is_log or files and PASTED_LOG in files[0].content else 0)
+    assert chat_memory.add_user_message.call_args[0][0].startswith(message)
+
+
+@pytest.mark.parametrize("message, is_log", [
+    (PASTED_LOG, True),
+    ("How do I add a stage?", False),
+], ids=["pasted", "question"])
+def test_stream_gives_a_pasted_log_the_log_analysis_instruction(
+    mocker, mock_llm_provider, message, is_log
+):
+    """The streaming path uses the same instruction, and the history keeps the message."""
+    chat_memory = MagicMock(messages=[])
+    mocker.patch(
+        "api.services.chat_service.get_session_async",
+        new=mocker.AsyncMock(return_value=MagicMock(chat_memory=chat_memory)))
+    mocker.patch("api.services.chat_service.retrieve_context", return_value="Context")
+    mock_llm_provider.generate.return_value = "NullPointerException"
+    prompts = []
+
+    async def fake_stream(prompt, **_kwargs):
+        prompts.append(prompt)
+        yield "Answer"
+
+    mock_llm_provider.generate_stream = fake_stream
+
+    async def collect():
+        return [token async for token in get_chatbot_reply_stream("session-id", message)]
+
+    assert asyncio.run(collect()) == ["Answer"]
+    assert (LOG_ANALYSIS_INSTRUCTION.strip() in prompts[0]) == is_log
+    assert prompts[0].count(message) == 1
+    chat_memory.add_user_message.assert_called_once_with(message)
 
 
 @pytest.mark.parametrize(

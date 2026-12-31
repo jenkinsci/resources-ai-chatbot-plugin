@@ -36,7 +36,7 @@ The frontend waits briefly before showing a toast when the chatbot is closed. Wh
 5. Edit the excerpt or add a question when needed.
 6. Send the message to receive a diagnosis grounded in the selected error lines.
 
-The same API also supports a programmatic log-only request by providing `log_context` with an empty `message`.
+A build log pasted into the chat is diagnosed the same way, without the action.
 
 ---
 
@@ -123,13 +123,13 @@ For each error it keeps nearby lines before and after the match. If no error anc
 | Access tokens, AWS keys, GitHub tokens, API keys, and JWT-like values | Replaced with a typed redaction marker |
 | Private-key blocks, including truncated blocks | Replaced with `[REDACTED_PRIVATE_KEY]` |
 
-Sanitization is applied again before prompts and diagnostic payloads are logged. Editing the displayed excerpt triggers another preview request, so edited log text is redacted before it is sent as `log_context`.
+Sanitization is applied again before prompts and diagnostic payloads are logged. Editing the displayed excerpt triggers another preview request, so edited log text is redacted before it is sent.
 
 ---
 
 ## 5. Diagnosis Prompt Behavior
 
-When `log_context` is present, [`build_prompt()`](../../chatbot-core/api/prompts/prompt_builder.py) uses `LOG_ANALYSIS_INSTRUCTION` from [`chatbot-core/api/prompts/prompts.py`](../../chatbot-core/api/prompts/prompts.py).
+The log is attached as `jenkins-build.log`, or pasted into the message. `_split_build_log()` in [`chat_service.py`](../../chatbot-core/api/services/chat_service.py) separates it from the question and the other files, and passes it on as `log_context`, so the prompt contains it once. With a log, [`build_prompt()`](../../chatbot-core/api/prompts/prompt_builder.py) uses `LOG_ANALYSIS_INSTRUCTION` from [`chatbot-core/api/prompts/prompts.py`](../../chatbot-core/api/prompts/prompts.py).
 
 The instruction tells the model to:
 
@@ -149,7 +149,7 @@ The frontend removes the excerpt from the message, because it sends it as a file
 | [`frontend/src/utils/useContextObserver.ts`](../../frontend/src/utils/useContextObserver.ts) | Detects failed Jenkins console pages and schedules the analysis action. |
 | [`frontend/src/components/Chatbot.tsx`](../../frontend/src/components/Chatbot.tsx) | Reads console output, displays the prepared excerpt, handles edits, and sends diagnosis requests. |
 | [`frontend/src/api/chatbot.ts`](../../frontend/src/api/chatbot.ts) | Calls the log-preview and message endpoints. |
-| [`chatbot-core/api/routes/chatbot.py`](../../chatbot-core/api/routes/chatbot.py) | Exposes `/log-preview` and accepts `log_context` on chat requests. |
+| [`chatbot-core/api/routes/chatbot.py`](../../chatbot-core/api/routes/chatbot.py) | Exposes `/log-preview` and accepts the log as a file on `/message/upload`. |
 | [`chatbot-core/api/models/schemas.py`](../../chatbot-core/api/models/schemas.py) | Validates preview and chat request payloads. |
 | [`chatbot-core/api/services/chat_service.py`](../../chatbot-core/api/services/chat_service.py) | Prepares log context, builds the retrieval query, and creates the diagnosis prompt. |
 | [`chatbot-core/api/tools/log_parser.py`](../../chatbot-core/api/tools/log_parser.py) | Selects error windows and Jenkins failure footer lines. |
@@ -163,7 +163,7 @@ The frontend removes the excerpt from the message, because it sends it as a file
 - The analysis action appears only for failed Jenkins console pages and is delayed to avoid accidental repeats.
 - Empty logs return no excerpt. Logs without a recognized error return a bounded tail.
 - Multiple error windows are merged, and a trailing `Finished: FAILURE` line is retained when relevant.
-- Requests need a message or `log_context`; log-only requests use the default analysis message.
+- Requests need a message or a file. If the whole message is a pasted log, the default analysis message is used as the question.
 - Edited excerpts are previewed and sanitized again before they are sent.
 
 ---
