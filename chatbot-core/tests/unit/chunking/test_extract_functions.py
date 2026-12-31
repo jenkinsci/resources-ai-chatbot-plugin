@@ -119,3 +119,15 @@ def test_assign_code_blocks_to_chunks_no_placeholders(mocker):
     assert result[0]["chunk_text"] == chunks[0]
     assert result[0]["code_blocks"] == []
     logger.warning.assert_not_called()
+def test_extract_title_h2_fallback():
+    """When no h1 exists, an h2 heading should be used as the title."""
+    html = "<html><body><h2>Section Title</h2><p>content</p></body></html>"
+    soup = BeautifulSoup(html, "html.parser")
+    assert extract_title(soup) == "Section Title"
+
+
+def test_extract_title_h1_empty_h2_present():
+    """When h1 is empty/whitespace, fall through to h2."""
+    html = "<html><body><h1>   </h1><h2>Section Title</h2></body></html>"
+    soup = BeautifulSoup(html, "html.parser")
+    assert extract_title(soup) == "Section Title"

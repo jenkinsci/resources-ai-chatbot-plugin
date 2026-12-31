@@ -21,6 +21,9 @@ def extract_title(soup):
     h1 = soup.find("h1")
     if h1 and h1.get_text(strip=True):
         return h1.get_text(strip=True)
+    h2 = soup.find("h2")
+    if h2 and h2.get_text(strip=True):
+        return h2.get_text(strip=True)
     if soup.title:
         return soup.title.get_text(strip=True)
     return "Untitled"
