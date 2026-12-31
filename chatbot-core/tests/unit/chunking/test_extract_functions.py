@@ -75,6 +75,9 @@ def test_extract_code_blocks_keeps_whitespace_of_highlighted_code():
         '<p>As shown in <a href="#">Using SCM</a>, a <code>Jenkinsfile</code> is text.</p>',
         "As shown in Using SCM, a Jenkinsfile is text."
     ),
+    # A line break in the HTML source is shown as a space
+    ('<p>Use the\n<a href="#">Credentials</a> plugin.</p>', "Use the Credentials plugin."),
+    ("<p>Before</p><!-- language: groovy --><p>After</p>", "Before\nAfter"),
     ("<h2>Agents</h2><p>First</p><ul><li>One</li><li>Two</li></ul>", "Agents\nFirst\nOne\nTwo"),
     ("<table><tr><td>Name</td><td>Value</td></tr></table>", "Name\nValue"),
     ("<p>First<br/>Second</p>", "First\nSecond"),
