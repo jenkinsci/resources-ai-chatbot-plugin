@@ -2,7 +2,9 @@
 
 import json
 import hashlib
+import shlex
 from io import BytesIO
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 import pytest
@@ -13,6 +15,7 @@ from rag.graph.build_graph_artifacts import (
     load_update_center_triples,
     load_plugin_chunks,
     load_plugin_ids,
+    main,
     refresh_graph_if_stale,
     run_graph_build,
 )
@@ -410,3 +413,59 @@ def test_refresh_graph_rebuilds_missing_artifact(tmp_path):
 
     fetch.assert_called_once()
     build.assert_called_once()
+
+
+def graph_recipe_args() -> list[str]:
+    """
+    Read the build_graph_artifacts.py arguments from the Makefile recipe.
+
+    Returns:
+        list[str]: Literal arguments passed by run-data-graph-plugins.
+    """
+    makefile = Path(__file__).resolve().parents[5] / "Makefile"
+    text = makefile.read_text(encoding="utf-8").replace("\\\n", " ")
+    recipe = text.split("\nrun-data-graph-plugins:", 1)[1].split("\n\n", 1)[0]
+    command = recipe.split("build_graph_artifacts.py", 1)[1]
+    return shlex.split(command.split("&&", 1)[0])
+
+
+def test_make_graph_target_builds_without_existing_snapshot(tmp_path, monkeypatch):
+    """Verify the make recipe works on a checkout with no Update Center file."""
+    names_path = tmp_path / "plugin_names.json"
+    chunks_path = tmp_path / "chunks_plugin_docs.json"
+    graph_path = tmp_path / "plugin_graph.json"
+    names_path.write_text('["source-plugin"]', encoding="utf-8")
+    chunks_path.write_text(
+        json.dumps([build_chunk("source-plugin", "Some text.")]), encoding="utf-8"
+    )
+    snapshot = {
+        "plugins": {"source-plugin": {"dependencies": [{"name": "target-plugin"}]}}
+    }
+
+    monkeypatch.chdir(tmp_path)
+    # Keeps a recipe without --update-center-path from writing to the real data/raw.
+    monkeypatch.setattr(
+        "rag.graph.build_graph_artifacts.DEFAULT_UPDATE_CENTER_PATH",
+        tmp_path / "update-center.actual.json",
+    )
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "build_graph_artifacts.py",
+            *graph_recipe_args(),
+            "--plugin-names-path", str(names_path),
+            "--chunks-path", str(chunks_path),
+            "--graph-path", str(graph_path),
+            "--triples-path", str(tmp_path / "triples.jsonl"),
+            "--report-path", str(tmp_path / "extraction_report.json"),
+        ],
+    )
+    with patch(
+        "rag.graph.build_graph_artifacts.urlopen",
+        return_value=BytesIO(json.dumps(snapshot).encode()),
+    ):
+        main()
+
+    graph = load_graph(str(graph_path), Mock())
+    assert graph is not None
+    assert graph.has_edge("source-plugin", "target-plugin")
