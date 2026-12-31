@@ -71,6 +71,42 @@ describe("Input Component", () => {
     expect(mockSetInput).not.toHaveBeenCalled();
   });
 
+  it.each([
+    {
+      reason: "creating a chat",
+      input: "Hello",
+      creating: true,
+      composing: false,
+    },
+    {
+      reason: "composing text",
+      input: "Hello",
+      creating: false,
+      composing: true,
+    },
+    {
+      reason: "only whitespace is present",
+      input: "  ",
+      creating: false,
+      composing: false,
+    },
+  ])("ignores Enter while $reason", ({ input, creating, composing }) => {
+    render(
+      <Input
+        input={input}
+        setInput={mockSetInput}
+        onSend={mockOnSend}
+        isCreatingChat={creating}
+      />,
+    );
+    fireEvent.keyDown(screen.getByRole("textbox"), {
+      key: "Enter",
+      isComposing: composing,
+    });
+    expect(mockOnSend).not.toHaveBeenCalled();
+    expect(mockSetInput).not.toHaveBeenCalled();
+  });
+
   it("disables the send button when input is empty or whitespace", () => {
     const { rerender } = render(
       <Input input="" setInput={mockSetInput} onSend={mockOnSend} />,
