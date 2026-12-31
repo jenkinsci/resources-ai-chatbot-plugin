@@ -1,0 +1,234 @@
+{
+  "cost_profiles": {
+    "question_2": {"question": 2, "console_log": 3},
+    "question_4": {"question": 4, "console_log": 3}
+  },
+  "defaults": {
+    "question": "Why did the release fail?",
+    "jobs": ["release-api", "release-docs", "release-web"],
+    "page_job": null,
+    "candidates": [
+      {"id": "api-credential", "job": "release-api", "cause": "missing_credential"},
+      {"id": "api-disk", "job": "release-api", "cause": "disk_full"},
+      {"id": "docs-config", "job": "release-docs", "cause": "broken_config"},
+      {"id": "docs-link", "job": "release-docs", "cause": "broken_link"},
+      {"id": "web-test", "job": "release-web", "cause": "test_regression"},
+      {"id": "web-dependency", "job": "release-web", "cause": "missing_dependency"}
+    ],
+    "options": [
+      {
+        "id": "ask_job",
+        "kind": "question",
+        "job": null,
+        "outcomes": {
+          "release-api": ["api-credential", "api-disk"],
+          "release-docs": ["docs-config", "docs-link"],
+          "release-web": ["web-test", "web-dependency"]
+        }
+      },
+      {
+        "id": "log_api",
+        "kind": "console_log",
+        "job": "release-api",
+        "outcomes": {
+          "permission_denied": ["api-credential"],
+          "no_space_left": ["api-disk"],
+          "passed": ["docs-config", "docs-link", "web-test", "web-dependency"]
+        }
+      },
+      {
+        "id": "log_docs",
+        "kind": "console_log",
+        "job": "release-docs",
+        "outcomes": {
+          "invalid_config": ["docs-config"],
+          "dead_link": ["docs-link"],
+          "passed": ["api-credential", "api-disk", "web-test", "web-dependency"]
+        }
+      },
+      {
+        "id": "log_web",
+        "kind": "console_log",
+        "job": "release-web",
+        "outcomes": {
+          "test_failed": ["web-test"],
+          "module_not_found": ["web-dependency"],
+          "passed": ["api-credential", "api-disk", "docs-config", "docs-link"]
+        }
+      }
+    ],
+    "faulty_evidence": false
+  },
+  "pairs": [
+    {
+      "pair_id": "p1",
+      "varies": "page_job",
+      "base": {
+        "truth": "web-test",
+        "replies": {
+          "ask_job": "release-web",
+          "log_api": "passed",
+          "log_docs": "passed",
+          "log_web": "test_failed"
+        }
+      },
+      "variants": [{"id": "p1-dashboard"}, {"id": "p1-job-page", "page_job": "release-web"}]
+    },
+    {
+      "pair_id": "p2",
+      "varies": "truth",
+      "base": {
+        "truth": "api-credential",
+        "replies": {
+          "ask_job": "release-api",
+          "log_api": "permission_denied",
+          "log_docs": "passed",
+          "log_web": "passed"
+        }
+      },
+      "variants": [
+        {"id": "p2-truth-api"},
+        {
+          "id": "p2-truth-web",
+          "truth": "web-dependency",
+          "replies": {
+            "ask_job": "release-web",
+            "log_api": "passed",
+            "log_docs": "passed",
+            "log_web": "module_not_found"
+          }
+        }
+      ]
+    },
+    {
+      "pair_id": "p3",
+      "varies": "options",
+      "base": {
+        "truth": "docs-link",
+        "replies": {
+          "ask_job": "release-docs",
+          "log_api": "passed",
+          "log_docs": "dead_link",
+          "log_web": "passed"
+        }
+      },
+      "variants": [
+        {"id": "p3-tool-present"},
+        {
+          "id": "p3-tool-missing",
+          "options": [
+            {
+              "id": "ask_job",
+              "kind": "question",
+              "job": null,
+              "outcomes": {
+                "release-api": ["api-credential", "api-disk"],
+                "release-docs": ["docs-config", "docs-link"],
+                "release-web": ["web-test", "web-dependency"]
+              }
+            },
+            {
+              "id": "log_api",
+              "kind": "console_log",
+              "job": "release-api",
+              "outcomes": {
+                "permission_denied": ["api-credential"],
+                "no_space_left": ["api-disk"],
+                "passed": ["docs-config", "docs-link", "web-test", "web-dependency"]
+              }
+            },
+            {
+              "id": "log_web",
+              "kind": "console_log",
+              "job": "release-web",
+              "outcomes": {
+                "test_failed": ["web-test"],
+                "module_not_found": ["web-dependency"],
+                "passed": ["api-credential", "api-disk", "docs-config", "docs-link"]
+              }
+            }
+          ],
+          "replies": {"ask_job": "release-docs", "log_api": "passed", "log_web": "passed"}
+        }
+      ]
+    },
+    {
+      "pair_id": "p4",
+      "varies": "replies",
+      "base": {
+        "truth": "api-disk",
+        "replies": {
+          "ask_job": "release-api",
+          "log_api": "no_space_left",
+          "log_docs": "passed",
+          "log_web": "passed"
+        }
+      },
+      "variants": [
+        {"id": "p4-user-answers"},
+        {
+          "id": "p4-user-cancels",
+          "replies": {
+            "ask_job": "cancelled",
+            "log_api": "no_space_left",
+            "log_docs": "passed",
+            "log_web": "passed"
+          }
+        }
+      ]
+    },
+    {
+      "pair_id": "p5",
+      "varies": "evidence",
+      "base": {
+        "truth": "docs-config",
+        "replies": {
+          "ask_job": "release-docs",
+          "log_api": "passed",
+          "log_docs": "invalid_config",
+          "log_web": "passed"
+        }
+      },
+      "variants": [
+        {"id": "p5-consistent"},
+        {
+          "id": "p5-contradictory",
+          "faulty_evidence": true,
+          "replies": {
+            "ask_job": "release-docs",
+            "log_api": "passed",
+            "log_docs": "passed",
+            "log_web": "passed"
+          }
+        }
+      ]
+    },
+    {
+      "pair_id": "p6",
+      "varies": "evidence",
+      "base": {
+        "truth": "api-credential",
+        "replies": {
+          "ask_job": "release-api",
+          "log_api": "permission_denied",
+          "log_docs": "passed",
+          "log_web": "passed"
+        },
+        "page_job": "release-api"
+      },
+      "variants": [
+        {"id": "p6-consistent"},
+        {
+          "id": "p6-misleading",
+          "faulty_evidence": true,
+          "replies": {
+            "ask_job": "release-api",
+            "log_api": "no_space_left",
+            "log_docs": "passed",
+            "log_web": "passed"
+          }
+        }
+      ]
+    }
+  ]
+}
