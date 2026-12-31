@@ -5,6 +5,7 @@ import os
 from bs4 import BeautifulSoup
 from data.chunking.chunking_utils import(
     extract_code_blocks,
+    extract_text,
     extract_title,
     assign_code_blocks_to_chunks,
     save_chunks,
@@ -46,7 +47,7 @@ def process_page(url, html, text_splitter):
     title = extract_title(soup)
     code_blocks = extract_code_blocks(soup, "pre", PLACEHOLDER_TEMPLATE)
 
-    text = soup.get_text(separator="\n", strip=True)
+    text = extract_text(soup)
     # Validate that the placeholders are not removed if code blocks were extracted
     if code_blocks and PLACEHOLDER_TEMPLATE.format(0) not in text:
         logger.warning(

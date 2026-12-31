@@ -2,6 +2,7 @@
 
 from unittest.mock import Mock, patch
 from bs4 import BeautifulSoup
+from data.chunking.chunking_utils import get_text_splitter
 from data.chunking.extract_chunk_stack import (
     clean_html,
     process_thread,
@@ -89,3 +90,18 @@ def test_extract_chunks_aggregates_chunks(mock_get_splitter, mock_process_thread
     mock_get_splitter.assert_called_once_with(500, 100)
     assert mock_process_thread.call_count == 2
     assert result == ["chunk1a", "chunk1b", "chunk2a"]
+
+
+def test_process_thread_keeps_sentences_whole():
+    """Test that inline code and links do not split a sentence into lines."""
+    thread = {
+        "Question ID": 1,
+        "Question Body": '<p>How does <code>agent</code> work in a <a href="#">Pipeline</a>?</p>',
+        "Answer Body": "<p>It selects a node.</p>"
+    }
+
+    chunks = process_thread(thread, get_text_splitter(500, 100))
+
+    assert [chunk["chunk_text"] for chunk in chunks] == [
+        "How does [[CODE_BLOCK_0]] work in a Pipeline?\nIt selects a node."
+    ]

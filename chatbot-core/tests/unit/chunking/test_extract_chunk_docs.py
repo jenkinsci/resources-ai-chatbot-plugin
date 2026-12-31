@@ -1,6 +1,7 @@
 """Unit Tests for extract_chunk_docs module."""
 
 from unittest.mock import Mock, patch
+from data.chunking.chunking_utils import get_text_splitter
 from data.chunking.extract_chunk_docs import (
     process_page,
     extract_chunks
@@ -74,3 +75,19 @@ def test_extract_chunks_aggregates_chunks(mock_get_splitter, mock_process_page):
     mock_get_splitter.assert_called_once_with(500, 100)
     assert mock_process_page.call_count == 2
     assert result == ["chunk A1", "chunk A2", "chunk B1"]
+
+
+def test_process_page_keeps_class_names_and_sentences_whole():
+    """Test that a chunk has the text as it is shown on the page."""
+    html = (
+        '<div><h1>Extensions</h1>'
+        '<p><a href="#">Git</a>: hudson.<wbr/>plugins.<wbr/>git.<wbr/><strong>GitSCM</strong></p>'
+        '<p>Add it to a <code>Jenkinsfile</code>:</p><pre>checkout scm</pre></div>'
+    )
+
+    chunks = process_page("http://example.com", html, get_text_splitter(500, 100))
+
+    assert [chunk["chunk_text"] for chunk in chunks] == [
+        "Extensions\nGit: hudson.plugins.git.GitSCM\nAdd it to a Jenkinsfile:\n[[CODE_BLOCK_0]]"
+    ]
+    assert chunks[0]["code_blocks"] == ["checkout scm"]

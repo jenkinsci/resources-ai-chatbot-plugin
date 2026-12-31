@@ -5,6 +5,7 @@ import os
 from bs4 import BeautifulSoup
 from data.chunking.chunking_utils import (
     extract_code_blocks,
+    extract_text,
     assign_code_blocks_to_chunks,
     save_chunks,
     read_json_file,
@@ -73,7 +74,7 @@ def process_thread(thread, text_splitter):
 
     code_blocks = extract_code_blocks(soup, "code", PLACEHOLDER_TEMPLATE)
 
-    full_text = soup.get_text(separator="\n", strip=True)
+    full_text = extract_text(soup)
 
     chunks = text_splitter.split_text(full_text)
     processed_chunks = assign_code_blocks_to_chunks(
