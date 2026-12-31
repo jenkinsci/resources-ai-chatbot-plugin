@@ -62,6 +62,13 @@ WORDS_THAT_ARE_NO_NOUN = {
     "", ".", ",", "?", "!", "in", "on", "for", "from", "with", "without",
     "is", "are", "and", "or", "if", "when", "again", "instead", "too",
 }
+# These neither point back nor name a topic, like in "What happens if it fails?"
+EMPTY_PHRASES = re.compile(
+    r"\b(?:is there|are there|there is|there are|is it possible|what happens"
+    r"|what (?:can|should|do) i do|how (?:can|do) i (?:check|know|see|tell|test))\b")
+# Starts a new part of a message: "My agent is offline, how do I reconnect it?"
+NEW_PART = re.compile(
+    r"[,.;:?!]\s|\b(?:and|then|when|if|after|before|while|once|until|unless|so|but|because)\b")
 MAX_QUESTION_CHARS = 500
 
 def _sanitize_log_payload(payload: object) -> str:
@@ -704,12 +711,14 @@ def _is_follow_up(message: str) -> bool:
     if len(message) > MAX_QUESTION_CHARS:
         return False
 
-    text = message.lower()
-    text = re.sub(r"\b(is there|are there|there is|there are|is it possible)\b", "", text)
+    text = EMPTY_PHRASES.sub("", message.lower())
     if text.startswith(("and ", "what about ", "how about ")):
         return True
 
-    words = re.findall(r"\w+|[^\w\s]", text)
+    # Only the first part counts, because "it" in a later part mostly means something
+    # from the same message. Short starts like "Ok," are skipped.
+    parts = [part for part in NEW_PART.split(text) if len(part.split()) > 1]
+    words = re.findall(r"\w+|[^\w\s]", parts[0] if parts else text)
     for word, next_word in zip(words, words[1:] + [""]):
         if word in FOLLOW_UP_WORDS:
             return True
