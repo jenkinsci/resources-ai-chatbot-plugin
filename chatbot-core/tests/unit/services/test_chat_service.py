@@ -860,7 +860,7 @@ def test_get_chatbot_reply_with_llama_cpp_failure_skips_memory(mocker, monkeypat
             response = get_chatbot_reply("session-id", "How does Jenkins work?")
         assert not provider.lock.locked()
 
-    assert response.reply == FALLBACK_REPLY
+    assert response.reply == "Sorry, something went wrong during generation."
     mock_chat_memory.add_user_message.assert_not_called()
     mock_chat_memory.add_ai_message.assert_not_called()
 
@@ -889,6 +889,6 @@ def test_get_chatbot_reply_stream_with_llama_cpp_mid_failure_skips_memory(mocker
         tokens = asyncio.run(collect())
         assert not provider.lock.locked()
 
-    assert tokens == ["Partial ", FALLBACK_REPLY]
+    assert tokens == ["Partial ", "Sorry, an unexpected error occurred."]
     mock_chat_memory.add_user_message.assert_not_called()
     mock_chat_memory.add_ai_message.assert_not_called()

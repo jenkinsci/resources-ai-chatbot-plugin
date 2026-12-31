@@ -42,11 +42,26 @@ def test_generate_invalid_model_config(mock_llama_class):
 
 @patch("api.models.llama_cpp_provider.Llama")
 def test_generate_generic_exception(mock_llama_class):
-    """Test that generate propagates unexpected model errors."""
+    """Test that generate returns fallback message on runtime error."""
     mock_instance = MagicMock()
     mock_instance.side_effect = RuntimeError("Exc")
     mock_llama_class.return_value = mock_instance
 
     provider = LlamaCppProvider()
-    with pytest.raises(RuntimeError, match="Exc"):
-        provider.generate("Prompt", max_tokens=10)
+    result = provider.generate("Prompt", max_tokens=10)
+
+    assert "Sorry, something went wrong during generation." in result
+
+
+@patch("api.models.llama_cpp_provider.Llama")
+def test_generate_with_status_handles_expected_failures_gracefully(mock_llama_class):
+    """generate_with_status returns (fallback, False) instead of raising."""
+    mock_instance = MagicMock()
+    mock_instance.side_effect = ValueError("Invalid path")
+    mock_llama_class.return_value = mock_instance
+
+    provider = LlamaCppProvider()
+    reply, ok = provider.generate_with_status("Prompt", max_tokens=10)
+
+    assert not ok
+    assert "LLM model could not be initialized" in reply

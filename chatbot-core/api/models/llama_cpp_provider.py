@@ -46,6 +46,9 @@ _BUSY_MESSAGE = (
     "The local model is busy: the request holding it looks stuck "
     "(see lock_timeout_seconds and first_token_timeout_seconds)."
 )
+_UNAVAILABLE_MESSAGE = (
+    "LLM is not available. Please install llama-cpp-python and configure a model."
+)
 _WORKER_STOPPED_MESSAGE = "The LLM stream worker stopped before the stream ended."
 _CLOSED_MESSAGE = "The LLM provider is closed."
 _DEFAULT_LOCK_TIMEOUT_SECONDS = 300
@@ -177,7 +180,7 @@ def _timeout_setting(name: str, default: float) -> float:
     return value
 
 
-class LlamaCppProvider(LLMProvider if LLAMA_CPP_AVAILABLE else object):
+class LlamaCppProvider(LLMProvider):
     """
     LLMProvider implementation for local llama.cpp models,
     or a safe fallback if llama-cpp is unavailable.
@@ -230,6 +233,20 @@ class LlamaCppProvider(LLMProvider if LLAMA_CPP_AVAILABLE else object):
         self._closed = True
         self._stream_executor.shutdown(wait=False, cancel_futures=True)
 
+    def _collect_tokens(self, prompt: str, max_tokens: int) -> str:
+        # Streamed so every token counts as progress for the lock, and a
+        # long but healthy call is never mistaken for a stuck one.
+        parts = []
+        for chunk in self.llm(
+            prompt=prompt,
+            max_tokens=max_tokens,
+            echo=False,
+            stream=True,
+        ):
+            self.lock.touch()
+            parts.append(_chunk_text(chunk) or "")
+        return "".join(parts).strip()
+
     def generate(self, prompt: str, max_tokens: int) -> str:
         if not LLAMA_CPP_AVAILABLE:
             raise ImportError(
@@ -241,18 +258,7 @@ class LlamaCppProvider(LLMProvider if LLAMA_CPP_AVAILABLE else object):
             logger.error(_BUSY_MESSAGE)
             raise RuntimeError(_BUSY_MESSAGE)
         try:
-            # Streamed so every token counts as progress for the lock, and a
-            # long but healthy call is never mistaken for a stuck one.
-            parts = []
-            for chunk in self.llm(
-                prompt=prompt,
-                max_tokens=max_tokens,
-                echo=False,
-                stream=True,
-            ):
-                self.lock.touch()
-                parts.append(_chunk_text(chunk) or "")
-            return "".join(parts).strip()
+            return self._collect_tokens(prompt, max_tokens)
 
         except ValueError as exc:
             logger.error("Invalid model configuration: %s", exc)
@@ -261,12 +267,35 @@ class LlamaCppProvider(LLMProvider if LLAMA_CPP_AVAILABLE else object):
                 "Check the model path."
             ) from exc
 
-        except Exception as exc:  # pylint: disable=broad-exception-caught
+        except (RuntimeError, OSError) as exc:
             logger.error(
                 "Unexpected error during LLM generation: %s",
                 exc,
             )
-            raise
+            return "Sorry, something went wrong during generation."
+
+        finally:
+            self.lock.release()
+
+    def generate_with_status(self, prompt: str, max_tokens: int) -> tuple[str, bool]:
+        """Generate a response and report success without raising on expected failures."""
+        if not LLAMA_CPP_AVAILABLE:
+            logger.warning("llama-cpp-python is not installed. LlamaCppProvider is unavailable.")
+            return _UNAVAILABLE_MESSAGE, False
+
+        if not self._acquire_model():
+            logger.error(_BUSY_MESSAGE)
+            return "Sorry, I'm having trouble generating a response right now.", False
+        try:
+            return self._collect_tokens(prompt, max_tokens), True
+
+        except ValueError as exc:
+            logger.error("Invalid model configuration: %s", exc)
+            return "LLM model could not be initialized. Check the model path.", False
+
+        except (RuntimeError, OSError) as exc:
+            logger.error("Unexpected error during LLM generation: %s", exc)
+            return "Sorry, something went wrong during generation.", False
 
         finally:
             self.lock.release()
@@ -277,15 +306,64 @@ class LlamaCppProvider(LLMProvider if LLAMA_CPP_AVAILABLE else object):
         """
         Generate a streaming response from llama.cpp.
 
+        Retained for backward-compatible ``AsyncGenerator[str, None]`` callers:
+        yields fallback text on operational errors and raises ``RuntimeError`` if
+        the lock stays busy. Callers that need to distinguish failures from normal
+        tokens should use ``generate_stream_with_status()``.
+
         Args:
             prompt: Input prompt for the model
             max_tokens: Maximum tokens to generate
         """
-        if not LLAMA_CPP_AVAILABLE:
-            raise ImportError(
-                "llama-cpp-python is not installed. "
-                "LlamaCppProvider is unavailable."
+        async for token, _ok in self._stream_with_status(
+            prompt, max_tokens, raise_on_busy=True
+        ):
+            yield token
+
+    async def generate_stream_with_status(
+        self, prompt: str, max_tokens: int
+    ) -> AsyncGenerator[tuple[str, bool], None]:
+        """Stream tokens paired with success status without raising on expected failures."""
+        async for token, ok in self._stream_with_status(
+            prompt, max_tokens, raise_on_busy=False
+        ):
+            yield token, ok
+
+    def _stream_error_message(self, item: object, prompt: str) -> Optional[str]:
+        """Map an expected stream error sentinel/exception to a fallback string."""
+        if item is _WORKER_DONE:
+            logger.error(_WORKER_STOPPED_MESSAGE)
+            return "Sorry, an unexpected error occurred."
+        if isinstance(item, ValueError):
+            logger.error("Invalid model configuration: %s", item)
+            return "LLM model could not be initialized. Check the model path."
+        if isinstance(item, (RuntimeError, OSError)):
+            logger.error(
+                "Unexpected error during LLM streaming. Prompt preview: %s...",
+                prompt[:100],
+                exc_info=item,
             )
+            return "Sorry, an unexpected error occurred."
+        if isinstance(item, Exception):
+            logger.error(
+                "Unexpected error during LLM streaming. Prompt preview: %s...",
+                prompt[:100],
+                exc_info=item,
+            )
+            return "Sorry, an unexpected error occurred."
+        return None
+
+    async def _stream_with_status(
+        self, prompt: str, max_tokens: int, *, raise_on_busy: bool
+    ) -> AsyncGenerator[tuple[str, bool], None]:
+        if not LLAMA_CPP_AVAILABLE:
+            logger.warning("llama-cpp-python is not installed. LlamaCppProvider is unavailable.")
+            yield (
+                _UNAVAILABLE_MESSAGE
+                if not raise_on_busy
+                else "[llama-cpp-python is not installed. No LLM streaming available.]"
+            ), False
+            return
 
         loop = asyncio.get_running_loop()
         chunks: asyncio.Queue = asyncio.Queue()
@@ -315,30 +393,25 @@ class LlamaCppProvider(LLMProvider if LLAMA_CPP_AVAILABLE else object):
                 item = await chunks.get()
                 if item is _STREAM_END:
                     break
-                if item is _WORKER_DONE:
-                    raise RuntimeError(_WORKER_STOPPED_MESSAGE)
-                if isinstance(item, Exception):
-                    raise item
+                if (error_msg := self._stream_error_message(item, prompt)) is not None:
+                    yield error_msg, False
+                    return
 
                 text = _chunk_text(item)
                 if text is not None:
-                    yield text
+                    yield text, True
 
         except ValueError as exc:
             logger.error("Invalid model configuration: %s", exc)
-            raise RuntimeError(
-                "LLM model could not be initialized. "
-                "Check the model path."
-            ) from exc
+            yield "LLM model could not be initialized. Check the model path.", False
 
-        except Exception:  # pylint: disable=broad-exception-caught
+        except (RuntimeError, OSError) as exc:
             logger.error(
-                "Unexpected error during LLM streaming. "
-                "Prompt preview: %s...",
+                "Unexpected error during LLM streaming. Prompt preview: %s...",
                 prompt[:100],
-                exc_info=True,
+                exc_info=exc,
             )
-            raise
+            yield "Sorry, an unexpected error occurred.", False
 
         finally:
             # The worker stops after the chunk it is on, then closes the
@@ -349,7 +422,9 @@ class LlamaCppProvider(LLMProvider if LLAMA_CPP_AVAILABLE else object):
 
         if busy:
             logger.error(_BUSY_MESSAGE)
-            raise RuntimeError(_BUSY_MESSAGE)
+            if raise_on_busy:
+                raise RuntimeError(_BUSY_MESSAGE)
+            yield "Sorry, I'm having trouble generating a response right now.", False
 
     async def _wait_until_started(self, chunks: asyncio.Queue) -> bool:
         # The job may sit behind an earlier stream on the worker. Give up only
