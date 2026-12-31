@@ -127,6 +127,11 @@ def test_redacts_unknown_label_below_a_secret_name(raw, expected):
         ("password: ${X}${Y}hunter2", "password: [REDACTED]"),
         ("password: ${x, y}hunter2", "password: [REDACTED]"),
         ("password: ${x.find{a, hunter2}", "password: [REDACTED]"),
+        ("password: ${X:-${Y}}hunter2", "password: [REDACTED]"),
+        ("password: ${X:-${Y:-${Z}}}hunter2", "password: [REDACTED]"),
+        ("password: ${X:-${Y}, hunter2}", "password: [REDACTED]"),
+        ("password: a${X:-${Y}}hunter2", "password: [REDACTED]"),
+        ("{password: ${X:-${Y}}}", "{password: [REDACTED]}"),
         ("{password: ${X}, status: failed}", "{password: [REDACTED], status: failed}"),
     ],
 )
