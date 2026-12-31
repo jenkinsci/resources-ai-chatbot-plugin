@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from api.models.litellm import LiteLLMProvider
+from api.models.llm_provider import INCOMPLETE_STREAM
 
 
 def test_provider_rejects_missing_model():
@@ -96,23 +97,27 @@ def test_generate_stream_yields_content(monkeypatch):
     assert _collect_stream(monkeypatch, chunks) == ["one", " two"]
 
 
-def test_generate_stream_raises_when_stream_is_cut(monkeypatch):
-    """A stream that ends without a finish_reason is reported as a failure."""
+def test_generate_stream_marks_cut_stream_incomplete(monkeypatch):
+    """A stream cut before its finish_reason ends with the incomplete marker."""
     chunks = [
         _content_chunk("Partial"),
         _content_chunk(" answer"),
     ]
 
-    with pytest.raises(RuntimeError, match="without a finish_reason"):
-        _collect_stream(monkeypatch, chunks)
+    tokens = _collect_stream(monkeypatch, chunks)
+
+    assert tokens[:-1] == ["Partial", " answer"]
+    assert tokens[-1] is INCOMPLETE_STREAM
 
 
-def test_generate_stream_raises_when_token_limit_is_reached(monkeypatch):
+def test_generate_stream_marks_token_limit_incomplete(monkeypatch):
     """A stream that ends with finish_reason "length" is cut off as well."""
     chunks = [
         _content_chunk("Partial"),
         _content_chunk(" answer", finish_reason="length"),
     ]
 
-    with pytest.raises(RuntimeError, match="'length'"):
-        _collect_stream(monkeypatch, chunks)
+    tokens = _collect_stream(monkeypatch, chunks)
+
+    assert tokens[:-1] == ["Partial", " answer"]
+    assert tokens[-1] is INCOMPLETE_STREAM

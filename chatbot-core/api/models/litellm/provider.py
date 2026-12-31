@@ -5,7 +5,10 @@ from typing import Any
 
 from litellm import acompletion, completion
 
-from api.models.llm_provider import LLMProvider
+from api.models.llm_provider import LLMProvider, INCOMPLETE_STREAM
+from utils import LoggerFactory
+
+logger = LoggerFactory.instance().get_logger("api")
 
 
 class LiteLLMProvider(LLMProvider):
@@ -57,10 +60,12 @@ class LiteLLMProvider(LLMProvider):
     ) -> AsyncGenerator[str, None]:
         """Generate a response token-by-token through LiteLLM.
 
-        Raises:
-            RuntimeError: If the stream ends without a finish_reason, i.e. it
-                was cut before the model completed its reply, or with the
-                finish_reason "length", i.e. it was cut off by the token limit.
+        If the stream ends without a finish_reason (cut before the model
+        completed its reply) or with the finish_reason "length" (cut off by the
+        token limit), the reply is incomplete: the tokens that arrived are
+        yielded and then ``INCOMPLETE_STREAM`` is yielded as the final item, so
+        the caller can avoid saving a partial reply. This is a normal outcome,
+        not an error, so nothing is raised.
         """
         response = await acompletion(
             **self._request_kwargs(prompt, max_tokens),
@@ -88,4 +93,8 @@ class LiteLLMProvider(LLMProvider):
                 if finish_reason is None
                 else f"with finish_reason {finish_reason!r}"
             )
-            raise RuntimeError(f"model stream ended {reason}, reply is incomplete")
+            # The reply was cut off. Don't raise inside the generator; signal it
+            # gracefully with the sentinel so the caller streams what arrived
+            # but skips persisting the partial reply.
+            logger.warning("Model stream ended %s, reply is incomplete", reason)
+            yield INCOMPLETE_STREAM
