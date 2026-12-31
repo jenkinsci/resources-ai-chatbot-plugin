@@ -437,7 +437,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--update-center-path",
         type=Path,
-        help="Optional local update-center.actual.json to merge into the graph.",
+        help=(
+            "Optional local update-center.actual.json to merge into the graph. "
+            "The default data/raw file is downloaded if it is missing."
+        ),
     )
     parser.add_argument(
         "--refresh-update-center",
@@ -447,7 +450,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--update-center-url",
         default=DEFAULT_UPDATE_CENTER_URL,
-        help="Update Center URL used with --refresh-update-center.",
+        help="Update Center URL used when a snapshot is downloaded.",
     )
     parser.add_argument(
         "--graph-path",
@@ -484,7 +487,13 @@ def main() -> None:
     )
 
     update_center_path = args.update_center_path
-    if args.refresh_update_center:
+    # Only the default file is downloaded when missing, so a mistyped path still fails.
+    default_snapshot_missing = (
+        update_center_path is not None
+        and update_center_path.resolve() == DEFAULT_UPDATE_CENTER_PATH.resolve()
+        and not update_center_path.exists()
+    )
+    if args.refresh_update_center or default_snapshot_missing:
         update_center_path = update_center_path or DEFAULT_UPDATE_CENTER_PATH
         checksum = fetch_update_center_snapshot(
             update_center_path,

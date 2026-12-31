@@ -429,43 +429,77 @@ def graph_recipe_args() -> list[str]:
     return shlex.split(command.split("&&", 1)[0])
 
 
-def test_make_graph_target_builds_without_existing_snapshot(tmp_path, monkeypatch):
-    """Verify the make recipe works on a checkout with no Update Center file."""
+def run_graph_recipe(tmp_path, monkeypatch, update_center_args: list[str]) -> Mock:
+    """
+    Run main() in tmp_path with one plugin and a mocked Update Center download.
+
+    Returns:
+        Mock: The mocked urlopen, which serves a snapshot depending on "downloaded".
+    """
     names_path = tmp_path / "plugin_names.json"
     chunks_path = tmp_path / "chunks_plugin_docs.json"
-    graph_path = tmp_path / "plugin_graph.json"
     names_path.write_text('["source-plugin"]', encoding="utf-8")
     chunks_path.write_text(
         json.dumps([build_chunk("source-plugin", "Some text.")]), encoding="utf-8"
     )
-    snapshot = {
-        "plugins": {"source-plugin": {"dependencies": [{"name": "target-plugin"}]}}
-    }
 
     monkeypatch.chdir(tmp_path)
-    # Keeps a recipe without --update-center-path from writing to the real data/raw.
     monkeypatch.setattr(
         "rag.graph.build_graph_artifacts.DEFAULT_UPDATE_CENTER_PATH",
-        tmp_path / "update-center.actual.json",
+        tmp_path / "data" / "raw" / "update-center.actual.json",
     )
     monkeypatch.setattr(
         "sys.argv",
         [
             "build_graph_artifacts.py",
-            *graph_recipe_args(),
+            *update_center_args,
             "--plugin-names-path", str(names_path),
             "--chunks-path", str(chunks_path),
-            "--graph-path", str(graph_path),
+            "--graph-path", str(tmp_path / "plugin_graph.json"),
             "--triples-path", str(tmp_path / "triples.jsonl"),
             "--report-path", str(tmp_path / "extraction_report.json"),
         ],
     )
     with patch(
         "rag.graph.build_graph_artifacts.urlopen",
-        return_value=BytesIO(json.dumps(snapshot).encode()),
-    ):
+        return_value=BytesIO(snapshot_with_dependency("downloaded").encode()),
+    ) as download:
         main()
+    return download
 
-    graph = load_graph(str(graph_path), Mock())
+
+def snapshot_with_dependency(name: str) -> str:
+    """Return an Update Center snapshot where source-plugin depends on name."""
+    return json.dumps({"plugins": {"source-plugin": {"dependencies": [{"name": name}]}}})
+
+
+def test_make_graph_target_downloads_missing_snapshot(tmp_path, monkeypatch):
+    """Verify the make recipe works on a checkout with no Update Center file."""
+    download = run_graph_recipe(tmp_path, monkeypatch, graph_recipe_args())
+
+    download.assert_called_once()
+    graph = load_graph(str(tmp_path / "plugin_graph.json"), Mock())
     assert graph is not None
-    assert graph.has_edge("source-plugin", "target-plugin")
+    assert graph.has_edge("source-plugin", "downloaded")
+
+
+def test_make_graph_target_reuses_existing_snapshot(tmp_path, monkeypatch):
+    """Verify the make recipe does not download over an existing file."""
+    snapshot_path = tmp_path / "data" / "raw" / "update-center.actual.json"
+    snapshot_path.parent.mkdir(parents=True)
+    snapshot_path.write_text(snapshot_with_dependency("existing"), encoding="utf-8")
+
+    download = run_graph_recipe(tmp_path, monkeypatch, graph_recipe_args())
+
+    download.assert_not_called()
+    graph = load_graph(str(tmp_path / "plugin_graph.json"), Mock())
+    assert graph is not None
+    assert graph.has_edge("source-plugin", "existing")
+
+
+def test_missing_custom_snapshot_path_is_not_downloaded(tmp_path, monkeypatch):
+    """Verify a mistyped --update-center-path fails instead of downloading."""
+    with pytest.raises(FileNotFoundError):
+        run_graph_recipe(tmp_path, monkeypatch, ["--update-center-path", "typo.json"])
+
+    assert not (tmp_path / "typo.json").exists()
