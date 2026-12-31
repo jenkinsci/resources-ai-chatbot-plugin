@@ -6,6 +6,12 @@ The chatbot UI is built using the following technologies:
 - **Language**: _TypeScript_
 - **Build Tool**: _Vite_
 
+The welcome screen uses [Jenkins artwork](https://www.jenkins.io/artwork/) from the
+[User Guide AI Chatbot plugin](https://github.com/jenkinsci/user-guide-ai-chatbot-plugin)
+under the [CC BY-SA 3.0 license](https://creativecommons.org/licenses/by-sa/3.0/).
+The launcher and drawer controls use [Material Design icons](https://github.com/google/material-design-icons)
+under the [Apache 2.0 license](https://www.apache.org/licenses/LICENSE-2.0).
+
 ## Directory Structure (`/frontend`)
 
 - `frontend/`
