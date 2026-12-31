@@ -95,7 +95,7 @@ def load_graph_runtime_context(
         if graph is None:
             return None
 
-        plugin_lookup = load_query_plugin_lookup(plugin_names_path)
+        plugin_lookup = load_query_plugin_lookup(plugin_names_path, graph=graph)
         chunks = load_graph_context_chunks(chunks_path)
         runtime_context = GraphRuntimeContext(
             graph=graph,
