@@ -21,7 +21,10 @@ AVG_CHARS_PER_WORD_HEURISTIC = 7  # Heuristic for calculating text chunks from c
 
 def link_ratio(content):
     """
-    Computes the ratio of <a> tags to visible text chunks (roughly per word).
+    Computes the ratio of links to visible text chunks (roughly per word).
+
+    Only links that lead away from the page are counted. Anchors without an
+    href and "#section" links do not make a page an index page.
 
     Parameters:
     - content (str): Raw HTML content.
@@ -30,7 +33,7 @@ def link_ratio(content):
     - float: Ratio of links to visible text size.
     """
     soup = BeautifulSoup(content, "html.parser")
-    links = soup.find_all("a")
+    links = [a for a in soup.find_all("a", href=True) if not a["href"].startswith("#")]
     text = soup.get_text(separator=" ", strip=True)
     text_length = max(len(text), 1)
     chunks = max(text_length / AVG_CHARS_PER_WORD_HEURISTIC, 1)

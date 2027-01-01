@@ -23,8 +23,12 @@ from api.prompts.prompts import (
 
 from api.services.cancellation import is_cancelled
 from api.services.memory import get_session, get_session_async
-from api.services.file_service import format_file_context
-from api.tools.log_parser import extract_relevant_log_lines, is_pasted_build_log
+from api.services.file_service import MAX_TEXT_CONTENT_LENGTH, format_file_context
+from api.tools.log_parser import (
+    extract_relevant_log_lines,
+    is_pasted_build_log,
+    shorten_log,
+)
 from api.tools.sanitizer import sanitize_logs
 from api.tools.tools import TOOL_REGISTRY
 from api.tools.utils import (
@@ -81,6 +85,8 @@ def prepare_log_context(log_text: str) -> str:
         return ""
 
     relevant_log = extract_relevant_log_lines(log_text)
+    if len(relevant_log) > MAX_TEXT_CONTENT_LENGTH:
+        relevant_log = shorten_log(log_text, MAX_TEXT_CONTENT_LENGTH)
     sanitized_log = sanitize_logs(relevant_log)
     logger.info(
         "Prepared build log context: raw=%d chars, sanitized excerpt=%d chars",

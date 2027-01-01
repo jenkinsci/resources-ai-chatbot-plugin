@@ -338,6 +338,7 @@ def _check_post(tokens: list[_Token], result: PipelineValidationResult) -> bool:
         found = True
         if all(_is_separator(token) for token in conditions):
             result.errors.append("A post block requires at least one condition with a body.")
+        seen = set()
         index = 0
         while index < len(conditions):
             condition = conditions[index]
@@ -355,6 +356,10 @@ def _check_post(tokens: list[_Token], result: PipelineValidationResult) -> bool:
                 result.errors.append(f"Expected a body for post-condition '{name}'.")
                 continue
             index += 1
+            if name in seen:
+                result.errors.append(f"Duplicate post-condition '{name}'.")
+                continue
+            seen.add(name)
             if name not in POST_CONDITIONS:
                 supported = ", ".join(sorted(POST_CONDITIONS))
                 result.warnings.append(
