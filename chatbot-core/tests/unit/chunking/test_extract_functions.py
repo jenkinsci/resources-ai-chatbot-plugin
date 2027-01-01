@@ -131,3 +131,15 @@ def test_extract_title_h1_empty_h2_present():
     html = "<html><body><h1>   </h1><h2>Section Title</h2></body></html>"
     soup = BeautifulSoup(html, "html.parser")
     assert extract_title(soup) == "Section Title"
+def test_extract_title_title_and_h2_present():
+    """When both <title> and <h2> exist, <title> takes priority."""
+    html = "<html><head><title>Page Title</title></head><body><h2>Section Title</h2></body></html>"
+    soup = BeautifulSoup(html, "html.parser")
+    assert extract_title(soup) == "Page Title"
+
+
+def test_extract_title_empty_title_falls_to_h2():
+    """When <title> is empty, fall through to <h2> instead of returning empty string."""
+    html = "<html><head><title></title></head><body><h2>Section Title</h2></body></html>"
+    soup = BeautifulSoup(html, "html.parser")
+    assert extract_title(soup) == "Section Title"

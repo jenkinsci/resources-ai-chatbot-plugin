@@ -9,9 +9,9 @@ def extract_title(soup):
 
     Priority:
     1. <h1> element if present
-    2. <title> tag as fallback
-    3. Returns "Untitled" if neither is found
-
+    2. <title> tag as fallback (if non-empty)
+    3. <h2> element if present
+    4. Returns "Untitled" if none found
     Args:
         soup (BeautifulSoup): Parsed HTML document.
 
@@ -21,11 +21,11 @@ def extract_title(soup):
     h1 = soup.find("h1")
     if h1 and h1.get_text(strip=True):
         return h1.get_text(strip=True)
+    if soup.title and soup.title.get_text(strip=True):
+        return soup.title.get_text(strip=True)
     h2 = soup.find("h2")
     if h2 and h2.get_text(strip=True):
         return h2.get_text(strip=True)
-    if soup.title:
-        return soup.title.get_text(strip=True)
     return "Untitled"
 
 def extract_code_blocks(soup, tag, placeholder_template):
