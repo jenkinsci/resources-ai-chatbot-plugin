@@ -37,7 +37,7 @@ This script performs a final filtering pass on the preprocessed Jenkins document
 After the HTML content is cleaned by `preprocess_docs.py`, this script removes:
 
 - Pages with **fewer than 300 visible characters** (e.g. stubs, placeholders)
-- Pages with a **high link-to-text ratio** (indicating index pages or link hubs)
+- Pages with a **high link-to-text ratio** (indicating index pages or link hubs). Links within the same page are not counted.
 
 Pages with `/extensions` in the URL are excluded from filtering and always retained.
 

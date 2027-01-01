@@ -107,3 +107,34 @@ def test_get_relevant_documents_success(mocker):
 
     assert data == [{"id": "doc1"}]
     assert scores == [0.99]
+
+
+def test_get_relevant_documents_filters_by_threshold(mocker):
+    """Test that only results within the semantic threshold are returned."""
+    mocker.patch.dict(retrieve.CONFIG["retrieval"], {"semantic_threshold": 1.5})
+    mocker.patch(
+        "rag.retriever.retrieve.load_vector_index",
+        return_value=(mocker.Mock(), [{"id": "doc"}])
+    )
+    mocker.patch(
+        "rag.retriever.retrieve.embed_documents",
+        return_value=[[0.1, 0.2]]
+    )
+    mocker.patch(
+        "rag.retriever.retrieve.search_index",
+        return_value=(
+            [{"id": "below"}, {"id": "equal"}, {"id": "above"}],
+            [0.5, 1.5, 1.6]
+        )
+    )
+
+    data, scores = retrieve.get_relevant_documents(
+        query="some valid query",
+        model=mocker.Mock(),
+        logger=mocker.Mock(),
+        source_name="plugins",
+        top_k=3
+    )
+
+    assert data == [{"id": "below"}, {"id": "equal"}]
+    assert scores == [0.5, 1.5]

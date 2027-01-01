@@ -21,6 +21,7 @@ export interface Message {
   /** Unique identifier for the message (UUID) */
   id: string;
   sender: Sender;
+  createdAt?: string;
   text: string;
   /** Optional file attachments */
   files?: FileAttachment[];
