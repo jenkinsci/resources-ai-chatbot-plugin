@@ -129,10 +129,12 @@ def test_parse_graph_query_keeps_multi_entity_roles_unassigned():
         "Which plugin doesn't require Git?",
         "Which plugins don\u2019t depend on Git?",
         "Which plugins cannot depend on Git?",
+        "Which plugins no longer depend on Git?",
+        "Does Blue Ocean NO  LONGER depend on Git?",
     ],
 )
 def test_parse_graph_query_abstains_on_negated_query(query):
-    """Verify contractions and "cannot" are treated as negation."""
+    """Verify negated queries do not produce positive relationship plans."""
     assert parse_graph_query(query, PLUGIN_LOOKUP) is None
 
 
