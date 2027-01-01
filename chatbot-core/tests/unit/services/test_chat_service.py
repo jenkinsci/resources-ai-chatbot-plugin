@@ -277,7 +277,7 @@ def test_get_chatbot_reply_stream_does_not_block_event_loop(mocker, mock_llm_pro
 def test_retrieve_context_with_placeholders(mock_get_relevant_documents):
     """Test retrieve_context replaces placeholders with code blocks correctly."""
     mock_documents = get_mock_documents("with_placeholders")
-    mock_get_relevant_documents.return_value = (mock_documents, None)
+    mock_get_relevant_documents.return_value = (mock_documents, [0.5])
 
     result = retrieve_context("This is an interesting query")
 
@@ -296,7 +296,7 @@ def test_retrieve_context_with_placeholders(mock_get_relevant_documents):
 
 def test_retrieve_context_no_documents(mock_get_relevant_documents):
     """Test retrieve_context returns empty context message when no data is found."""
-    mock_get_relevant_documents.return_value = ([], None)
+    mock_get_relevant_documents.return_value = ([], [])
 
     result = retrieve_context("This is a relevant query")
 
@@ -306,7 +306,7 @@ def test_retrieve_context_no_documents(mock_get_relevant_documents):
 def test_retrieve_context_missing_id(mock_get_relevant_documents, caplog):
     """Test retrieve_context skips chunks missing an ID and logs a warning."""
     mock_get_relevant_documents.return_value = (
-        get_mock_documents("missing_id"), None)
+        get_mock_documents("missing_id"), [0.5])
     logging.getLogger("API").propagate = True
 
     with caplog.at_level(logging.WARNING):
@@ -319,7 +319,7 @@ def test_retrieve_context_missing_id(mock_get_relevant_documents, caplog):
 def test_retrieve_context_missing_text(mock_get_relevant_documents, caplog):
     """Test retrieve_context skips chunks missing text and logs a warning."""
     mock_get_relevant_documents.return_value = (
-        get_mock_documents("missing_text"), None)
+        get_mock_documents("missing_text"), [0.5])
     logging.getLogger("API").propagate = True
 
     with caplog.at_level(logging.WARNING):
@@ -332,7 +332,7 @@ def test_retrieve_context_missing_text(mock_get_relevant_documents, caplog):
 def test_retrieve_context_with_missing_code(mock_get_relevant_documents, caplog):
     """Test retrieve_context replaces unmatched placeholders with [MISSING_CODE]."""
     mock_documents = get_mock_documents("missing_code")
-    mock_get_relevant_documents.return_value = (mock_documents, None)
+    mock_get_relevant_documents.return_value = (mock_documents, [0.5])
     logging.getLogger("API").propagate = True
 
     with caplog.at_level(logging.WARNING):
@@ -352,7 +352,7 @@ def test_retrieve_context_appends_graph_context(
     mocker,
 ):
     """Test retrieve_context appends GraphRAG context when available."""
-    mock_get_relevant_documents.return_value = (get_mock_documents("plain"), None)
+    mock_get_relevant_documents.return_value = (get_mock_documents("plain"), [0.5])
     graph_context_mock = mocker.patch(
         "api.services.chat_service.build_graph_runtime_context",
         return_value="[Source: plugin_relation_graph]\ngit DEPENDS_ON scm-api",
@@ -363,6 +363,33 @@ def test_retrieve_context_appends_graph_context(
     assert "[Source: plugins]\nPlugin documentation text" in result
     assert "[Source: plugin_relation_graph]\ngit DEPENDS_ON scm-api" in result
     graph_context_mock.assert_called_once()
+
+
+def test_retrieve_context_keeps_closest_chunks_across_sources(
+    mock_get_relevant_documents, mocker
+):
+    """Only the closest chunks of all sources are kept, closest first."""
+    mocker.patch.dict(chat_service.retrieval_config, max_context_chunks=3)
+    mocker.patch(
+        "api.services.chat_service.build_graph_runtime_context",
+        return_value="[Source: plugin_relation_graph]\ngit DEPENDS_ON scm-api",
+    )
+    distances = {"plugins": [0.4, 0.9], "docs": [0.7, 0.8], "discourse": [0.1, 0.5]}
+
+    def search(*_args, source_name, **_kwargs):
+        found = distances[source_name]
+        chunks = [{"id": f"{source_name}-{d}", "chunk_text": f"text {d}"} for d in found]
+        # A chunk without text is skipped, so it must not take one of the places.
+        return [{"id": f"{source_name}-empty"}] + chunks, [0.0] + found
+
+    mock_get_relevant_documents.side_effect = search
+
+    assert retrieve_context("Why does my build time out?") == (
+        "[Source: discourse]\ntext 0.1\n\n"
+        "[Source: plugins]\ntext 0.4\n\n"
+        "[Source: discourse]\ntext 0.5\n\n"
+        "[Source: plugin_relation_graph]\ngit DEPENDS_ON scm-api"
+    )
 
 
 def get_mock_documents(doc_type: str):

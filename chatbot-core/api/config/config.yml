@@ -32,6 +32,8 @@ retrieval:
   top_k_docs: 6
   top_k_plugins: 5
   top_k_discourse: 5
+  # The chat keeps only this many of the chunks found in all sources, closest first.
+  max_context_chunks: 7
   top_k_semantic: 20
   top_k_keyword: 20
   semantic_threshold: 1.5
