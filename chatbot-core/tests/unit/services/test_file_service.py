@@ -343,6 +343,18 @@ class TestLongLogs:
         for line in (early, failure, "Finished: FAILURE"):
             assert result.count(line) == 1
 
+    def test_long_cleanup_after_exit_code_does_not_hide_the_error(self):
+        """Keep the failure even when the wrapper-to-footer span exceeds the limit."""
+        wrapper = "ERROR: script returned exit code 1"
+        footer = "Finished: FAILURE"
+        cleanup = [f"Archiving test report {i}" for i in range(600)]
+
+        result = self.upload([self.ERROR, wrapper, *cleanup, footer])
+
+        assert result.startswith(f"1: {self.ERROR}\n2: {wrapper}\n")
+        assert result.endswith(f"602: {cleanup[-1]}\n603: {footer}")
+        assert len(result) <= MAX_TEXT_CONTENT_LENGTH
+
     def test_keeps_the_last_errors_if_there_are_too_many(self):
         """Test that the summary at the end of a log stays."""
         lines = [f"[ERROR] Test{number} failed" for number in range(1000)]

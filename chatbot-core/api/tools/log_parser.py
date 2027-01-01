@@ -97,7 +97,7 @@ def shorten_log(log_text: str, max_chars: int) -> str:
         plain_lines, DEFAULT_CONTEXT_BEFORE, DEFAULT_CONTEXT_AFTER
     )
     if len(_render_selected_lines(lines, selected_indexes)) > max_chars:
-        selected_indexes = _select_error_sections(plain_lines, 0, 0)
+        selected_indexes = _select_error_sections(plain_lines, 0, 0, compact_footer=True)
 
     excerpt = _render_selected_lines(lines, selected_indexes)
     if not excerpt or len(excerpt) > max_chars:
@@ -163,7 +163,9 @@ def extract_error_context(
     )
 
 
-def _select_error_sections(lines: list[str], before: int, after: int) -> set[int]:
+def _select_error_sections(
+    lines: list[str], before: int, after: int, *, compact_footer: bool = False
+) -> set[int]:
     """
     Select the errors, the lines around them, and the footer of a failed build.
 
@@ -171,6 +173,7 @@ def _select_error_sections(lines: list[str], before: int, after: int) -> set[int
         lines (list[str]): Jenkins console log lines.
         before (int): Lines included before each error.
         after (int): Lines included after each error.
+        compact_footer (bool): Keep only the wrapper and final status from the footer.
 
     Returns:
         set[int]: Zero-based indexes of the selected lines, empty without an error.
@@ -187,7 +190,12 @@ def _select_error_sections(lines: list[str], before: int, after: int) -> set[int
 
     footer_indexes = _find_failure_footer_indexes(lines)
     if footer_indexes and footer_indexes[-1] >= max(error_indexes):
-        selected_indexes.update(footer_indexes)
+        # Cleanup output between the exit code and final status can exceed the
+        # entire upload budget. Let shorten_log fill from the end as space allows.
+        if compact_footer:
+            selected_indexes.update((footer_indexes[0], footer_indexes[-1]))
+        else:
+            selected_indexes.update(footer_indexes)
 
     return selected_indexes
 
