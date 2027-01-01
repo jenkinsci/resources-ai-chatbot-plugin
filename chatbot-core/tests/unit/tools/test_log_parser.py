@@ -140,6 +140,20 @@ def test_colored_maven_marker_is_detected_without_changing_the_log():
     assert extract_relevant_log_lines(log, context_before=0, context_after=0) == f"2: {error}"
 
 
+def test_timestamped_failure_footer_marks_a_pasted_log():
+    """A console timestamp should not hide the only failure marker."""
+    for prefix in ("12:34:56  ", "[2026-01-02T12:34:56.123Z] ", "3: 12:34:56  "):
+        assert is_pasted_build_log(f"building\ncleanup\n{prefix}Finished: FAILURE")
+    assert not is_pasted_build_log("building\ncleanup\nexpected Finished: FAILURE")
+
+
+def test_timestamped_failure_footer_survives_context_extraction():
+    """Keep the original timestamp when the footer falls outside error context."""
+    footer = "[2026-01-02T12:34:56.123Z] Finished: FAILURE"
+    log = f"[ERROR] compilation failed\ncleanup\n{footer}"
+    assert extract_relevant_log_lines(log, context_after=0).endswith(f"3: {footer}")
+
+
 def test_colored_failure_footer_is_detected():
     """Color codes surrounding the failure footer should not hide it."""
     assert is_pasted_build_log("building\ncleanup\n\x1b[31mFinished: FAILURE\x1b[0m")
