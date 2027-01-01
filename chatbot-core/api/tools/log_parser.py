@@ -21,6 +21,8 @@ ERROR_PATTERN = re.compile(
     """,
     re.IGNORECASE | re.VERBOSE,
 )
+# Printed by Jenkins and its plugins, e.g. "ERROR: Failed to parse POMs".
+JENKINS_ERROR_PATTERN = re.compile(r"\bERROR:(?!\s+script\s+returned\s+exit\s+code\b)")
 WRAPPER_ERROR_PATTERN = re.compile(
     r"\bERROR:\s+script\s+returned\s+exit\s+code\b",
     re.IGNORECASE,
@@ -133,9 +135,11 @@ def is_pasted_build_log(text: str, min_lines: int = MIN_PASTED_LOG_LINES) -> boo
     if len(lines) < min_lines:
         return False
 
-    lines = _marker_lines(lines)
-    return bool(_find_error_indexes(lines)) or any(
-        FAILURE_FOOTER_PATTERN.search(line) for line in lines
+    # A plain "ERROR:" is left out, because scripts and questions contain it too.
+    return any(
+        pattern.search(line)
+        for line in _marker_lines(lines)
+        for pattern in (ERROR_PATTERN, WRAPPER_ERROR_PATTERN, FAILURE_FOOTER_PATTERN)
     )
 
 
@@ -194,7 +198,8 @@ def _select_error_sections(lines: list[str], before: int, after: int) -> set[int
 
 def _find_error_indexes(lines: list[str]) -> list[int]:
     """
-    Find meaningful error lines, falling back to Jenkins wrapper errors.
+    Find meaningful error lines, falling back to plain Jenkins errors and
+    then to Jenkins wrapper errors.
 
     Args:
         lines (list[str]): Jenkins console log lines.
@@ -202,19 +207,12 @@ def _find_error_indexes(lines: list[str]) -> list[int]:
     Returns:
         list[int]: Zero-based indexes of selected error anchors.
     """
-    meaningful_errors = [
-        index
-        for index, line in enumerate(lines)
-        if ERROR_PATTERN.search(line)
-    ]
-    if meaningful_errors:
-        return meaningful_errors
+    for pattern in (ERROR_PATTERN, JENKINS_ERROR_PATTERN, WRAPPER_ERROR_PATTERN):
+        error_indexes = [index for index, line in enumerate(lines) if pattern.search(line)]
+        if error_indexes:
+            return error_indexes
 
-    return [
-        index
-        for index, line in enumerate(lines)
-        if WRAPPER_ERROR_PATTERN.search(line)
-    ]
+    return []
 
 
 def _find_failure_footer_indexes(lines: list[str]) -> list[int]:
