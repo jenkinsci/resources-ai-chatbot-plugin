@@ -26,7 +26,9 @@ WRAPPER_ERROR_PATTERN = re.compile(
     re.IGNORECASE,
 )
 FAILURE_FOOTER_PATTERN = re.compile(
-    r"^\s*(?:\d+: )?Finished:\s+FAILURE\s*$",
+    r"^\s*(?:\d+: )?"
+    r"(?:(?:\d{2}:\d{2}:\d{2}|\[\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\])\s+)?"
+    r"Finished:\s+FAILURE\s*$",
     re.IGNORECASE,
 )
 OMITTED_LINES_MARKER = "[... unrelated log lines omitted ...]"
