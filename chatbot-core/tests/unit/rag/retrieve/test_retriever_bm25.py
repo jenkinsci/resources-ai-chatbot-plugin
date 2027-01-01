@@ -80,9 +80,10 @@ def test_search_bm25_index_warns_when_metadata_is_missing(mocker):
         {"id": "kept", "score": 0.5},
     ]
 
-    data, _scores = search_bm25_index("query", index, [kept], logger, top_k=2)
+    data, scores = search_bm25_index("query", index, [kept], logger, top_k=2)
 
     assert data == [kept]
+    assert scores == [0.5]
     logger.warning.assert_called_once_with(
         "No metadata found for chunk ID: %s",
         "gone",
@@ -150,3 +151,18 @@ def test_keyword_search_from_source_ranks_and_filters(mocker):
         cutoff=4,
     )
     assert results == [{"chunk": metadata[0], "score": 3.0}]
+
+
+def test_keyword_search_filters_using_matched_score(mocker):
+    """Missing metadata must not affect score-based filtering."""
+    logger = mocker.Mock()
+    index = mocker.Mock()
+    index.search.return_value = [
+        {"id": "missing", "score": 1.0},
+        {"id": "kept", "score": 0.5},
+    ]
+    results = perform_keyword_search(
+        "jenkins", logger, index, _metadata("kept"),
+        keyword_threshold=0.75, top_k=2,
+    )
+    assert results == []
