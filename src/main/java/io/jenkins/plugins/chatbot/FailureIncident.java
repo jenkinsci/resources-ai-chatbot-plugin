@@ -38,7 +38,8 @@ final class FailureIncident {
      *
      * @param watchFrom number of the first watched build
      * @param reports test outcomes by build number, including builds before the watch. Leave out builds without a
-     *     report: they prove neither a failure nor a recovery.
+     *     report: they prove neither a failure nor a recovery. A test that ran more than once in a build is FAILED if
+     *     any run failed.
      */
     static List<FailureIncident> evaluate(int watchFrom, Map<Integer, Map<String, Outcome>> reports) {
         NavigableMap<Integer, Map<String, Outcome>> ordered = new TreeMap<>(reports);

@@ -31,17 +31,34 @@ class IncidentPolicyComparisonTest {
         List<Map<Integer, Set<String>>> findings(int watchFrom, Map<Integer, Map<String, Outcome>> reports);
     }
 
+    /** Hand-written edge cases, including ones where grouping by starting build goes wrong. */
     @Test
-    void comparesPolicies() throws IOException {
+    void comparesPoliciesOnSyntheticHistories() throws IOException {
+        String histories = "synthetic-incident-histories.json";
         assertEquals(
                 "recall 15/15, false merges 0, notices per incident 4.00, delay 0.20 builds",
-                measure(IncidentPolicyComparisonTest::perFailure));
+                measure(histories, IncidentPolicyComparisonTest::perFailure));
         assertEquals(
                 "recall 15/15, false merges 0, notices per incident 1.67, delay 0.20 builds",
-                measure(IncidentPolicyComparisonTest::perTest));
+                measure(histories, IncidentPolicyComparisonTest::perTest));
         assertEquals(
                 "recall 14/15, false merges 3, notices per incident 1.13, delay 0.21 builds",
-                measure(IncidentPolicyComparisonTest::perStartingBuild));
+                measure(histories, IncidentPolicyComparisonTest::perStartingBuild));
+    }
+
+    /** Held-out builds from ci.jenkins.io, collected from GitHub checks after the rule was written. */
+    @Test
+    void comparesPoliciesOnRealHistories() throws IOException {
+        String histories = "real-incident-histories.json";
+        assertEquals(
+                "recall 9/9, false merges 0, notices per incident 21.44, delay 0.00 builds",
+                measure(histories, IncidentPolicyComparisonTest::perFailure));
+        assertEquals(
+                "recall 9/9, false merges 0, notices per incident 6.56, delay 0.00 builds",
+                measure(histories, IncidentPolicyComparisonTest::perTest));
+        assertEquals(
+                "recall 9/9, false merges 0, notices per incident 1.11, delay 0.00 builds",
+                measure(histories, IncidentPolicyComparisonTest::perStartingBuild));
     }
 
     private static List<Map<Integer, Set<String>>> perStartingBuild(
@@ -72,14 +89,14 @@ class IncidentPolicyComparisonTest {
         return findings;
     }
 
-    private static String measure(Policy policy) throws IOException {
+    private static String measure(String histories, Policy policy) throws IOException {
         int incidents = 0;
         int recalled = 0;
         int falseMerges = 0;
         int notices = 0;
         int delay = 0;
 
-        for (Object item : loadHistories()) {
+        for (Object item : loadHistories(histories)) {
             JSONObject history = (JSONObject) item;
             int watchFrom = history.getInt("watchFrom");
             Map<Integer, Map<String, Outcome>> reports = parseReports(history.getJSONObject("reports"));
@@ -149,19 +166,28 @@ class IncidentPolicyComparisonTest {
                         !Collections.disjoint(entry.getValue(), second.getOrDefault(entry.getKey(), Set.of())));
     }
 
-    private static JSONArray loadHistories() throws IOException {
-        try (InputStream input = IncidentPolicyComparisonTest.class.getResourceAsStream("incident-histories.json")) {
+    private static JSONArray loadHistories(String name) throws IOException {
+        try (InputStream input = IncidentPolicyComparisonTest.class.getResourceAsStream(name)) {
             return JSONArray.fromObject(new String(input.readAllBytes(), StandardCharsets.UTF_8));
         }
     }
 
+    /** In the fixtures, "*" means every test of the history in a report, and every failed test of the build in a label. */
     private static Map<Integer, Map<String, Outcome>> parseReports(JSONObject json) {
+        Set<String> allTests = new TreeSet<>();
+        for (Object byOutcome : json.values()) {
+            for (Object tests : ((JSONObject) byOutcome).values()) {
+                ((JSONArray) tests).forEach(test -> allTests.add((String) test));
+            }
+        }
+        allTests.remove("*");
         Map<Integer, Map<String, Outcome>> reports = new HashMap<>();
         for (Object build : json.keySet()) {
             JSONObject byOutcome = json.getJSONObject((String) build);
             Map<String, Outcome> report = new HashMap<>();
             for (Object outcome : byOutcome.keySet()) {
-                for (Object test : byOutcome.getJSONArray((String) outcome)) {
+                JSONArray tests = byOutcome.getJSONArray((String) outcome);
+                for (Object test : tests.contains("*") ? allTests : tests) {
                     report.put((String) test, Outcome.valueOf(((String) outcome).toUpperCase(Locale.ROOT)));
                 }
             }
@@ -176,10 +202,13 @@ class IncidentPolicyComparisonTest {
         for (Object key : json.keySet()) {
             int build = Integer.parseInt((String) key);
             Set<String> tests = new TreeSet<>();
-            for (Object test : json.getJSONArray((String) key)) {
-                assertTrue(reports.get(build).get(test) == Outcome.FAILED, "Label does not match report of " + build);
-                tests.add((String) test);
-            }
+            JSONArray labeled = json.getJSONArray((String) key);
+            reports.get(build).forEach((test, outcome) -> {
+                if (outcome == Outcome.FAILED && (labeled.contains("*") || labeled.contains(test))) {
+                    tests.add(test);
+                }
+            });
+            assertTrue(labeled.contains("*") || tests.size() == labeled.size(), "Label does not match build " + build);
             failures.put(build, tests);
         }
         return failures;
