@@ -6,6 +6,12 @@ The chatbot UI is built using the following technologies:
 - **Language**: _TypeScript_
 - **Build Tool**: _Vite_
 
+The welcome screen uses [Jenkins artwork](https://www.jenkins.io/artwork/) from the
+[User Guide AI Chatbot plugin](https://github.com/jenkinsci/user-guide-ai-chatbot-plugin)
+under the [CC BY-SA 3.0 license](https://creativecommons.org/licenses/by-sa/3.0/).
+The launcher and drawer controls use [Material Design icons](https://github.com/google/material-design-icons)
+under the [Apache 2.0 license](https://www.apache.org/licenses/LICENSE-2.0).
+
 ## Directory Structure (`/frontend`)
 
 - `frontend/`
@@ -64,8 +70,24 @@ Once Jenkins is running:
   - Type or paste questions (supports multiline)
   - Press `Enter` to send
   - Press `Shift + Enter` for a new line
-  - Clear the conversation with the **"Clear chat"** button in the header
-- Messages **persist on page refresh** (within the same session) but are **cleared when the tab or browser is closed**.
+  - Open **Chat history** in the header to switch conversations
+
+### Chat history
+
+When you refresh the page, the chatbot restores the tab's conversations and
+the last active chat from `sessionStorage`.
+
+Chats can reappear after you close the tab or browser. The chatbot saves only
+the IDs and creation times of up to 20 recent chats in `localStorage`.
+When you open the chatbot in a tab with no chats, it uses those IDs to fetch
+messages from the backend and lists the chats newest first.
+
+If the backend is unavailable, the browser keeps the IDs for a later attempt.
+If the backend reports that a chat no longer exists, the browser forgets its ID.
+
+To delete the current conversation, select **Clear chat** in the header.
+You can also select the trash icon next to a conversation in **Chat history**.
+Choose **Delete** to confirm or **Cancel** to keep the chat.
 
 ## UI Integration in Jenkins
 
