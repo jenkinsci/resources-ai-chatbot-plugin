@@ -24,6 +24,60 @@ interface LogPreviewResponse {
 }
 
 /**
+ * Result of the backend's best-effort structural checks.
+ */
+export interface PipelineValidationResponse {
+  is_valid: boolean;
+  pipeline_type: string;
+  errors: string[];
+  warnings: string[];
+  suggestions: string[];
+  stages: string[];
+}
+
+type PipelineValidationResult =
+  PipelineValidationResponse | { maxLength: number } | null;
+
+/**
+ * Check Jenkinsfile structure and report the API's input limit when exceeded.
+ *
+ * @param pipelineContent - Full Jenkinsfile or pipeline code snippet
+ * @returns Structured validation outcome
+ */
+export const validatePipeline = async (
+  pipelineContent: string,
+  signal?: AbortSignal,
+): Promise<PipelineValidationResult> => {
+  return await callChatbotApi<PipelineValidationResult>(
+    "pipeline/validate",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ pipeline_content: pipelineContent }),
+      ...(signal && { signal }),
+    },
+    null,
+    CHATBOT_API_TIMEOUTS_MS.CREATE_SESSION,
+    async (response) => {
+      if (response.status !== 422) return null;
+
+      const { detail } = await response.json();
+      if (!Array.isArray(detail)) return null;
+      const error = detail.find(
+        (entry) =>
+          entry?.type === "string_too_long" &&
+          entry.loc?.[0] === "body" &&
+          entry.loc?.[1] === "pipeline_content",
+      );
+      const maxLength = error?.ctx?.max_length;
+      return Number.isSafeInteger(maxLength) && maxLength > 0
+        ? { maxLength }
+        : null;
+    },
+  );
+};
+
+/**
  * Extracts and sanitizes Jenkins console output for display before analysis.
  *
  * @param logText - Raw Jenkins console output
@@ -38,28 +92,38 @@ export const fetchLogPreview = async (logText: string): Promise<string> => {
       body: JSON.stringify({ log_text: logText }),
     },
     { preview: "" },
-    CHATBOT_API_TIMEOUTS_MS.CREATE_SESSION,
+    CHATBOT_API_TIMEOUTS_MS.PREVIEW_LOG,
   );
 
   return data.preview;
 };
 
-/**
- * Checks whether the chatbot backend is reachable.
- *
- * @returns A Promise resolving to true when the backend health endpoint responds successfully
- */
-export const checkBackendHealth = async (): Promise<boolean> => {
+export interface BackendHealth {
+  connected: boolean;
+  localModelAvailable?: boolean;
+}
+
+/** Checks the API connection and the local model's readiness. */
+export const checkBackendHealth = async (): Promise<BackendHealth> => {
   try {
     const response = await fetch(`${API_BASE_URL}/health`, {
       method: "GET",
       signal: AbortSignal.timeout(CHATBOT_API_TIMEOUTS_MS.CREATE_SESSION),
     });
 
-    return response.ok;
+    if (!response.ok) {
+      return { connected: false };
+    }
+    const health = await response.json().catch(() => null);
+    return {
+      connected: true,
+      ...(typeof health?.llm_available === "boolean" && {
+        localModelAvailable: health.llm_available,
+      }),
+    };
   } catch (error: unknown) {
     console.error("Failed to check chatbot backend health:", error);
-    return false;
+    return { connected: false };
   }
 };
 
@@ -101,6 +165,14 @@ export const createChatSession = async (): Promise<string> => {
 
   return data.session_id;
 };
+function messageFromReply(reply: unknown): Message {
+  return createBotMessage(
+    typeof reply === "string" && reply.trim()
+      ? reply
+      : getChatbotText("errorMessage"),
+  );
+}
+
 /**
  * Sends the user's message to the backend chatbot API and returns the bot's response.
  * If the API call fails or returns an invalid response, a fallback error message is used.
@@ -131,8 +203,7 @@ export const fetchChatbotReply = async (
     CHATBOT_API_TIMEOUTS_MS.GENERATE_MESSAGE,
   );
 
-  const botReply = data.reply || getChatbotText("errorMessage");
-  return createBotMessage(botReply);
+  return messageFromReply(data?.reply);
 };
 
 /**
@@ -221,8 +292,7 @@ export const fetchChatbotReplyWithFiles = async (
     }
 
     const data = await response.json();
-    const botReply = data.reply || getChatbotText("errorMessage");
-    return createBotMessage(botReply);
+    return messageFromReply(data?.reply);
   } catch (error: unknown) {
     if (error instanceof DOMException && error.name === "AbortError") {
       if (signal.aborted) {

@@ -1,6 +1,4 @@
 import type { Message } from "../model/Message";
-import { Document, Packer, Paragraph } from "docx";
-import jsPDF from "jspdf";
 
 /* -------------------------
    Shared download helper
@@ -42,6 +40,7 @@ export const exportAsMd = (messages: Message[]) => {
 -------------------------- */
 
 export const exportAsDocx = async (messages: Message[]) => {
+  const { Document, Packer, Paragraph } = await import("docx");
   const doc = new Document({
     sections: [
       {
@@ -58,7 +57,8 @@ export const exportAsDocx = async (messages: Message[]) => {
    PDF Export
 -------------------------- */
 
-export const exportAsPdf = (messages: Message[]) => {
+export const exportAsPdf = async (messages: Message[]) => {
+  const { default: jsPDF } = await import("jspdf");
   const pdf = new jsPDF();
   // Basic layout settings
   const marginLeft = 10;

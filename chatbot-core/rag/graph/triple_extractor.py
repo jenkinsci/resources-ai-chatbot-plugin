@@ -25,6 +25,14 @@ KNOWN_HEADING_PATTERN = re.compile(
     re.IGNORECASE,
 )
 UNRESOLVED_SUBJECT_PATTERN = re.compile(r"^(?:it|they)\b", re.IGNORECASE)
+# Matches a negation right before a relation, as in "does not directly require".
+# Only these adverbs may come in between, because after others, as in "not merely
+# requires X", X is still required.
+NEGATED_RELATION_PREFIX_PATTERN = re.compile(
+    r"(?:\b(?:not|never|cannot|no longer)|n['\u2019]t)"
+    r"(?:\s+(?:an?|actually|currently|directly|necessarily|really|strictly)){0,2}\s+$",
+    re.IGNORECASE,
+)
 CHANGELOG_HEADING_PATTERN = re.compile(
     r"^(?:changelog|release notes?|version history)\b",
     re.IGNORECASE,
@@ -301,10 +309,10 @@ def resolve_target_entities(
     Resolve target plugin entities from a relation text span.
 
     Args:
-        text (str): Sentence text after a relation trigger.
+        text (str): Text before or after a relation trigger.
         plugin_lookup (PluginLookup): Readable forms mapped to canonical IDs.
-        scan_from_end (bool): Search from the end when resolving target-before
-            relation wording while preserving all non-overlapping targets.
+        scan_from_end (bool): Use the last context window for targets that
+            precede the relation.
 
     Returns:
         list[GraphEntity]: Resolved target entities in text order.
@@ -314,16 +322,13 @@ def resolve_target_entities(
         tokens = tokens[-MAX_TARGET_CONTEXT_TOKENS:]
     else:
         tokens = tokens[:MAX_TARGET_CONTEXT_TOKENS]
-    target_entities: list[tuple[int, GraphEntity]] = []
-    seen_target_ids = set()
+    targets: dict[str, GraphEntity] = {}
     consumed_until = 0
 
-    start_indices = range(min(MAX_TARGET_SCAN_OFFSET + 1, len(tokens)))
-    if scan_from_end:
-        start_indices = range(len(tokens) - 1, -1, -1)
-
-    for start_index in start_indices:
-        if not scan_from_end and start_index < consumed_until:
+    # Match left to right in either window so a full name consumes its suffix.
+    limit = len(tokens) if scan_from_end else min(MAX_TARGET_SCAN_OFFSET + 1, len(tokens))
+    for start_index in range(limit):
+        if start_index < consumed_until:
             continue
         max_end_index = min(len(tokens), start_index + MAX_TARGET_TOKENS)
         found_target_at_start = False
@@ -337,23 +342,15 @@ def resolve_target_entities(
                 )
                 if not plugin_id or plugin_id in SKIPPED_TARGET_PLUGIN_IDS:
                     continue
-                if plugin_id in seen_target_ids:
-                    continue
-
-                target_entities.append(
-                    (start_index, make_plugin_entity(plugin_id))
-                )
-                seen_target_ids.add(plugin_id)
+                if plugin_id not in targets:
+                    targets[plugin_id] = make_plugin_entity(plugin_id)
                 consumed_until = end_index
                 found_target_at_start = True
                 break
             if found_target_at_start:
                 break
 
-    if scan_from_end:
-        target_entities.reverse()
-
-    return [target for _, target in target_entities]
+    return list(targets.values())
 
 
 def should_skip_target(
@@ -388,6 +385,42 @@ def has_valid_relation_subject(sentence: str, relation_start: int) -> bool:
     """
     subject = sentence[:relation_start].strip()
     return not UNRESOLVED_SUBJECT_PATTERN.match(subject)
+
+
+def is_negated_relation(sentence: str, relation_start: int) -> bool:
+    """
+    Check whether a relation phrase is directly negated.
+
+    Args:
+        sentence (str): Sentence containing the relation phrase.
+        relation_start (int): Start offset of the relation phrase.
+
+    Returns:
+        bool: True for wording such as "does not require".
+    """
+    return bool(NEGATED_RELATION_PREFIX_PATTERN.search(sentence[:relation_start]))
+
+
+def find_target_end(sentence: str, relation_end: int) -> int:
+    """
+    Find where the targets of a relation phrase must end.
+
+    Args:
+        sentence (str): Sentence containing the relation phrase.
+        relation_end (int): End offset of the relation phrase.
+
+    Returns:
+        int: Start of the next negated relation, or the sentence length.
+    """
+    return min(
+        (
+            match.start()
+            for _, pattern in RELATION_PATTERNS
+            for match in pattern.finditer(sentence, relation_end)
+            if is_negated_relation(sentence, match.start())
+        ),
+        default=len(sentence),
+    )
 
 
 def is_changelog_span(text: str) -> bool:
@@ -440,10 +473,12 @@ def extract_triples_from_sentence(
         for match in pattern.finditer(sentence):
             if not has_valid_relation_subject(sentence, match.start()):
                 continue
+            if is_negated_relation(sentence, match.start()):
+                continue
 
             evidence_text = sentence
             target_entities = resolve_target_entities(
-                sentence[match.end():],
+                sentence[match.end():find_target_end(sentence, match.end())],
                 plugin_lookup,
             )
             if not target_entities and relation == GraphRelationType.OPTIONAL_DEPENDS_ON.value:
