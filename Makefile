@@ -4,6 +4,9 @@
 
 BACKEND_SHELL = cd chatbot-core && . ./venv/bin/activate && export PYTHONPATH=$$(pwd)
 
+# Python used to create the backend virtualenv, e.g. make api PYTHON=python3.12
+PYTHON ?= python3
+
 ifeq ($(IS_CPU_REQ),1)
 	REQUIREMENTS=requirements-cpu.txt
 else
@@ -15,7 +18,7 @@ all: build-frontend setup-backend run-api
 setup-backend:
 	@if [ ! -d chatbot-core/venv ]; then \
 		cd chatbot-core && \
-		python3 -m venv venv && \
+		$(PYTHON) -m venv venv && \
 		. venv/bin/activate && \
 		pip install -r $(REQUIREMENTS); \
 	else \

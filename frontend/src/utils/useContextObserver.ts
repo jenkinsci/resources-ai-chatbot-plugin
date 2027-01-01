@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { BuildContext } from "../model/BuildContext";
+import { getBuildUrl } from "./buildFailureAnalysis";
 
 const CONSOLE_FINISHED_EVENT = "jenkins:consoleFinished";
 
@@ -9,10 +10,8 @@ interface BuildStatusResponse {
   fullDisplayName?: string;
 }
 
-const buildStatusUrl = (): string => {
-  const buildPath = window.location.pathname.replace(/\/console\/?$/, "");
-  return `${window.location.origin}${buildPath}/api/json?tree=result,number,fullDisplayName`;
-};
+const buildStatusUrl = (): string =>
+  `${getBuildUrl()}/api/json?tree=result,number,fullDisplayName`;
 
 /**
  * Shows the log-analysis toast for a failed Jenkins build console.
