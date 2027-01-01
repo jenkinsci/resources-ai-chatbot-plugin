@@ -8,6 +8,7 @@ import pytest
 
 from api.prompts.prompt_builder import build_prompt
 from api.services import memory
+from api.services.cancellation import is_cancelled
 
 
 @pytest.fixture(autouse=True)
@@ -238,3 +239,33 @@ def test_track_generation_is_cleared_after_an_error():
             raise RuntimeError("generation failed")
 
     assert not memory.is_generating("session-a")
+
+
+def test_cancel_generation_only_cancels_the_replies_of_its_session():
+    """Test that every pending reply of the session is cancelled, and no other."""
+    with memory.track_generation("session-a"):
+        with memory.track_generation("session-a"):
+            assert memory.cancel_generation("session-a")
+            assert is_cancelled()
+        assert is_cancelled()
+        with memory.track_generation("session-b"):
+            assert not is_cancelled()
+
+    assert not is_cancelled()
+
+
+def test_cancel_generation_does_not_affect_the_next_reply():
+    """Test that cancelling without a pending reply does nothing."""
+    assert not memory.cancel_generation("session-a")
+
+    with memory.track_generation("session-a"):
+        assert not is_cancelled()
+
+
+def test_delete_session_cancels_its_pending_reply():
+    """Test that the model does not keep working for a deleted session."""
+    session_id = memory.init_session()
+
+    with memory.track_generation(session_id):
+        assert memory.delete_session(session_id)
+        assert is_cancelled()

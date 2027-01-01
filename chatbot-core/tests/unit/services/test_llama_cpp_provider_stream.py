@@ -12,6 +12,7 @@ from typing import Optional
 import pytest
 
 from api.models import llama_cpp_provider as lcp
+from api.services.memory import cancel_generation, track_generation
 
 TIMEOUT = 5
 
@@ -583,6 +584,44 @@ def test_long_generate_call_that_keeps_producing_is_not_treated_as_stuck(provide
 
     tokens = [f"t{i} " for i in range(6)]
     assert asyncio.run(main()) == ["".join(tokens).strip(), tokens]
+
+
+def test_cancelled_generate_call_stops_and_frees_the_model(provider):
+    """generate() stops at the next token, and closes the stream under the lock."""
+    pause = Pause()
+    provider.llm = FakeLlama(provider.lock, pause=pause)
+
+    async def main():
+        with track_generation("session"):
+            sync = asyncio.ensure_future(asyncio.to_thread(provider.generate, "q", 5))
+            await _wait_for(pause.entered.is_set)
+            assert cancel_generation("session")
+            pause.go.set()
+            return await asyncio.wait_for(sync, TIMEOUT)
+
+    assert asyncio.run(main()) == ""
+    assert provider.llm.produced == 1
+    assert provider.llm.closed
+    assert _is_idle(provider)
+
+
+def test_generate_call_cancelled_while_waiting_never_starts(provider):
+    """A cancelled call does not use the model once it gets its turn."""
+    provider.llm = FakeLlama(provider.lock)
+
+    async def main():
+        provider.lock.acquire()
+        provider.lock.acquire_called.clear()
+        with track_generation("session"):
+            sync = asyncio.ensure_future(asyncio.to_thread(provider.generate, "q", 5))
+            await _wait_for(provider.lock.acquire_called.is_set)
+            assert cancel_generation("session")
+            provider.lock.release()
+            return await asyncio.wait_for(sync, TIMEOUT)
+
+    assert asyncio.run(main()) == ""
+    assert not provider.llm.calls
+    assert _is_idle(provider)
 
 
 def test_slow_prompt_evaluation_is_not_treated_as_stuck(provider):

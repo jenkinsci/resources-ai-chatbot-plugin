@@ -44,6 +44,7 @@ The following table summarizes all API routes:
 | `/api/chatbot/sessions/{session_id}/message` | POST | Send a message to the chatbot |
 | `/api/chatbot/sessions/{session_id}/message` | GET | Retrieve conversation history |
 | `/api/chatbot/sessions/{session_id}/message/upload` | POST | Send a message with file attachments |
+| `/api/chatbot/sessions/{session_id}/message/cancel` | POST | Cancel the reply being generated |
 | `/api/chatbot/sessions/{session_id}` | DELETE | Delete a session |
 | `/api/chatbot/sessions/{session_id}/stream` | WebSocket | Real-time token streaming |
 | `/api/chatbot/files/supported-extensions` | GET | List supported upload file types |
@@ -84,7 +85,7 @@ Sends a user message to the chatbot and receives a generated response.
 
 ### `DELETE /api/chatbot/sessions/{session_id}`
 
-Deletes an existing session.
+Deletes an existing session. A reply that is still being generated for it is cancelled.
 
 **Response:**
 ```json
@@ -148,6 +149,25 @@ At most 10,000 characters of a text file are used. A longer log (`.log`, or `.tx
 - `404 Not Found`: Session does not exist.
 - `400 Bad Request`: Unsupported file type, file too large, or content type mismatch.
 - `422 Unprocessable Entity`: Both message is empty and no files provided.
+
+---
+
+### `POST /api/chatbot/sessions/{session_id}/message/cancel`
+
+Cancels the reply that is being generated for a session. The message and the reply are not added to the conversation history.
+
+Closing the request of a message does not cancel its reply. The backend finishes it, so that the page can restore it after a reload.
+
+The local model stops at the next token. A request that was already sent to a hosted provider can't be stopped, but its reply is dropped.
+
+**Response:**
+```json
+{
+  "cancelled": true
+}
+```
+
+`cancelled` is `false` if no reply was being generated.
 
 ---
 

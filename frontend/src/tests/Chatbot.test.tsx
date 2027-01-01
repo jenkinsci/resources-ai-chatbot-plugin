@@ -31,6 +31,7 @@ jest.mock("../api/chatbot", () => ({
   fetchLogPreview: jest.fn().mockResolvedValue("sanitized build log"),
   createChatSession: jest.fn().mockResolvedValue("new-session-id"),
   deleteChatSession: jest.fn().mockResolvedValue(undefined),
+  cancelChatbotReply: jest.fn().mockResolvedValue(undefined),
   fetchSupportedExtensions: jest.fn().mockResolvedValue(null),
   checkBackendHealth: jest.fn().mockResolvedValue({ connected: false }),
   createBotMessage: jest.fn((message: string) => ({
@@ -568,6 +569,7 @@ describe("Chatbot component", () => {
       });
 
       expect(screen.getByTestId("messages").textContent).toBe("Hello bot");
+      expect(chatbotApi.cancelChatbotReply).toHaveBeenCalledWith("session-1");
     },
   );
 
@@ -719,6 +721,7 @@ describe("Chatbot component", () => {
       fireEvent.click(screen.getByText("Cancel Message"));
 
       expect(signal?.aborted).toBe(true);
+      expect(chatbotApi.cancelChatbotReply).toHaveBeenCalledWith("session-1");
       expect(screen.getByTestId("messages")).toHaveTextContent(/^Hello$/);
     });
 
@@ -1071,6 +1074,8 @@ describe("Chatbot component", () => {
 
       expect(signals.get("session-1")?.aborted).toBe(true);
       expect(signals.get("session-2")?.aborted).toBe(false);
+      expect(chatbotApi.cancelChatbotReply).toHaveBeenCalledTimes(1);
+      expect(chatbotApi.cancelChatbotReply).toHaveBeenCalledWith("session-1");
       expect(screen.getByTestId("messages").textContent).toBe("Hello bot");
 
       openChat("session-2");

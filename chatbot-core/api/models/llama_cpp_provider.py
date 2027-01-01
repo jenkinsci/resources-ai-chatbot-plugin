@@ -26,6 +26,7 @@ from typing import AsyncGenerator, Callable, Optional
 # =========================
 from api.config.loader import CONFIG
 from api.models.llm_provider import LLMProvider
+from api.services.cancellation import is_cancelled
 from utils import LoggerFactory
 try:
     from llama_cpp import Llama
@@ -241,16 +242,25 @@ class LlamaCppProvider(LLMProvider if LLAMA_CPP_AVAILABLE else object):
             logger.error(_BUSY_MESSAGE)
             raise RuntimeError(_BUSY_MESSAGE)
         try:
+            # Cancelled while it was waiting for the model.
+            if is_cancelled():
+                return ""
+
             # Streamed so every token counts as progress for the lock, and a
             # long but healthy call is never mistaken for a stuck one.
             parts = []
-            for chunk in self.llm(
+            stream = self.llm(
                 prompt=prompt,
                 max_tokens=max_tokens,
                 echo=False,
                 stream=True,
-            ):
+            )
+            for chunk in stream:
                 self.lock.touch()
+                if is_cancelled():
+                    # Closed here, so the model is idle once the lock is released.
+                    stream.close()
+                    break
                 parts.append(_chunk_text(chunk) or "")
             return "".join(parts).strip()
 

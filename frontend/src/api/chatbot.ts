@@ -362,6 +362,22 @@ export const deleteChatSession = async (sessionId: string): Promise<void> => {
 };
 
 /**
+ * Asks the backend to stop generating the reply of a chat session.
+ * Aborting the request is not enough, because the backend finishes the reply
+ * so that it can be restored after a page load.
+ *
+ * @param sessionId - The session id of the chat
+ */
+export const cancelChatbotReply = async (sessionId: string): Promise<void> => {
+  await callChatbotApi<void>(
+    `sessions/${sessionId}/message/cancel`,
+    { method: "POST" },
+    undefined,
+    CHATBOT_API_TIMEOUTS_MS.CANCEL_MESSAGE,
+  );
+};
+
+/**
  * Utility function to create a Message object from the bot,
  * using a UUID as the message ID.
  *

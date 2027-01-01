@@ -1,4 +1,5 @@
 import {
+  cancelChatbotReply,
   checkBackendHealth,
   createBotMessage,
   createChatSession,
@@ -232,6 +233,19 @@ describe("chatbotApi", () => {
       expect(callChatbotApi).toHaveBeenCalledWith(
         "sessions/session-fail",
         { method: "DELETE" },
+        undefined,
+        expect.any(Number),
+      );
+    });
+  });
+
+  describe("cancelChatbotReply", () => {
+    it("asks the backend to cancel the reply of the session", async () => {
+      await cancelChatbotReply("session-xyz");
+
+      expect(callChatbotApi).toHaveBeenCalledWith(
+        "sessions/session-xyz/message/cancel",
+        { method: "POST" },
         undefined,
         expect.any(Number),
       );

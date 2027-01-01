@@ -227,6 +227,34 @@ def test_llm_failure_is_not_saved_to_history(
     assert history["generating"] is False
 
 
+def test_cancelled_reply_is_not_saved_to_history(
+    client, mock_llm_provider, mock_get_relevant_documents
+):
+    """Should leave out a cancelled message, and answer the next one."""
+    session_id = client.post("/sessions").json()["session_id"]
+    mock_get_relevant_documents.return_value = get_relevant_documents_output()
+    cancel_responses = []
+
+    def cancel_and_reply(**_kwargs):
+        cancel_responses.append(
+            client.post(f"/sessions/{session_id}/message/cancel").json())
+        return "Late answer"
+
+    mock_llm_provider.generate.side_effect = cancel_and_reply
+    client.post(f"/sessions/{session_id}/message", json={"message": "Cancelled"})
+    assert cancel_responses == [{"cancelled": True}]
+
+    mock_llm_provider.generate.side_effect = ["Answer"]
+    client.post(f"/sessions/{session_id}/message", json={"message": "Next"})
+
+    history = client.get(f"/sessions/{session_id}/message").json()
+    assert history["messages"] == [
+        {"role": "human", "content": "Next"},
+        {"role": "ai", "content": "Answer"},
+    ]
+    assert "Cancelled" not in mock_llm_provider.generate.call_args.kwargs["prompt"]
+
+
 def test_get_history_nonexistent_session(client):
     """Should return 404 when retrieving history of a non-existent session."""
     response = client.get("/sessions/nonexistent-session/message")

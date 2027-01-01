@@ -14,6 +14,7 @@ import {
   fetchLogPreview,
   createChatSession,
   deleteChatSession,
+  cancelChatbotReply,
   fetchSupportedExtensions,
   checkBackendHealth,
   createBotMessage,
@@ -649,6 +650,7 @@ export const Chatbot = () => {
     abortControllersRef.current.delete(currentSessionId);
     interruptedRepliesRef.current.get(currentSessionId)?.abort();
     interruptedRepliesRef.current.delete(currentSessionId);
+    cancelChatbotReply(currentSessionId);
 
     setSessions((prev) =>
       prev.map((s) =>

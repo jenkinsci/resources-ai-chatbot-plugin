@@ -6,7 +6,8 @@ from fastapi import WebSocketDisconnect
 
 from api.config.providers import ProviderDefinition
 from api.services.file_service import FileProcessingError
-from api.services.memory import is_generating
+from api.services.cancellation import is_cancelled
+from api.services.memory import cancel_generation, is_generating, track_generation
 
 def test_start_chat(client, mock_init_session):
     """Testing that creating a session returns session ID and location."""
@@ -394,6 +395,33 @@ def test_websocket_disconnect_during_send_skips_unexpected_error(
     error_log.assert_not_called()
 
 
+def test_websocket_cancelled_reply_ends_the_stream(
+    client, mock_session_exists, mock_get_chatbot_reply_stream, mock_persist_session
+):
+    """No more tokens are sent after a cancel, and the connection stays usable."""
+    mock_session_exists.return_value = True
+    cleaned_up = []
+
+    async def fake_stream(session_id, message):
+        try:
+            yield message
+            cancel_generation(session_id)
+            yield "never sent"
+        finally:
+            cleaned_up.append(message)
+
+    mock_get_chatbot_reply_stream.side_effect = fake_stream
+
+    with client.websocket_connect("/sessions/test-session-id/stream") as ws:
+        for message in ["first", "second"]:
+            ws.send_json({"message": message})
+            assert ws.receive_json() == {"token": message}
+            assert ws.receive_json() == {"end": True}
+
+    assert cleaned_up == ["first", "second"]
+    assert mock_persist_session.called
+
+
 def test_websocket_outer_error_skips_close_when_send_disconnects(
     client, mock_session_exists, mock_get_chatbot_reply_stream, mocker
 ):
@@ -568,3 +596,49 @@ def test_websocket_persist_session_called_after_streaming(
         ws.receive_json()  # end marker
 
     mock_persist_session.assert_called_with("test-session-id")
+
+
+def test_cancel_reply(client):
+    """The pending reply of the session is cancelled, and only that one."""
+    with track_generation("session-a"):
+        response = client.post("/sessions/session-b/message/cancel")
+        assert response.status_code == 200
+        assert response.json() == {"cancelled": False}
+        assert not is_cancelled()
+
+        response = client.post("/sessions/session-a/message/cancel")
+        assert response.json() == {"cancelled": True}
+        assert is_cancelled()
+
+
+def test_upload_can_be_cancelled_while_files_are_processed(
+    client, mock_session_exists, mock_get_chatbot_reply, mock_process_uploaded_file
+):
+    """A cancel is not lost if it arrives before the reply is generated."""
+    mock_session_exists.return_value = True
+    cancelled = []
+
+    def cancel_while_processing(content, filename):
+        cancel_generation("test-session-id")
+        return {
+            "filename": filename,
+            "type": "text",
+            "content": content.decode(),
+            "mime_type": "text/plain",
+        }
+
+    def fake_reply(*_args):
+        cancelled.append(is_cancelled())
+        return {"reply": ""}
+
+    mock_process_uploaded_file.side_effect = cancel_while_processing
+    mock_get_chatbot_reply.side_effect = fake_reply
+
+    response = client.post(
+        "/sessions/test-session-id/message/upload",
+        data={"message": "Read this"},
+        files=[("files", ("build.log", b"log", "text/plain"))],
+    )
+
+    assert response.status_code == 200
+    assert cancelled == [True]

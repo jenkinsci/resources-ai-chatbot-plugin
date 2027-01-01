@@ -42,6 +42,7 @@ from api.models.schemas import (
     LogPreviewResponse,
     PipelineValidateRequest,
     PipelineValidateResponse,
+    CancelResponse,
     DeleteResponse,
     MessageHistoryResponse,
     SessionResponse,
@@ -58,7 +59,9 @@ from api.services.chat_service import (
     provider_manager,
     prepare_log_context,
 )
+from api.services.cancellation import is_cancelled
 from api.services.memory import (
+    cancel_generation,
     delete_session,
     get_session,
     session_exists,
@@ -230,6 +233,8 @@ async def _stream_reply(websocket: WebSocket, session_id: str, chat_request) -> 
                     )
                     return "An unexpected error occurred."
 
+                if is_cancelled():
+                    return None
                 await websocket.send_text(json.dumps({"token": token}))
         finally:
             await _close_reply_stream(stream, session_id)
@@ -430,6 +435,28 @@ def chatbot_reply(session_id: str, request: ChatRequest, _background_tasks: Back
     return reply
 
 
+# Async, so that it doesn't wait for a free thread: each pending reply holds one.
+@router.post(
+    "/sessions/{session_id}/message/cancel",
+    response_model=CancelResponse,
+)
+async def cancel_chatbot_reply(session_id: str):
+    """
+    Cancel the reply that is being generated for a session.
+
+    Closing the request is not enough, because the backend finishes the reply
+    so that it can be restored after a page load. A cancelled reply is not
+    added to the conversation history.
+
+    Args:
+        session_id (str): The session identifier.
+
+    Returns:
+        CancelResponse: Whether there was a reply to cancel.
+    """
+    return CancelResponse(cancelled=cancel_generation(session_id))
+
+
 @router.post(
     "/sessions/{session_id}/message/upload",
     response_model=ChatResponse,
@@ -490,8 +517,6 @@ async def chatbot_reply_with_files(
             detail=f"Message cannot exceed {max_length} characters.",
         )
 
-    processed_files = await _process_uploaded_files(files)
-
     # Use default message if only files provided
     final_message = (
         message.strip()
@@ -500,6 +525,7 @@ async def chatbot_reply_with_files(
     )
 
     with provider_manager.activate_provider(selected_provider), track_generation(session_id):
+        processed_files = await _process_uploaded_files(files)
         reply = await asyncio.to_thread(
             get_chatbot_reply,
             session_id,

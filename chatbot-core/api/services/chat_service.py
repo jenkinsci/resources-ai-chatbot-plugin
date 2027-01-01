@@ -21,6 +21,7 @@ from api.prompts.prompts import (
     LOG_SUMMARY_PROMPT,
 )
 
+from api.services.cancellation import is_cancelled
 from api.services.memory import get_session, get_session_async
 from api.services.file_service import MAX_TEXT_CONTENT_LENGTH, format_file_context
 from api.tools.log_parser import (
@@ -103,7 +104,7 @@ def get_chatbot_reply(
     """
     Main chatbot entry point. Retrieves context, constructs a prompt with memory,
     and generates an LLM response. Also updates the memory with the latest exchange,
-    unless generation failed.
+    unless generation failed or was cancelled.
 
     Args:
         session_id (str): The unique ID for the chat session.
@@ -133,6 +134,9 @@ def get_chatbot_reply(
     logger.debug("Generating answer with prompt: %s",
                  _sanitize_log_payload(prompt))
     reply, succeeded = _generate_answer_with_status(prompt)
+    if is_cancelled():
+        logger.info("The reply for session '%s' was cancelled", session_id)
+        return ChatResponse(reply="")
     if not succeeded:
         logger.warning(
             "Skipping memory update for session '%s' after LLM failure", session_id)
@@ -536,8 +540,11 @@ def _generate_answer_with_status(
 
     Returns:
         Tuple[str, bool]: The reply (or fallback message) and True if the
-        provider produced it, False if a fallback message was returned.
+        provider produced it, False if a fallback message was returned or
+        the reply was cancelled.
     """
+    if is_cancelled():
+        return "", False
     provider = get_current_provider() or llm_provider
     if provider is None:
         logger.warning(
