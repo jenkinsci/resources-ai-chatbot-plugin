@@ -53,7 +53,7 @@ http://localhost:8000
 ### Start the Backend Automatically
 
 If the backend runs on the same machine as Jenkins, run `make setup-backend`
-once, then check **Start the backend automatically** under **Manage Jenkins >
+once, then select **Run on this Jenkins machine** under **Manage Jenkins >
 System** and enter the full path to the `chatbot-core` folder.
 
 Jenkins then starts the backend on startup and stops it on shutdown. If a
@@ -62,14 +62,16 @@ goes to `$JENKINS_HOME/logs/resources-ai-chatbot-backend.log`, and startup
 problems are shown in **Manage Jenkins**. This requires a local backend URL
 with a port, such as `http://localhost:8000`.
 
-## Configure the Backend URL
+## Use an External Backend
 
-To connect the plugin to a different backend:
+To connect the plugin to a backend that you start yourself, on this machine or
+another one:
 
 1. Go to **Manage Jenkins > System**.
 2. Find **Resources AI Chatbot Plugin**.
-3. Enter the FastAPI backend URL.
-4. Save the configuration.
+3. Select **Use an external backend** and enter the FastAPI backend URL.
+4. Click **Test connection**.
+5. Save the configuration.
 
 The URL must use `http://` or `https://`. For example:
 
@@ -77,6 +79,11 @@ The URL must use `http://` or `https://`. For example:
 http://localhost:8000
 https://chatbot.example.com
 ```
+
+**Test connection** checks the URL from Jenkins. The chatbot runs in the
+browser and connects to the same URL, so your users must be able to reach it
+too. "The local model is not loaded" is not an error: hosted providers work
+without a local model.
 
 The plugin stores only this URL and the auto-start settings. API keys are not
 entered or returned through this Jenkins configuration.
@@ -133,8 +140,8 @@ latest health-check result and check time.
 If the chatbot cannot connect:
 
 1. Confirm that the FastAPI service is running.
-2. Check the URL under **Manage Jenkins > System > Resources AI Chatbot Plugin**.
-3. Confirm that the configured port is reachable from Jenkins.
+2. Click **Test connection** under **Manage Jenkins > System > Resources AI Chatbot Plugin**.
+3. Confirm that the configured URL is also reachable from your browser.
 4. Refresh the Jenkins page after changing the configuration.
 
 If RAG answers are unavailable, confirm that `make run-data-pipeline` finished successfully and check `logs/data-pipeline.log` for errors.

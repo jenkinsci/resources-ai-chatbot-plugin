@@ -4,7 +4,7 @@
 
 ### Overview
 
-The build failure diagnosis flow helps a user investigate a failed Jenkins build from its console page. The frontend detects a completed build with the `FAILURE` result, offers an analysis action, and reads the console output from the page.
+The build failure diagnosis flow helps a user investigate a failed Jenkins build from its console page. The frontend detects a completed build with the `FAILURE` result, offers an analysis action, and reads the log of the build from Jenkins.
 
 Before the log reaches the chatbot, the backend extracts the error sections most likely to explain the failure and redacts common secrets. The user can review or edit the prepared excerpt before sending it. The final request carries the excerpt as an attached file, `jenkins-build.log`. The backend searches the documentation for the error in this file, and adds the file to the prompt.
 
@@ -49,7 +49,7 @@ flowchart TD
     A[Failed Jenkins console page] --> B[Read build result from Jenkins API]
     B -->|FAILURE| C[Show analysis action]
     B -->|Other result or unavailable| Z[Do not show action]
-    C --> D[Read console output]
+    C --> D[Read the build log from Jenkins]
     D --> E[POST /log-preview]
     E --> F[Extract relevant error lines]
     F --> G[Redact secrets]
@@ -59,6 +59,10 @@ flowchart TD
     J --> K[Use log-analysis prompt]
     K --> L[Return diagnosis]
 ```
+
+### Build Log
+
+The console page only contains the last 150 KB of a log. An error further up, like a failing test in the middle of a long build, is missing there. So [`fetchBuildLog()`](../../frontend/src/utils/buildFailureAnalysis.ts) reads the log from `logText/progressiveText` of the build, with the Jenkins session of the user. If a log is longer than 5 MB, it reads the complete lines in the last 5 MB. If Jenkins does not send the log or its size, the output on the page is used, with the same limit.
 
 ### Log Preview Endpoint
 
@@ -84,7 +88,7 @@ Response body:
 }
 ```
 
-The endpoint does not invoke the LLM. It prepares a preview only, allowing the user to inspect the sanitized excerpt before analysis.
+The endpoint does not invoke the LLM. It prepares a preview only, allowing the user to inspect the sanitized excerpt before analysis. The preview has at most 10,000 characters, the same as an uploaded log. If the error sections are longer, `shorten_log()` keeps the error lines first.
 
 ### Diagnosis Request
 
@@ -108,7 +112,7 @@ The backend recognizes the excerpt by its file name, `BUILD_LOG_FILENAME` in [`c
 
 [`extract_relevant_log_lines()`](../../chatbot-core/api/tools/log_parser.py) searches for Jenkins error anchors, including `[ERROR]`, `[FATAL]`, `FATAL:`, `BUILD FAILURE`, and `FAILURE: Build failed`.
 
-For each error it keeps nearby lines before and after the match. If no error anchor is found, it returns the final lines of the console output. Jenkins wrapper failures such as `script returned exit code` are used as a fallback, and the final failure footer is retained when it follows the selected error section.
+For each error it keeps nearby lines before and after the match. If none of these is found, it looks for a plain `ERROR:` line, which Jenkins and its plugins print for failures such as `ERROR: Failed to parse POMs`. Without any error anchor, it returns the final lines of the console output. Jenkins wrapper failures such as `script returned exit code` are used as a fallback, and the final failure footer is retained when it follows the selected error section.
 
 ### Secret Redaction
 

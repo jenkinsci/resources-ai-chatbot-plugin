@@ -544,6 +544,43 @@ class TestDeclarativeReviewCases:
         assert not result.is_valid
         assert any("post" in error and "body" in error for error in result.errors)
 
+    @pytest.mark.parametrize("conditions, duplicate", [
+        ("always {} always {}", "always"),
+        ("failure { echo 'first' }; success {} failure() { echo 'again' }", "failure"),
+        ("custom {} /* repeated */ custom {}", "custom"),
+    ])
+    def test_duplicate_post_conditions(self, conditions, duplicate):
+        script = self.pipeline[:-1] + "post { " + conditions + " } }"
+        result = validate_pipeline_syntax(script)
+        assert not result.is_valid
+        assert result.errors == [f"Duplicate post-condition '{duplicate}'."]
+
+    @pytest.mark.parametrize("section", [
+        "steps {} post { success {} success {} }",
+        "matrix { stages { stage('Cell') { steps {} } } post { success {} success {} } }",
+    ])
+    def test_duplicate_nested_post_conditions(self, section):
+        result = validate_pipeline_syntax(self.pipeline.replace("steps { echo 'ok' }", section))
+        assert not result.is_valid
+        assert result.errors == ["Duplicate post-condition 'success'."]
+
+    def test_same_condition_in_separate_post_blocks(self):
+        script = """
+            pipeline {
+                agent any
+                stages {
+                    stage('Build') {
+                        steps { echo 'build' }
+                        post { always { echo 'stage' } }
+                    }
+                }
+                post { always { echo 'pipeline' } }
+            }
+        """
+        result = validate_pipeline_syntax(script)
+        assert result.is_valid, result.errors
+        assert not result.warnings
+
     def test_post_reports_each_missing_body_without_scanning_nested_steps(self):
         script = self.pipeline[:-1] + """
             post {

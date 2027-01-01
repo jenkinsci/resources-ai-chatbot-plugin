@@ -544,6 +544,43 @@ def test_redacts_truncated_private_key_block():
     assert sanitize_logs(raw) == "before\n[REDACTED_PRIVATE_KEY]"
 
 
+def test_redacts_complete_pgp_private_key_block():
+    """Replace a complete PGP private-key block with one marker."""
+    raw = "\n".join(
+        [
+            "before",
+            "-----BEGIN PGP PRIVATE KEY BLOCK-----",
+            "key material",
+            "-----END PGP PRIVATE KEY BLOCK-----",
+            "after",
+        ]
+    )
+
+    assert sanitize_logs(raw) == "before\n[REDACTED_PRIVATE_KEY]\nafter"
+
+
+def test_redacts_truncated_pgp_private_key_block():
+    """Replace a PGP private-key block even when its closing marker is missing."""
+    raw = "before\n-----BEGIN PGP PRIVATE KEY BLOCK-----\ntruncated key"
+
+    assert sanitize_logs(raw) == "before\n[REDACTED_PRIVATE_KEY]"
+
+
+def test_preserves_pgp_public_key_block():
+    """Leave a PGP public-key block unchanged."""
+    raw = "\n".join(
+        [
+            "before",
+            "-----BEGIN PGP PUBLIC KEY BLOCK-----",
+            "key material",
+            "-----END PGP PUBLIC KEY BLOCK-----",
+            "after",
+        ]
+    )
+
+    assert sanitize_logs(raw) == raw
+
+
 def test_preserves_normal_non_secret_log_lines():
     """Leave ordinary diagnostic lines unchanged."""
     raw = "\n".join(

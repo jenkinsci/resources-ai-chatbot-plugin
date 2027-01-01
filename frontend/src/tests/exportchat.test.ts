@@ -151,8 +151,8 @@ describe("exportchat", () => {
   });
 
   describe("exportAsPdf", () => {
-    it("exports pdf", () => {
-      exportAsPdf(messages);
+    it("exports pdf", async () => {
+      await exportAsPdf(messages);
 
       expect(jsPDF).toHaveBeenCalledTimes(1);
       expect(mockText).toHaveBeenCalledTimes(2);
@@ -161,8 +161,8 @@ describe("exportchat", () => {
       expect(mockSave).toHaveBeenCalledWith("chat.pdf");
     });
 
-    it("paginates when content overflows page height", () => {
-      exportAsPdf([
+    it("paginates when content overflows page height", async () => {
+      await exportAsPdf([
         { id: "1", sender: "user", text: "a" },
         { id: "2", sender: "user", text: "b" },
         { id: "3", sender: "user", text: "c" },
@@ -172,21 +172,21 @@ describe("exportchat", () => {
       expect(mockAddPage).toHaveBeenCalledTimes(1);
     });
 
-    it("paginates wrapped lines from a single message", () => {
+    it("paginates wrapped lines from a single message", async () => {
       mockSplitTextToSize.mockImplementationOnce(() => [
         "line1",
         "line2",
         "line3",
       ]);
 
-      exportAsPdf([{ id: "1", sender: "user", text: "long" }]);
+      await exportAsPdf([{ id: "1", sender: "user", text: "long" }]);
 
       expect(mockText).toHaveBeenCalledTimes(3);
       expect(mockAddPage).toHaveBeenCalledTimes(1);
     });
 
-    it("handles empty messages", () => {
-      exportAsPdf([]);
+    it("handles empty messages", async () => {
+      await exportAsPdf([]);
 
       expect(mockText).not.toHaveBeenCalled();
       expect(mockSave).toHaveBeenCalledWith("chat.pdf");
