@@ -39,6 +39,9 @@ def load_faiss_index(path, logger):
     try:
         logger.info("Loading FAISS index from %s...", path)
         index = faiss.read_index(path)
+        if isinstance(index, faiss.IndexIVF):
+            # Search all clusters. With the saved 20 of 256, many of the closest chunks are missed.
+            index.nprobe = index.nlist
         logger.info("FAISS index loaded successfully.")
         return index
     except (OSError, FileNotFoundError) as e:

@@ -1,6 +1,7 @@
 """Unit Tests for retrieve_utils module."""
 
 import os
+import faiss
 import numpy as np
 import pytest
 from rag.retriever.retriever_utils import load_vector_index, search_index, VECTOR_STORE_DIR
@@ -162,3 +163,19 @@ def test_search_index_ignores_missing_neighbors(mocker):
     data, scores = search_index(np.array([0.1]), index, metadata, mocker.Mock(), 2)
     assert data == metadata
     assert scores == [0.8]
+
+
+@pytest.mark.parametrize("source_name", ["plugins", "docs", "discourse"])
+def test_loaded_index_searches_all_clusters(source_name, mocker, tmp_path):
+    """The saved index searches 1 of its 10 clusters, the loaded one searches all 10."""
+    vectors = np.random.default_rng(0).random((400, 4), dtype=np.float32)
+    saved_index = faiss.index_factory(4, "IVF10,Flat")
+    saved_index.train(vectors)
+    saved_index.add(vectors)
+    faiss.write_index(saved_index, str(tmp_path / f"{source_name}_index.idx"))
+    mocker.patch("rag.retriever.retriever_utils.VECTOR_STORE_DIR", str(tmp_path))
+
+    index, _ = load_vector_index(mocker.Mock(), source_name)
+
+    assert saved_index.nprobe == 1
+    assert index.nprobe == index.nlist == 10
