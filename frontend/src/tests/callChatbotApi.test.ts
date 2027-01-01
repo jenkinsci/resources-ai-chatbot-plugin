@@ -58,6 +58,24 @@ describe("callChatbotApi", () => {
     expect(result).toBe(fallback);
   });
 
+  it("reports the timeout signal reason when the request times out", async () => {
+    const log = jest.spyOn(console, "error").mockImplementation(() => {});
+    fetchMock.mockImplementationOnce(
+      (_url: FetchInput, init?: RequestInit) =>
+        new Promise((_, reject) => {
+          const signal = init?.signal as AbortSignal;
+          signal.addEventListener("abort", () => reject(signal.reason));
+        }) as Promise<Response>,
+    );
+    const fallback = { error: "timeout" };
+    const result = await callChatbotApi("slow", {}, fallback, 5);
+    expect(result).toBe(fallback);
+    expect(log).toHaveBeenCalledWith(
+      "API request to slow timed out after 5ms.",
+    );
+    log.mockRestore();
+  });
+
   it("aborts when caller signal is aborted", async () => {
     const controller = new AbortController();
     fetchMock.mockImplementationOnce(

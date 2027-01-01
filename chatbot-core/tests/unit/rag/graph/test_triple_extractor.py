@@ -1,5 +1,7 @@
 """Unit tests for GraphRAG deterministic triple extraction."""
 
+import pytest
+
 from rag.graph.schema import GraphRelationType
 from rag.graph.triple_extractor import (
     build_candidate_variants,
@@ -212,6 +214,17 @@ def test_reverse_target_scan_returns_targets_in_text_order():
     assert [target.entity_id for target in targets] == ["git", "credentials"]
 
 
+def test_reverse_scan_keeps_a_separately_named_suffix_plugin():
+    """A shorter plugin name still counts when mentioned on its own."""
+    targets = resolve_target_entities(
+        "Credentials Plugin, Git Plugin and SSH Credentials Plugin",
+        build_plugin_lookup(build_plugin_ids() | {"ssh-credentials"}),
+        scan_from_end=True,
+    )
+
+    assert [target.entity_id for target in targets] == ["credentials", "git", "ssh-credentials"]
+
+
 def test_target_scan_keeps_targets_after_boundary_words():
     """
     Verify explanatory words do not hide a valid target plugin.
@@ -267,6 +280,64 @@ def test_accepts_explicit_plugin_relation_subject():
 
     assert len(triples) == 1
     assert triples[0].target.entity_id == "git"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Blue Ocean does not require the Git plugin.",
+        "Blue Ocean doesn't require the Git plugin.",
+        "Blue Ocean doesn\u2019t require the Git plugin.",
+        "Blue Ocean does not directly require the Git plugin.",
+        "Blue Ocean does not actually require the Git plugin.",
+        "Blue Ocean does not currently require the Git plugin.",
+        "Blue Ocean does not necessarily require the Git plugin.",
+        "Blue Ocean does not really require the Git plugin.",
+        "Blue Ocean does not strictly require the Git plugin.",
+        "Blue Ocean cannot conflict with the JUnit plugin.",
+        "Blue Ocean no longer depends on the Git plugin.",
+        "Blue Ocean never conflicts with the JUnit plugin.",
+        "Blue Ocean is not incompatible with the JUnit plugin.",
+        "The Git plugin is not an optional dependency.",
+    ],
+)
+def test_skips_negated_relations(text):
+    """
+    Verify negated wording is not stored as a relationship.
+    """
+    assert not extract_triples_from_chunk(
+        build_chunk("blueocean", text),
+        build_plugin_ids(),
+    )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Blue Ocean does not need a server but requires the Git plugin.",
+        "Blue Ocean not only requires the Git plugin but also Java.",
+        "Blue Ocean not merely requires the Git plugin but also Java.",
+        "Blue Ocean not simply requires the Git plugin but also Java.",
+        "Blue Ocean not solely requires the Git plugin but also Java.",
+        "Blue Ocean not just requires the Git plugin but also Java.",
+        "Blue Ocean not exclusively requires the Git plugin but also Java.",
+        "Blue Ocean does not require the JUnit plugin but depends on the Git plugin.",
+        "Blue Ocean requires the Git plugin but does not require the JUnit plugin.",
+        "Blue Ocean depends on the Git plugin and never conflicts with the JUnit plugin.",
+    ],
+)
+def test_keeps_relation_when_negation_belongs_elsewhere(text):
+    """
+    Verify a negation elsewhere in the text does not hide a real relationship.
+    """
+    triples = extract_triples_from_chunk(
+        build_chunk("blueocean", text),
+        build_plugin_ids(),
+    )
+
+    assert [(triple.relation, triple.target.entity_id) for triple in triples] == [
+        (GraphRelationType.DEPENDS_ON.value, "git")
+    ]
 
 
 def test_filters_historical_changelog_dependency_spans():
@@ -375,6 +446,20 @@ def test_extracts_optional_target_before_relation_phrase():
     assert len(triples) == 1
     assert triples[0].relation == GraphRelationType.OPTIONAL_DEPENDS_ON.value
     assert triples[0].target.entity_id == "git"
+
+
+def test_optional_dependency_does_not_include_a_plugin_name_suffix():
+    """SSH Credentials Plugin alone should produce only one dependency."""
+    chunk = build_chunk(
+        "source-plugin",
+        "The SSH Credentials Plugin is an optional dependency for this plugin.",
+    )
+
+    triples = extract_triples_from_chunk(chunk, build_plugin_ids() | {"ssh-credentials"})
+
+    assert [(triple.relation, triple.target.entity_id) for triple in triples] == [
+        (GraphRelationType.OPTIONAL_DEPENDS_ON.value, "ssh-credentials"),
+    ]
 
 
 def test_preceding_target_is_included_in_dependency_evidence():
