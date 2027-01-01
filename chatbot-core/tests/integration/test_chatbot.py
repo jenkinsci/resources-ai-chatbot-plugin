@@ -382,6 +382,34 @@ def test_analyze_build_searches_for_the_new_failing_test(client, analyze_build, 
     assert searched == {NEW_FAILED_TEST}
 
 
+def test_analyze_build_finds_an_early_error_of_a_long_log(client, analyze_build):
+    """The only error is at the start, so the console page with the last 150 KB misses it."""
+    error = f"[ERROR] {NEW_FAILED_TEST}"
+    log = "\n".join([error] + ["[INFO] " + "x" * 90] * 2000)
+
+    preview = client.post("/log-preview", json={"log_text": log}).json()["preview"]
+    searched, _ = analyze_build(preview)
+
+    assert error not in log[-150 * 1024:]
+    assert error in preview
+    assert searched == {NEW_FAILED_TEST}
+
+
+def test_preview_of_a_whole_log_keeps_every_error(client, analyze_build):
+    """If the lines around the errors don't fit, the errors still do, also the first one."""
+    errors = [f"[ERROR] {NEW_FAILED_TEST}"] + [f"[ERROR] step {i} failed" for i in range(40)]
+    log = "\n".join(
+        line for error in errors for line in [error] + ["[INFO] " + "x" * 90] * 500
+    )
+
+    preview = client.post("/log-preview", json={"log_text": log}).json()["preview"]
+    _, query_prompts = analyze_build(preview)
+
+    assert len(preview) <= MAX_TEXT_CONTENT_LENGTH
+    assert all(error in preview for error in errors)
+    assert all(error in query_prompts[0] for error in errors)
+
+
 @pytest.mark.parametrize("log", ["", " \n\t\n"])
 def test_analyze_build_with_an_empty_log_searches_for_the_message(analyze_build, log):
     """An empty log is not sent to the model for a search query."""

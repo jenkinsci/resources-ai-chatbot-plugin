@@ -14,9 +14,9 @@ SECRET_NAME_RE = re.compile(
 
 # Private key blocks may be complete or truncated at the end of a console log.
 PRIVATE_KEY_PATTERN = re.compile(
-    r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----"
+    r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----"
     r".*?"
-    r"(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|\Z)",
+    r"(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|\Z)",
     re.DOTALL,
 )
 
@@ -217,8 +217,9 @@ REDACTION_PATTERNS = (
         r"\1[REDACTED]",
     ),
     # Passwords embedded in URLs, e.g. https://user:p@ss@example.com (up to the last "@").
+    # The user name may be empty, as in redis://:password@host.
     (
-        re.compile(r"(?i)(\b[a-z][a-z0-9+.-]*://[^/\s:@]+:)([^\s/?#'\"]+)(@)"),
+        re.compile(r"(?i)(\b[a-z][a-z0-9+.-]*://[^/\s:@]*:)([^\s/?#'\"]+)(@)"),
         r"\1[REDACTED]\3",
     ),
     # Sensitive query-string values while preserving surrounding params.
