@@ -18,6 +18,7 @@ import org.kohsuke.stapler.verb.POST;
 @Extension
 public class BackendConfiguration extends GlobalConfiguration {
     private static final String DEFAULT_BACKEND_URL = "http://localhost:8000";
+    private static final String LOCAL = "local";
 
     private String backendUrl = DEFAULT_BACKEND_URL;
     private boolean autoStartBackend;
@@ -45,6 +46,16 @@ public class BackendConfiguration extends GlobalConfiguration {
         return backendUrl == null || backendUrl.isBlank() ? DEFAULT_BACKEND_URL : backendUrl;
     }
 
+    /**
+     * Returns the URL to suggest for a backend on this machine. An external URL is not usable there.
+     *
+     * @return the configured backend URL if Jenkins can start a backend on it, otherwise the default one
+     */
+    public String getLocalBackendUrl() {
+        String url = getBackendUrl();
+        return isLocalUrlWithPort(url) ? url : DEFAULT_BACKEND_URL;
+    }
+
     public boolean isAutoStartBackend() {
         return autoStartBackend;
     }
@@ -55,9 +66,13 @@ public class BackendConfiguration extends GlobalConfiguration {
 
     @Override
     public boolean configure(StaplerRequest2 request, JSONObject json) throws Descriptor.FormException {
-        String configuredUrl = json.optString("backendUrl", DEFAULT_BACKEND_URL);
-        boolean autoStart = json.optBoolean("autoStartBackend");
-        String directory = json.optString("backendDirectory", "").trim();
+        // The form only submits the fields of the selected option.
+        JSONObject location = json.getJSONObject("backendLocation");
+        boolean autoStart = LOCAL.equals(location.getString("value"));
+        String configuredUrl = location.optString("backendUrl", DEFAULT_BACKEND_URL);
+        // Keep the directory while an external backend is used, so switching back does not lose it.
+        String directory =
+                autoStart ? location.optString("backendDirectory", "").trim() : backendDirectory;
 
         String url;
         try {
@@ -94,6 +109,36 @@ public class BackendConfiguration extends GlobalConfiguration {
         }
         String error = BackendProcess.validateDirectory(value);
         return error == null ? FormValidation.ok() : FormValidation.error(error);
+    }
+
+    /**
+     * Checks from Jenkins whether the chatbot backend answers at the given URL.
+     *
+     * @param backendUrl the URL in the form, which may not be saved yet
+     * @return the result to show next to the button
+     */
+    @POST
+    public FormValidation doTestConnection(@QueryParameter String backendUrl) {
+        Jenkins.get().checkPermission(Jenkins.ADMINISTER);
+        String url;
+        try {
+            url = normalizeBackendUrl(backendUrl);
+        } catch (IllegalArgumentException exception) {
+            return FormValidation.error(exception.getMessage());
+        }
+
+        BackendProcess.HealthCheck check = BackendProcess.check(url);
+        return switch (check.health()) {
+            case RUNNING ->
+                FormValidation.ok("Jenkins can reach the chatbot backend. "
+                        + (check.localModelLoaded()
+                                ? "The local model is loaded."
+                                : "The local model is not loaded, which is fine if you use a hosted provider."));
+            case NOT_RUNNING -> FormValidation.error("Nothing answers at " + url + ".");
+            case OTHER_SERVICE ->
+                FormValidation.error(
+                        "Something is using " + url + ", but it does not answer like the chatbot backend.");
+        };
     }
 
     private static boolean isLocalUrlWithPort(String url) {
