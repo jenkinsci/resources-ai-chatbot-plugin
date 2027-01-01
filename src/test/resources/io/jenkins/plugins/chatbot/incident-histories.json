@@ -1,0 +1,248 @@
+[
+  {
+    "name": "one cause breaks three tests for six builds",
+    "watchFrom": 11,
+    "delivery": [11, 12, 13, 14, 15, 16, 17],
+    "reports": {
+      "10": {"passed": ["db.read", "db.write", "db.migrate"]},
+      "11": {"failed": ["db.read", "db.write", "db.migrate"]},
+      "12": {"failed": ["db.read", "db.write", "db.migrate"]},
+      "13": {"failed": ["db.read", "db.write", "db.migrate"]},
+      "14": {"failed": ["db.read", "db.write", "db.migrate"]},
+      "15": {"failed": ["db.read", "db.write", "db.migrate"]},
+      "16": {"failed": ["db.read", "db.write", "db.migrate"]},
+      "17": {"passed": ["db.read", "db.write", "db.migrate"]}
+    },
+    "incidents": [
+      {
+        "cause": "database container does not start",
+        "introduced": 11,
+        "failures": {
+          "11": ["db.read", "db.write", "db.migrate"],
+          "12": ["db.read", "db.write", "db.migrate"],
+          "13": ["db.read", "db.write", "db.migrate"],
+          "14": ["db.read", "db.write", "db.migrate"],
+          "15": ["db.read", "db.write", "db.migrate"],
+          "16": ["db.read", "db.write", "db.migrate"]
+        }
+      }
+    ]
+  },
+  {
+    "name": "recurring failure, recovery, missing reports and a different failure",
+    "watchFrom": 11,
+    "delivery": [11, 12, 13, 14, 15, 16, 17, 18],
+    "reports": {
+      "10": {"passed": ["login", "search"]},
+      "11": {"failed": ["login"], "passed": ["search"]},
+      "12": {"failed": ["login"], "passed": ["search"]},
+      "13": {"failed": ["login"], "passed": ["search"]},
+      "14": {"passed": ["login", "search"]},
+      "16": {"failed": ["search"], "passed": ["login"]},
+      "18": {"failed": ["search"], "passed": ["login"]}
+    },
+    "incidents": [
+      {
+        "cause": "session cookie renamed",
+        "introduced": 11,
+        "failures": {"11": ["login"], "12": ["login"], "13": ["login"]}
+      },
+      {
+        "cause": "search index mapping changed",
+        "introduced": 16,
+        "failures": {"16": ["search"], "18": ["search"]}
+      }
+    ]
+  },
+  {
+    "name": "two unrelated causes start in the same build",
+    "watchFrom": 11,
+    "delivery": [11, 12, 13],
+    "reports": {
+      "10": {"passed": ["tls.connect", "tls.renew", "price.round"]},
+      "11": {"failed": ["tls.connect", "tls.renew", "price.round"]},
+      "12": {"failed": ["tls.connect", "tls.renew", "price.round"]},
+      "13": {"failed": ["price.round"], "passed": ["tls.connect", "tls.renew"]}
+    },
+    "incidents": [
+      {
+        "cause": "test certificate expired",
+        "introduced": 11,
+        "failures": {"11": ["tls.connect", "tls.renew"], "12": ["tls.connect", "tls.renew"]}
+      },
+      {
+        "cause": "rounding mode changed",
+        "introduced": 11,
+        "failures": {"11": ["price.round"], "12": ["price.round"], "13": ["price.round"]}
+      }
+    ]
+  },
+  {
+    "name": "one cause spreads over three builds",
+    "watchFrom": 11,
+    "delivery": [11, 12, 13],
+    "reports": {
+      "10": {"passed": ["pool.a", "pool.b", "pool.c"]},
+      "11": {"failed": ["pool.a"], "passed": ["pool.b", "pool.c"]},
+      "12": {"failed": ["pool.a", "pool.b"], "passed": ["pool.c"]},
+      "13": {"failed": ["pool.a", "pool.b", "pool.c"]}
+    },
+    "incidents": [
+      {
+        "cause": "connection pool leak",
+        "introduced": 11,
+        "failures": {"11": ["pool.a"], "12": ["pool.a", "pool.b"], "13": ["pool.a", "pool.b", "pool.c"]}
+      }
+    ]
+  },
+  {
+    "name": "flaky test fails every other build",
+    "watchFrom": 11,
+    "delivery": [11, 12, 13, 14, 15],
+    "reports": {
+      "10": {"passed": ["upload"]},
+      "11": {"failed": ["upload"]},
+      "12": {"passed": ["upload"]},
+      "13": {"failed": ["upload"]},
+      "14": {"passed": ["upload"]},
+      "15": {"failed": ["upload"]}
+    },
+    "incidents": [
+      {
+        "cause": "race in the upload test",
+        "introduced": 11,
+        "failures": {"11": ["upload"], "13": ["upload"], "15": ["upload"]}
+      }
+    ]
+  },
+  {
+    "name": "two causes are hidden by builds without a report",
+    "watchFrom": 11,
+    "delivery": [11, 12, 13, 14],
+    "reports": {
+      "10": {"passed": ["cart", "mail"]},
+      "13": {"failed": ["cart", "mail"]},
+      "14": {"failed": ["cart", "mail"]}
+    },
+    "incidents": [
+      {
+        "cause": "cart total ignores discounts",
+        "introduced": 11,
+        "failures": {"13": ["cart"], "14": ["cart"]}
+      },
+      {
+        "cause": "mail template removed",
+        "introduced": 12,
+        "failures": {"13": ["mail"], "14": ["mail"]}
+      }
+    ]
+  },
+  {
+    "name": "second build finishes before the first",
+    "watchFrom": 10,
+    "delivery": [11, 10, 12],
+    "reports": {
+      "9": {"passed": ["api.get", "api.put"]},
+      "10": {"failed": ["api.get", "api.put"]},
+      "11": {"failed": ["api.get", "api.put"]},
+      "12": {"failed": ["api.get", "api.put"]}
+    },
+    "incidents": [
+      {
+        "cause": "API route renamed",
+        "introduced": 10,
+        "failures": {"10": ["api.get", "api.put"], "11": ["api.get", "api.put"], "12": ["api.get", "api.put"]}
+      }
+    ]
+  },
+  {
+    "name": "new branch whose first build has no report",
+    "watchFrom": 1,
+    "delivery": [1, 2, 3, 4],
+    "reports": {
+      "2": {"failed": ["legacy"], "passed": ["export"]},
+      "3": {"failed": ["legacy", "export"]},
+      "4": {"failed": ["legacy", "export"]}
+    },
+    "incidents": [
+      {
+        "cause": "export format changed",
+        "introduced": 3,
+        "failures": {"3": ["export"], "4": ["export"]}
+      }
+    ]
+  },
+  {
+    "name": "test that was flaky before the watch",
+    "watchFrom": 10,
+    "delivery": [10, 11, 12],
+    "reports": {
+      "9": {"failed": ["legacy"]},
+      "10": {"passed": ["legacy"]},
+      "11": {"failed": ["legacy"]},
+      "12": {"passed": ["legacy"]}
+    },
+    "incidents": []
+  },
+  {
+    "name": "recovered test breaks for another reason while the incident is open",
+    "watchFrom": 10,
+    "delivery": [10, 11, 12, 13],
+    "reports": {
+      "9": {"passed": ["queue.add", "queue.drain"]},
+      "10": {"failed": ["queue.add", "queue.drain"]},
+      "11": {"failed": ["queue.drain"], "passed": ["queue.add"]},
+      "12": {"failed": ["queue.add", "queue.drain"]},
+      "13": {"passed": ["queue.add", "queue.drain"]}
+    },
+    "incidents": [
+      {
+        "cause": "queue lock not released",
+        "introduced": 10,
+        "failures": {"10": ["queue.add", "queue.drain"], "11": ["queue.drain"], "12": ["queue.drain"]}
+      },
+      {
+        "cause": "queue.add signature changed",
+        "introduced": 12,
+        "failures": {"12": ["queue.add"]}
+      }
+    ]
+  },
+  {
+    "name": "failing test is skipped, then not run, then fails again",
+    "watchFrom": 10,
+    "delivery": [10, 11, 12, 13, 14],
+    "reports": {
+      "9": {"passed": ["report.pdf", "report.csv"]},
+      "10": {"failed": ["report.pdf"], "passed": ["report.csv"]},
+      "11": {"skipped": ["report.pdf"], "passed": ["report.csv"]},
+      "12": {"passed": ["report.csv"]},
+      "13": {"failed": ["report.pdf"], "passed": ["report.csv"]},
+      "14": {"passed": ["report.pdf", "report.csv"]}
+    },
+    "incidents": [
+      {
+        "cause": "PDF font missing",
+        "introduced": 10,
+        "failures": {"10": ["report.pdf"], "13": ["report.pdf"]}
+      }
+    ]
+  },
+  {
+    "name": "build before the watch has no report",
+    "watchFrom": 10,
+    "delivery": [10, 11],
+    "reports": {
+      "8": {"failed": ["legacy"], "passed": ["sync"]},
+      "10": {"failed": ["legacy", "sync"]},
+      "11": {"failed": ["legacy"], "passed": ["sync"]}
+    },
+    "incidents": [
+      {
+        "cause": "sync timeout too short",
+        "introduced": 10,
+        "failures": {"10": ["sync"]}
+      }
+    ]
+  }
+]
