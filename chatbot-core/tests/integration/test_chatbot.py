@@ -4,6 +4,7 @@ import asyncio
 import json
 import time
 from pathlib import Path
+from threading import Event
 
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
@@ -599,6 +600,11 @@ async def _stream_reply(**_kwargs):
     yield " from the stream"
 
 
+async def _failing_stream_reply(**_kwargs):
+    yield "Partial reply"
+    raise RuntimeError("Provider failed after the first token")
+
+
 async def _app_with_stream_timeout(scope, receive, send):
     # A missing end frame would otherwise leave TestClient waiting on the socket.
     timeout = 5 if scope["type"] == "websocket" else None
@@ -661,3 +667,69 @@ def test_streamed_session_survives_restart(
             {"role": "human", "content": "Continue after restart"},
             {"role": "ai", "content": "Welcome back"},
         ]
+
+
+@pytest.mark.parametrize("transport", ["text", "upload", "stream"])
+def test_failed_reply_preserves_existing_transcript(
+    transport, tmp_path, mocker, mock_llm_provider, mock_get_relevant_documents
+):
+    """A failed reply must not replace or extend a previously persisted turn."""
+    mock_llm_provider.generate.return_value = "Previous answer"
+    mock_get_relevant_documents.return_value = ([], [])
+    mocker.patch.object(main.chatbot, "provider_manager", ProviderManager(mock_llm_provider))
+    mocker.patch.object(main, "sync_provider_env")
+    mocker.patch.object(main, "refresh_graph_if_stale")
+    mocker.patch("api.services.chat_service.build_graph_runtime_context", None)
+    mocker.patch(
+        "api.services.chat_service._get_agent_tool_calls",
+        side_effect=AssertionError("Ordinary chat must not enter the agentic pipeline"),
+    )
+    persisted = Event()
+    def record_persistence(session_id, persist_session=memory.persist_session):
+        persist_session(session_id)
+        persisted.set()
+
+    mocker.patch.object(main.chatbot, "persist_session", side_effect=record_persistence)
+    session_url = f"{main.CONFIG['api']['prefix']}/sessions"
+    with TestClient(_app_with_stream_timeout) as client:
+        session_id = client.post(session_url).json()["session_id"]
+        session_url = f"{session_url}/{session_id}"
+        previous_turn = [
+            {"role": "human", "content": "Previous question"},
+            {"role": "ai", "content": "Previous answer"},
+        ]
+        response = client.post(
+            f"{session_url}/message", json={"message": "Previous question"}
+        )
+        assert response.status_code == 200
+        assert persisted.wait(5), "Previous turn was not persisted"
+        snapshot = tmp_path / "sessions" / f"{session_id}.json"
+        assert json.loads(snapshot.read_text(encoding="utf-8")) == previous_turn
+        persisted.clear()
+        mock_llm_provider.generate.side_effect = RuntimeError("Provider unavailable")
+        mock_llm_provider.generate_stream = _failing_stream_reply
+        fallback = "Sorry, I'm having trouble generating a response right now."
+
+        if transport == "stream":
+            with client.websocket_connect(f"{session_url}/stream") as socket:
+                socket.send_json({"message": "Next question"})
+                assert socket.receive_json() == {"token": "Partial reply"}
+                assert socket.receive_json() == {"token": fallback}
+                assert socket.receive_json() == {"end": True}
+        else:
+            if transport == "upload":
+                response = client.post(
+                    f"{session_url}/message/upload",
+                    data={"message": "Next question"},
+                    files={"files": ("sample.txt", b"Attachment text", "text/plain")},
+                )
+            else:
+                response = client.post(
+                    f"{session_url}/message", json={"message": "Next question"}
+                )
+            assert response.status_code == 200
+            assert response.json() == {"reply": fallback}
+
+        assert persisted.wait(5), "Reply persistence did not finish"
+        assert client.get(f"{session_url}/message").json()["messages"] == previous_turn
+        assert json.loads(snapshot.read_text(encoding="utf-8")) == previous_turn
