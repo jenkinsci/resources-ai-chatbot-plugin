@@ -84,6 +84,7 @@ export const Header = ({
   const runExport = async (
     download: (messages: Message[]) => void | Promise<void>,
   ) => {
+    closeExportMenu();
     try {
       await download(messages);
     } catch (error) {
@@ -215,10 +216,7 @@ export const Header = ({
                       <button
                         key={extension}
                         type="button"
-                        onClick={() => {
-                          void runExport(download);
-                          closeExportMenu();
-                        }}
+                        onClick={() => void runExport(download)}
                       >
                         <Icon size={15} aria-hidden="true" />
                         <span>{label}</span>
