@@ -18,7 +18,10 @@ import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.time.Duration;
 import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import jenkins.model.Jenkins;
@@ -30,6 +33,7 @@ public class BackendProcess extends AdministrativeMonitor {
     private static final Logger LOGGER = Logger.getLogger(BackendProcess.class.getName());
     private static final String[] PYTHON_PATHS = {"venv/bin/python", "venv/Scripts/python.exe"};
     private static final Duration STARTUP_TIMEOUT = Duration.ofMinutes(5);
+    private static final Duration HEALTH_TIMEOUT = Duration.ofSeconds(5);
     private static final HttpClient HTTP_CLIENT =
             HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
 
@@ -38,6 +42,8 @@ public class BackendProcess extends AdministrativeMonitor {
         NOT_RUNNING,
         OTHER_SERVICE
     }
+
+    record HealthCheck(Health health, boolean localModelLoaded) {}
 
     private Process process;
     private int generation;
@@ -227,32 +233,48 @@ public class BackendProcess extends AdministrativeMonitor {
     }
 
     static Health checkHealth(String backendUrl) {
+        return check(backendUrl).health();
+    }
+
+    static HealthCheck check(String backendUrl) {
         HttpRequest request = HttpRequest.newBuilder(URI.create(backendUrl + "/health"))
                 .timeout(Duration.ofSeconds(3))
                 .GET()
                 .build();
+        CompletableFuture<HttpResponse<String>> pending =
+                HTTP_CLIENT.sendAsync(request, HttpResponse.BodyHandlers.ofString());
         try {
-            HttpResponse<String> response = HTTP_CLIENT.send(request, HttpResponse.BodyHandlers.ofString());
-            if (response.statusCode() == 200 && isChatbotHealthResponse(response.body())) {
-                return Health.RUNNING;
-            }
-            return Health.OTHER_SERVICE;
-        } catch (ConnectException | HttpConnectTimeoutException exception) {
-            return Health.NOT_RUNNING;
-        } catch (IOException exception) {
-            return Health.OTHER_SERVICE;
+            // The request timeout ends with the headers, so a body that never ends needs its own limit.
+            HttpResponse<String> response = pending.get(HEALTH_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
+            JSONObject body = response.statusCode() == 200 ? parseHealthResponse(response.body()) : null;
+            return body == null
+                    ? new HealthCheck(Health.OTHER_SERVICE, false)
+                    : new HealthCheck(Health.RUNNING, body.optBoolean("llm_available"));
+        } catch (ExecutionException exception) {
+            Throwable cause = exception.getCause();
+            boolean unreachable = cause instanceof ConnectException || cause instanceof HttpConnectTimeoutException;
+            return new HealthCheck(unreachable ? Health.NOT_RUNNING : Health.OTHER_SERVICE, false);
+        } catch (TimeoutException exception) {
+            pending.cancel(true);
+            return new HealthCheck(Health.OTHER_SERVICE, false);
         } catch (InterruptedException exception) {
+            pending.cancel(true);
             Thread.currentThread().interrupt();
-            return Health.NOT_RUNNING;
+            return new HealthCheck(Health.NOT_RUNNING, false);
         }
     }
 
-    private static boolean isChatbotHealthResponse(String body) {
+    /**
+     * Parses the answer of the health endpoint.
+     *
+     * @return the parsed answer, or null if it is not from the chatbot backend
+     */
+    private static JSONObject parseHealthResponse(String body) {
         try {
             JSONObject json = JSONObject.fromObject(body);
-            return "healthy".equals(json.optString("status")) && json.has("llm_available");
+            return "healthy".equals(json.optString("status")) && json.has("llm_available") ? json : null;
         } catch (JSONException exception) {
-            return false;
+            return null;
         }
     }
 

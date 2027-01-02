@@ -37,14 +37,18 @@ export const callChatbotApi = async <T>(
 
     return await response.json();
   } catch (error: unknown) {
-    if (error instanceof DOMException && error.name === "AbortError") {
-      if (callerSignal?.aborted) {
-        console.error("API request cancelled by user");
-      } else {
-        console.error(
-          `API request to ${endpoint} timed out after ${timeoutMs}ms.`,
-        );
-      }
+    if (
+      signal.aborted &&
+      callerSignal?.aborted &&
+      signal.reason === callerSignal.reason
+    ) {
+      console.error("API request cancelled by user");
+    } else if (signal.aborted && timeoutSignal.aborted) {
+      console.error(
+        `API request to ${endpoint} timed out after ${timeoutMs}ms.`,
+      );
+    } else if (error instanceof DOMException && error.name === "AbortError") {
+      console.error("API request cancelled");
     } else {
       console.error(`API error calling ${endpoint}:`, error);
     }
