@@ -212,29 +212,52 @@ describe("chatbotApi", () => {
 
   describe("deleteChatSession", () => {
     it("calls callChatbotApi with DELETE method", async () => {
-      (callChatbotApi as jest.Mock).mockResolvedValueOnce(undefined);
+      (callChatbotApi as jest.Mock).mockResolvedValueOnce({
+        message: "Session session-xyz deleted.",
+      });
 
       await deleteChatSession("session-xyz");
 
       expect(callChatbotApi).toHaveBeenCalledWith(
         "sessions/session-xyz",
         { method: "DELETE" },
-        undefined,
+        false,
         expect.any(Number),
+        expect.any(Function),
       );
     });
 
-    it("does not throw when callChatbotApi returns undefined", async () => {
-      (callChatbotApi as jest.Mock).mockResolvedValueOnce(undefined);
+    describe("with the real API helper", () => {
+      beforeEach(() => {
+        (callChatbotApi as jest.Mock).mockImplementationOnce(
+          jest.requireActual("../utils/callChatbotApi").callChatbotApi,
+        );
+        jest.spyOn(console, "error").mockImplementation(() => {});
+      });
 
-      await expect(deleteChatSession("session-fail")).resolves.toBeUndefined();
+      afterEach(() => {
+        jest.mocked(console.error).mockRestore();
+      });
 
-      expect(callChatbotApi).toHaveBeenCalledWith(
-        "sessions/session-fail",
-        { method: "DELETE" },
-        undefined,
-        expect.any(Number),
-      );
+      it("throws when the backend cannot be reached", async () => {
+        (fetch as jest.Mock).mockRejectedValueOnce(
+          new TypeError("Failed to fetch"),
+        );
+
+        await expect(deleteChatSession("session-fail")).rejects.toThrow();
+      });
+
+      it("throws when the backend fails to delete the session", async () => {
+        (fetch as jest.Mock).mockResolvedValueOnce({ ok: false, status: 500 });
+
+        await expect(deleteChatSession("session-fail")).rejects.toThrow();
+      });
+
+      it("accepts a session that the backend no longer has", async () => {
+        (fetch as jest.Mock).mockResolvedValueOnce({ ok: false, status: 404 });
+
+        await expect(deleteChatSession("expired")).resolves.toBeUndefined();
+      });
     });
   });
 

@@ -994,6 +994,35 @@ describe("Chatbot component", () => {
     expect(screen.getByRole("button", { name: "Open Sidebar" })).toHaveFocus();
   });
 
+  it("keeps the chat when it could not be deleted", async () => {
+    loadSession();
+    jest
+      .mocked(chatbotApi.deleteChatSession)
+      .mockRejectedValueOnce(new Error("Failed to delete the chat session"));
+    render(<Chatbot />);
+    await act(async () =>
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: getChatbotText("toggleButtonLabel"),
+        }),
+      ),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Clear Chat" }));
+    const dialog = screen.getByRole("dialog");
+    const confirm = within(dialog).getByRole("button", {
+      name: getChatbotText("popupDeleteButton"),
+    });
+
+    await act(async () => fireEvent.click(confirm));
+    expect(within(dialog).getByRole("alert")).toHaveTextContent(
+      "Could not delete this chat. Try again.",
+    );
+
+    await act(async () => fireEvent.click(confirm));
+    expect(dialog).not.toBeInTheDocument();
+    expect(chatbotApi.deleteChatSession).toHaveBeenCalledTimes(2);
+  });
+
   describe("cancelling while two chats wait for a reply", () => {
     const replies = new Map<string, () => void>();
     const signals = new Map<string, AbortSignal>();
