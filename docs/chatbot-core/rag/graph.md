@@ -240,6 +240,41 @@ The refresh is synchronous by design. The API does not report startup completion
 
 Graph context is integrated at the service and plugin-documentation tool layers. Both paths use the same runtime graph context and formatter.
 
+### Comparing installed versions with the Update Center
+
+Pass a decoded local Update Center snapshot to `build_impact_report` to compare
+the selected plugin and its installed dependents with published releases.
+For example, run this from `chatbot-core` with a local snapshot available.
+
+```python
+import json
+from rag.graph.impact_report import InventoryPlugin, build_impact_report
+
+with open("data/raw/update-center.actual.json", encoding="utf-8") as source:
+    snapshot = json.load(source)
+
+inventory = [InventoryPlugin("git", enabled=True, dependencies=(), version="5.0.0")]
+report = build_impact_report(inventory, "git", update_center=snapshot)
+for row in report.update_center_evidence:
+    print(row.plugin_id, row.installed_version, row.update_center_version, row.status.value)
+```
+
+Only the installed inventory determines impact and dependency paths. The comparison
+uses the exact release label in `plugins[id].version`, including build suffixes.
+A `version_mismatch` means the labels differ. It makes no compatibility prediction.
+A missing or unusable release gives `missing_metadata`. If the release is available
+but the installed version is missing or ambiguous, the status is
+`unknown_installed_version`. Equal labels give `match`.
+
+The summary names one affected plugin per finding, prioritizing the selected
+plugin. For instance, `git (installed '123.vabc', Update Center '123.vdef')`
+identifies a mismatch. The full `update_center_evidence` tuple keeps every
+comparison, even when there are more than ten dependents. A plugin can lack
+both versions and contribute to both missing counts.
+
+Omit `update_center` for the original inventory-only summary and an empty evidence
+tuple. The report makes no network requests.
+
 ## 7. Tests and Validation
 
 Graph behavior is covered by focused unit tests under [`chatbot-core/tests/unit/rag/graph/`](../../../chatbot-core/tests/unit/rag/graph/).
@@ -256,7 +291,7 @@ The tests cover:
 - Multi-hop traversal.
 - Runtime graph-context formatting and semantic fallback.
 - Stale graph refresh behavior.
-- Inventory-only plugin impact reports.
+- Inventory-based plugin impact reports with optional Update Center version evidence.
 
 When investigating a failure, classify it as one of the following before changing the parser or retriever:
 
