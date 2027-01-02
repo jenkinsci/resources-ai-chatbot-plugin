@@ -1,6 +1,7 @@
 """Unit Tests for extract_chunk_plugins module."""
 
 from unittest.mock import patch
+from data.chunking.chunking_utils import get_text_splitter
 from data.chunking.extract_chunk_plugins import (
     process_plugin,
     extract_chunks
@@ -82,3 +83,17 @@ def test_extract_chunks_aggregates_chunks(mock_get_splitter, mock_process_plugin
     mock_get_splitter.assert_called_once_with(500, 100)
     assert mock_process_plugin.call_count == 2
     assert result == ["chunkA1", "chunkA2", "chunkB1"]
+
+
+def test_process_plugin_keeps_sentences_whole():
+    """Test that links and inline code do not split a sentence into lines."""
+    html = (
+        '<div><p>Use the <a href="#">Credentials</a> plugin '
+        'with <code>withCredentials</code>.</p></div>'
+    )
+
+    chunks = process_plugin("git", html, get_text_splitter(500, 100))
+
+    assert [chunk["chunk_text"] for chunk in chunks] == [
+        "Use the Credentials plugin with withCredentials."
+    ]

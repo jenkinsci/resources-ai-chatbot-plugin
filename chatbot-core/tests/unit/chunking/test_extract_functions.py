@@ -1,8 +1,10 @@
 """Unit Tests for the extract_functions module."""
 
+import pytest
 from bs4 import BeautifulSoup
 from data.chunking.chunking_utils import (
     extract_title,
+    extract_text,
     extract_code_blocks,
     assign_code_blocks_to_chunks
 )
@@ -61,6 +63,38 @@ def test_extract_code_blocks_keeps_whitespace_of_highlighted_code():
     code_blocks = extract_code_blocks(soup, "pre", "[[CODE_BLOCK_{}]]")
 
     assert code_blocks == ["pipeline {\n    agent any\n}"]
+
+
+@pytest.mark.parametrize("html, expected", [
+    # Class name in the extension index, with a line break opportunity after each dot
+    (
+        '<p><a href="#">Git</a>: hudson.<wbr/>plugins.<wbr/>git.<wbr/><strong>GitSCM</strong></p>',
+        "Git: hudson.plugins.git.GitSCM"
+    ),
+    (
+        '<p>As shown in <a href="#">Using SCM</a>, a <code>Jenkinsfile</code> is text.</p>',
+        "As shown in Using SCM, a Jenkinsfile is text."
+    ),
+    # A line break in the HTML source is shown as a space
+    ('<p>Use the\n<a href="#">Credentials</a> plugin.</p>', "Use the Credentials plugin."),
+    ("<p>Before</p><!-- language: groovy --><p>After</p>", "Before\nAfter"),
+    ("<h2>Agents</h2><p>First</p><ul><li>One</li><li>Two</li></ul>", "Agents\nFirst\nOne\nTwo"),
+    ("<table><tr><td>Name</td><td>Value</td></tr></table>", "Name\nValue"),
+    ("<p>First<br/>Second</p>", "First\nSecond"),
+    ("<div>\n  <p>Some   text&nbsp;here</p>\n\n  <p> </p>\n</div>", "Some text here"),
+])
+def test_extract_text_breaks_lines_only_where_the_page_does(html, expected):
+    """Test that inline tags do not split a line, while block tags and <br> do."""
+    assert extract_text(BeautifulSoup(html, "lxml")) == expected
+
+
+def test_extract_text_keeps_pre_placeholder_on_its_own_line():
+    """Test that a code block is not joined to the text next to it."""
+    soup = BeautifulSoup("<ul><li>Run this:<pre>make</pre>Then wait.</li></ul>", "lxml")
+
+    extract_code_blocks(soup, "pre", "[[CODE_BLOCK_{}]]")
+
+    assert extract_text(soup) == "Run this:\n[[CODE_BLOCK_0]]\nThen wait."
 
 
 def test_assign_code_blocks_to_chunks_basic_match(mocker):

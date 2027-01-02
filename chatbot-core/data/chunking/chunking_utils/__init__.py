@@ -2,6 +2,7 @@
 
 from .extract_functions import(
     extract_title,
+    extract_text,
     extract_code_blocks,
     assign_code_blocks_to_chunks
 )
