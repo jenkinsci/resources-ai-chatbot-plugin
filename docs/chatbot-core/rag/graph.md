@@ -215,18 +215,18 @@ The refresh is synchronous by design. The API does not report startup completion
 
 ### Build and Refresh Commands
 
+For a full build, follow the [data pipeline guide](../../README.md#data-pipeline).
+The commands below rebuild only the graph using existing plugin IDs and chunks.
+
 From the repository root, `make run-data-graph` passes
 `--update-center-path data/raw/update-center.actual.json` to
 [`build_graph_artifacts.py`](../../../chatbot-core/rag/graph/build_graph_artifacts.py).
 This requires an existing snapshot under `chatbot-core/data/raw/`.
 
-To fetch a snapshot and build the graph after collecting and chunking plugin data,
-start at the repository root and run the following commands.
+To download a fresh snapshot and rebuild the graph instead, run this command from the repository root.
 
 ```bash
-cd chatbot-core
-. venv/bin/activate
-PYTHONPATH=. python rag/graph/build_graph_artifacts.py --refresh-update-center
+(cd chatbot-core && PYTHONPATH=. venv/bin/python rag/graph/build_graph_artifacts.py --refresh-update-center)
 ```
 
 ---

@@ -66,19 +66,9 @@ A Metal-enabled build can offload layers to the GPU. Adjust the layer count to f
 
 ### 6. Run the Data Pipeline
 
-Return to the repository root with `cd ..` and [prepare the pipeline inputs](../README.md#data-pipeline).
-
-```bash
-make run-data-pipeline
-```
-
-Monitor progress:
-
-```bash
-tail -f logs/data-pipeline.log
-```
-
-> **Note:** This may take a while. This only needs to be run once. Embeddings are persisted to disk.
+Return to the repository root with `cd ..` and follow the [data pipeline guide](../README.md#data-pipeline).
+Choose the first-run steps if you have no Update Center snapshot. Once the indexes
+are saved, you can start the backend without rebuilding them.
 
 ### 7. Start the Backend
 

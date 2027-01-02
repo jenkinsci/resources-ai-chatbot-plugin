@@ -61,14 +61,35 @@ The pipeline collects data, preprocesses documentation and plugin pages, splits 
 builds the plugin dependency graph and stores embeddings in per-source FAISS indexes.
 [Stack Overflow collection](chatbot-core/data/collection.md) is a separate manual step.
 
-On a fresh checkout, prepare the graph inputs first. Run `make run-data-collection-plugins`,
-`make run-data-preprocessing-plugins` and `make run-data-chunking-plugins`, then
-[fetch the Update Center snapshot](chatbot-core/rag/graph.md#build-and-refresh-commands).
-Run the pipeline from the repository root and follow progress in `logs/data-pipeline.log`.
+Start at the repository root. Choose **one** of the following workflows based on whether
+`chatbot-core/data/raw/update-center.actual.json` exists.
+
+### First run or snapshot refresh
+
+Run these steps in order. Stop if a step fails. The graph command fetches and validates
+the Update Center snapshot, then builds the graph from the plugin chunks. The final
+step creates the indexes.
+
+```bash
+make run-data-collection
+make run-data-preprocessing
+make run-data-chunking
+(cd chatbot-core && PYTHONPATH=. venv/bin/python rag/graph/build_graph_artifacts.py --refresh-update-center)
+make run-data-storage
+```
+
+### Rebuild with an existing snapshot
+
+`make run-data-pipeline` runs all stages, including collection and graph construction.
+It reads the saved snapshot and writes progress to `logs/data-pipeline.log`.
+Use it for a separate rebuild only.
 
 ```bash
 make run-data-pipeline
 ```
+
+To refresh only the graph when plugin chunks already exist, see the
+[graph commands](chatbot-core/rag/graph.md#build-and-refresh-commands).
 
 See [preprocessing](chatbot-core/data/preprocessing.md), [chunking](chatbot-core/data/chunking.md),
 [embedding](chatbot-core/rag/embedding.md) and [vector storage](chatbot-core/rag/vectorstore.md)

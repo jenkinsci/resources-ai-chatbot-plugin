@@ -25,16 +25,9 @@ to build or start a separate frontend application.
 
 ## Prepare RAG Data
 
-First [prepare the data pipeline inputs](README.md#data-pipeline), including the Update Center snapshot.
-Then generate the retrieval data and vector indexes from the repository root.
-
-```bash
-make run-data-pipeline
-```
-
-This collects, processes, chunks, embeds, and stores the configured data
-sources. The backend can start without this step, but RAG-based answers will
-not work until the required indexes have been created.
+For documentation-based answers, follow the [data pipeline guide](README.md#data-pipeline)
+to build the graph and vector indexes. On a fresh checkout, use the first-run steps.
+The backend can start without the indexes, but retrieval requires them.
 
 ## Start the Backend
 
@@ -143,6 +136,6 @@ If the chatbot cannot connect:
 3. Confirm that the configured URL is also reachable from your browser.
 4. Refresh the Jenkins page after changing the configuration.
 
-If RAG answers are unavailable, confirm that `make run-data-pipeline` finished successfully and check `logs/data-pipeline.log` for errors.
+If retrieval fails, check the output of the [pipeline steps](README.md#data-pipeline). For a rebuild with `make run-data-pipeline`, check `logs/data-pipeline.log`.
 
 If the frontend appears stale during local development, run `make build-frontend` and restart Jenkins.
