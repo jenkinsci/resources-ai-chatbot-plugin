@@ -243,6 +243,38 @@ def test_retrieve_graph_relations_handles_dependency_directions():
     ]
 
 
+@pytest.mark.parametrize(
+    ("modifier", "expected"),
+    [
+        ("required and optional", ["blueocean", "workflow"]),
+        ("optional and required", ["blueocean", "workflow"]),
+        ("required or optional", ["blueocean", "workflow"]),
+        ("optional or required", ["blueocean", "workflow"]),
+        ("required", ["blueocean"]),
+        ("optional", ["workflow"]),
+    ],
+)
+def test_retrieve_graph_relations_filters_dependency_types(modifier, expected):
+    """Keep both kinds of dependencies when the question asks for both."""
+    result = retrieve_graph_relations(
+        f"Which plugins depend on Git? Include {modifier} dependencies.",
+        PLUGIN_LOOKUP,
+        build_test_graph(),
+    )
+
+    assert sorted(item.source.entity_id for item in result.relations) == expected
+
+
+def test_optionally_requires_only_matches_optional_dependencies():
+    result = retrieve_graph_relations(
+        "Which plugin optionally requires Git?",
+        PLUGIN_LOOKUP,
+        build_test_graph(),
+    )
+
+    assert [item.source.entity_id for item in result.relations] == ["workflow"]
+
+
 def test_retrieve_graph_relations_always_returns_list_context():
     """Return graph relations regardless of wording that implies an answer shape."""
     graph = build_test_graph()
