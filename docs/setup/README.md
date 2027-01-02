@@ -17,13 +17,12 @@ make dev-lite
 This will:
 
 - Set up the Python virtual environment
-- Install dependencies (skips the 4GB model download; add `IS_CPU_REQ=1` to also skip the GPU packages)
+- Install dependencies on first setup. Add `IS_CPU_REQ=1` for CPU-only packages.
 - Start the API server without loading the LLM
 
 The API runs at `http://127.0.0.1:8000` within a few minutes.
 
-**Works:** All API endpoints, session management, context search, data pipeline  
-**Doesn't work:** Chat completions (no model loaded)
+Lite mode skips local inference. You can create sessions and validate Jenkinsfiles. For replies, configure a [hosted provider](../chatbot-core/litellm.md). Context search requires the relevant indexes.
 
 **Use this when:**
 
@@ -38,17 +37,13 @@ The API runs at `http://127.0.0.1:8000` within a few minutes.
 
 Follow the platform-specific installation guide below to:
 
-- Install llama-cpp-python with GPU support
-- Download the 4GB Mistral model
+- Install `llama-cpp-python` for local inference
+- Download the 4 GB Mistral model
 - Set up the complete environment
 
-Then run:
+On Linux or WSL, run `make api` from the repository root. On native Windows, use the PowerShell instructions below.
 
-```bash
-make api
-```
-
-**Works:** Everything, including real chat completions with the local LLM
+**Works:** Local chat completions with the model installed
 
 **Use this when:**
 
@@ -59,25 +54,20 @@ make api
 
 ---
 
-## Full Installation Guide
-
 ## Installation Guide for Linux
 
 ### Prerequisites
 
-- Python 3.12 or later
+- Python 3.12 or 3.13
 - Git (to clone the repository)
-- Maven (for the Java components)
-- Sufficient disk space (at least 5GB for models and dependencies)
+- JDK 17 or later and Maven 3.9.6 or later for plugin development
+- Sufficient disk space (at least 5 GB for models and dependencies)
 
 ### Installation Steps
 
 1. **Clone the Repository**
 
-   ```bash
-   git clone <repository-url>
-   cd resources-ai-chatbot-plugin
-   ```
+   Clone this repository and open a terminal at its root.
 
 2. **Build the Maven Project**
    ```bash
@@ -94,7 +84,7 @@ make api
    Create a Python virtual environment:
 
    ```bash
-   python3 -m venv venv
+   python3.12 -m venv venv
    ```
 
    Activate the virtual environment
@@ -107,6 +97,8 @@ make api
 
    ```bash
    pip install -r requirements.txt
+   # Only for local inference
+   pip install llama-cpp-python
    ```
 
    > **Note:** The backend requires `python-multipart` for multipart form handling.
@@ -117,11 +109,11 @@ make api
    > pip install python-multipart
    > ```
 
-5. **Set the `PYTHONPATH` to the current directory(`chatbot-core/`)**
+5. **Set `PYTHONPATH` to the current directory (`chatbot-core/`)**
    ```bash
-   export PYTHONPATH=$(pwd)
+   export PYTHONPATH="$PWD"
    ```
-6. **Download the Required Model**
+6. **Download the model for local inference**
    1. Create the model directory if it doesn't exist:
       ```bash
       mkdir -p api/models/mistral
@@ -131,12 +123,9 @@ make api
       - Download the file named `mistral-7b-instruct-v0.2.Q4_K_M.gguf`
       - Place the downloaded file in `api/models/mistral/`
 
-By default, the backend attempts to load the local GGUF model during
-startup. If the model file is missing, the server will fail to start.
-
-Contributors who do not need local inference can run the backend
-without a model by using test mode
-(see “Running without a local LLM model (test mode)” below).
+From `chatbot-core/` with the environment active, run `python -m uvicorn api.main:app --reload`.
+When `llama-cpp-python` is installed, the default configuration requires the model file at startup.
+Without the package, the local provider is disabled.
 
 ## Installation Guide for Windows
 
@@ -147,50 +136,49 @@ This guide provides step-by-step instructions for installing and running the Jen
 ### Prerequisites
 
 - Windows 10 or 11
-- Python 3.12 or later
+- Python 3.12 or 3.13
 - Git (to clone the repository)
-- Maven (for the Java components)
-- Sufficient disk space (at least 5GB for models and dependencies)
+- JDK 17 or later and Maven 3.9.6 or later for plugin development
+- Sufficient disk space (at least 5 GB for models and dependencies)
 
 ### Installation Steps
 
 1. **Clone the Repository**
 
-   ```bash
-   git clone <repository-url>
-   cd resources-ai-chatbot-plugin
-   ```
+   Clone this repository and open a terminal at its root.
 
 2. **Build the Maven Project**
-   ```bash
+   ```powershell
    mvn install
    ```
 3. **Set Up the Python Environment**
 
    Navigate to the Python subproject directory:
 
-   ```bash
+   ```powershell
    cd chatbot-core
    ```
 
    Create a Python virtual environment:
 
-   ```bash
-   python3 -m venv venv
+   ```powershell
+   py -3.12 -m venv venv
    ```
 
    Activate the virtual environment
 
-   ```bash
-   .\venv\Scripts\activate
+   ```powershell
+   .\venv\Scripts\Activate.ps1
    ```
 
 4. **Install Dependencies**
 
    Install the Python dependencies using the CPU-only requirements file to avoid NVIDIA CUDA dependency issues:
 
-   ```bash
+   ```powershell
    pip install -r requirements-cpu.txt
+   # Only for local inference
+   pip install llama-cpp-python
    ```
 
    > **Note:** The backend requires `python-multipart` for multipart form handling.
@@ -207,13 +195,13 @@ This guide provides step-by-step instructions for installing and running the Jen
 
    Set the PYTHONPATH environment variable to the current directory:
 
-   ```bash
+   ```powershell
    $env:PYTHONPATH = (Get-Location).Path
    ```
 
-6. **Download the Required Model**
+6. **Download the model for local inference**
    1. Create the model directory if it doesn't exist:
-      ```bash
+      ```powershell
       New-Item -ItemType Directory -Force -Path api\models\mistral
       ```
    2. Download the Mistral 7B Instruct model from Hugging Face:
@@ -221,14 +209,13 @@ This guide provides step-by-step instructions for installing and running the Jen
       - Download the file named `mistral-7b-instruct-v0.2.Q4_K_M.gguf`
       - Place the downloaded file in `api\models\mistral\`
 
-By default, the backend attempts to load the local GGUF model during
-startup. If the model file is missing, the server will fail to start.
-
-Contributors who do not need local inference can run the backend
-without a model by using test mode
-(see “Running without a local LLM model (test mode)” below).
+From `chatbot-core/` with the environment active, run `python -m uvicorn api.main:app --reload`.
+When `llama-cpp-python` is installed, the default configuration requires the model file at startup.
+Without the package, the local provider is disabled.
 
 ## Automatic setup
+
+Run Make commands from the repository root in a POSIX shell. On Windows, use [WSL2](windows.md).
 
 To avoid running all the steps each time, we have provided a target in the `Makefile` to automate the setup process.
 
@@ -238,7 +225,7 @@ To run it:
 make setup-backend
 ```
 
-By default the target will use the `requirements.txt` to install the dependencies. In case you would like to run it with the cpu requirements run:
+For a new CPU-only environment, use the following command.
 
 ```bash
 make setup-backend IS_CPU_REQ=1
@@ -250,9 +237,7 @@ To create the virtual environment with a specific Python version, set `PYTHON`:
 make setup-backend PYTHON=python3.12
 ```
 
-> **Note:** The same logic holds for every other target that will be presented.
-
-> **Note:** The target **does not** include the installation of the LLM.
+This target does not install the local model or its native bindings.
 
 ### What does `setup-backend` do?
 
@@ -262,13 +247,19 @@ The `setup-backend` Makefile target prepares the Python backend by:
 - Installing backend dependencies from `requirements.txt`
   (or `requirements-cpu.txt` when `IS_CPU_REQ=1` is set)
 
-You usually do not need to run this manually.
-The `make api` target automatically runs `setup-backend`
-if the backend has not already been set up.
+`make api`, `make dev-lite` and `make run-backend-tests` run this target automatically.
+If `chatbot-core/venv` already exists, Make skips both steps, even after an interrupted install.
+Changing `PYTHON` or `IS_CPU_REQ` only affects a new environment.
+
+To retry a failed install with the same interpreter, run
+`chatbot-core/venv/bin/python -m pip install -r chatbot-core/requirements.txt`
+from the repository root, substituting `requirements-cpu.txt` for a CPU setup.
+To change interpreters, deactivate the environment, move it aside and rerun setup.
+`make clean` removes both the environment and `frontend/node_modules`.
 
 ## Running without a local LLM model (test mode)
 
-By default, the backend loads a local GGUF model on startup.
+With `llama-cpp-python` installed, the backend loads a local GGUF model on startup.
 For contributors who do not need local inference, a test configuration
 is available.
 

@@ -1,5 +1,15 @@
 # Data Preprocessing
 
+After collection, run `make run-data-preprocessing` from the repository root to process documentation and plugin pages.
+
+For the individual scripts below, start at the repository root after [backend setup](../../setup/README.md).
+
+```bash
+cd chatbot-core
+. venv/bin/activate
+export PYTHONPATH="$PWD"
+```
+
 After collecting raw documentation from the different sources, a preprocessing step is required to extract the main content, clean out undesired HTML tags, and remove low-value or noisy entries. This step ensures the chatbot receives clean, relevant text data.
 
 ---
@@ -37,9 +47,9 @@ This script performs a final filtering pass on the preprocessed Jenkins document
 After the HTML content is cleaned by `preprocess_docs.py`, this script removes:
 
 - Pages with **fewer than 300 visible characters** (e.g. stubs, placeholders)
-- Pages with a **high link-to-text ratio** (indicating index pages or link hubs). Links within the same page are not counted.
+- Pages with a **link-to-text ratio above 0.1**. Links within the same page are not counted.
 
-Pages with `/extensions` in the URL are excluded from filtering and always retained.
+Pages with `extensions` in the URL are excluded from filtering and always retained.
 
 #### How It Works
 
@@ -83,7 +93,7 @@ The plugin docs contain a wide range of formats and often include boilerplate or
 
 - Removing unwanted HTML tags (e.g. `<img>`, `<script>`, etc.)
 - Stripping out all HTML comments
-- Filtering out entries with fewer than 60 visible text characters
+- Filtering out entries with 60 or fewer visible text characters
 
 
 **Input**: `plugin_docs.json`: Raw HTML content for each plugin page.
@@ -101,6 +111,6 @@ python data/preprocessing/preprocess_plugin_docs.py
 
 Since the filtering and cleanup of threads happen during collection, no additional preprocessing is required at this stage. Enriching the threads with metadata or preparing them for vectorization will be done during the chunking stage.
 
-## StackOverflow Threads
+## Stack Overflow Threads
 
 At this stage, no additional preprocessing is needed. The content is already filtered for accepted answers, scored positively, and includes only Jenkins-related threads. Further processing will occur during the chunking phase.

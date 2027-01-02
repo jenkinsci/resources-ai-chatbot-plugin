@@ -1,5 +1,15 @@
 # Data Collection
 
+Run `make run-data-collection` from the repository root to collect documentation, plugin pages and Discourse threads. Stack Overflow requires a manual export.
+
+For the individual scripts below, start at the repository root after [backend setup](../../setup/README.md).
+
+```bash
+cd chatbot-core
+. venv/bin/activate
+export PYTHONPATH="$PWD"
+```
+
 The data collection scripts are located under:
 
 ```
@@ -9,7 +19,7 @@ chatbot-core/data/collection/
 These scripts gather information from four key sources:
 - **Jenkins official documentation**
 - **Discourse community topics**
-- **StackOverflow threads**
+- **Stack Overflow threads**
 - **Jenkins Plugins documentation**
 
 This doc file describes how to run the individual data collection scripts for each source. The results will be stored in the `raw` directory.
@@ -77,13 +87,13 @@ Fetches all post content for each filtered topic, including the question and all
 python data/collection/discourse_fetch_posts.py
 ```
 
-## StackOverflow Threads
+## Stack Overflow Threads
 
-This script processes data collected manually from StackOverflow using [StackExchange Data Explorer](https://data.stackexchange.com/stackoverflow/query/new). The query retrieves the top 1000 Jenkins-related threads with accepted answers, positive scores, and created in or after 2020.
+This script processes data collected manually from Stack Overflow using [Stack Exchange Data Explorer](https://data.stackexchange.com/stackoverflow/query/new). The query retrieves the top 1000 Jenkins-related threads with accepted answers, positive scores, and created in or after 2020.
 
-### 1. Export the CSV from StackExchange
+### 1. Export the CSV from Stack Exchange
 
-Run the following SQL query in the [StackExchange Data Explorer](https://data.stackexchange.com/stackoverflow/query/new) to export a list of high-quality Jenkins-related threads:
+Run the following SQL query in the [Stack Exchange Data Explorer](https://data.stackexchange.com/stackoverflow/query/new) to export a list of high-quality Jenkins-related threads:
 
 ```sql
 SELECT TOP 1000

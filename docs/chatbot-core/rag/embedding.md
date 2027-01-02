@@ -19,7 +19,9 @@ This phase converts preprocessed and chunked text documents into dense vector re
 
 ### Purpose
 
-Loads all previously generated text chunks from the `processed/` directory, computes their embeddings using the selected model, and returns both:
+`embed_chunks(logger, chunk_files=None)` reads the selected files in `chatbot-core/data/processed/`.
+By default it uses the files mapped in `SOURCE_CHUNK_FILES` for plugins, documentation and Discourse.
+The [indexing script](vectorstore.md#to-run) passes one source at a time. It returns two values.
 
 - A list of embedding vectors
 - The corresponding metadata (including code blocks)

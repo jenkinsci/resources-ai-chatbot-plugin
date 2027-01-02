@@ -25,8 +25,8 @@ to build or start a separate frontend application.
 
 ## Prepare RAG Data
 
-Before using documentation-based answers for the first time, generate the
-retrieval data and vector indexes from the repository root:
+First [prepare the data pipeline inputs](README.md#data-pipeline), including the Update Center snapshot.
+Then generate the retrieval data and vector indexes from the repository root.
 
 ```bash
 make run-data-pipeline
@@ -121,19 +121,18 @@ For frontend-only development, the frontend can also be started separately:
 
 ```bash
 cd frontend
+npm ci
 npm run dev
 ```
 
 ## Backend Status
 
-The chatbot header shows whether the configured backend is reachable:
+Hover over or focus the status in the header to see the latest health check and its time.
 
-- Green indicator: the backend is available.
-- Red indicator: the backend is unavailable.
-
-When the backend is unavailable, the chatbot shows the `make api` command and
-a link to the repository setup guide. The status indicator tooltip shows the
-latest health-check result and check time.
+- **Connecting…** appears while the first check is pending.
+- **Connected** means the backend is reachable.
+- **Local model unavailable** means the backend is reachable but local replies are unavailable. You can still check Jenkinsfiles or select a configured hosted provider.
+- **Offline** means the backend could not be reached.
 
 ## Troubleshooting
 

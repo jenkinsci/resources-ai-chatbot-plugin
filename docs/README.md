@@ -8,43 +8,47 @@ Below is a brief explanation of the key subdirectories:
 
 - `chatbot-core/`: Core logic of the chatbot.
   - `data/`: Data-related files and scripts.
-    - `collection/`: Scripts to collect data from Jenkins Docs, Jenkins Plugins, Discourse, StackOverflow.
+    - `collection/`: Scripts to collect data from Jenkins Docs, Jenkins Plugins, Discourse, Stack Overflow.
     - `preprocessing/`: Scripts to clean and filter the collected data before chunking.
+    - `chunking/`: Split processed documents into overlapping chunks.
     - `raw/`: Output directory for collected data.
     - `processed/`: Output directory for cleaned and filtered data.
-  - `utils/`: Contains utils for the chatbot-core directory(e.g. logger).
-  - `rag/`: Core logic of the RAG
+  - `utils/`: Shared utilities such as logging.
+  - `rag/`: Retrieval and indexing.
     - `embedding/`: Scripts to embed the chunks.
     - `vectorstore/`: Scripts to store the embeddings into a vector database.
     - `retriever/`: Scripts to perform the semantic search across the vector database.
     - `graph/`: GraphRAG dependency graph construction and runtime retrieval.
-  - `api/`: FastAPI application that exposes the chatbot via a REST API.
+  - `api/`: FastAPI application with HTTP and WebSocket endpoints.
     - `main.py`: Entry point to run the FastAPI app.
     - `routes/`: Defines the HTTP endpoints.
-    - `services/`: Contains the business logic, representing the service layer.
+    - `services/`: Handles replies, uploaded files and session memory.
+    - `tools/`: Includes retrieval tools and the Jenkinsfile validator.
     - `models/`: Contains schemas and LLM interface.
     - `prompts/`: Utilities for prompt formatting and construction.
     - `config/`: Loads and provides application configuration (YAML-based).
   - `tests/`: Tests for the backend.
+    - `eval/`: Evaluation scripts and datasets.
     - `unit/`: Contains the unit tests and the related configuration.
     - `integration/`: Contains the integration tests and the related configuration.
   - `requirements.txt`: Python dependencies.
-  - `requirements-cpu.txt`: Python dependencies for cpu only usage.
-- `docs/`: Developer documentation. Inside it mirrors the codebase layout.
+  - `requirements-cpu.txt`: Python dependencies for CPU-only installations.
+- `docs/`: Developer documentation organized by component.
 - `frontend/`: Directory for the frontend React application.
+- `src/main/java/` and `src/test/java/`: Jenkins plugin code and tests.
 
 ## Getting Started
 
-To quickly start, in the root directory a `Makefile` contains many ready-to-go targets, that allow to run basic flows(e.g. running the API).
+Run Make and Maven commands from the repository root.
 
-In this doc file we'll use these targets, without going into the details of the scripts and the implementation reasonings. For further information you can visit the package-related doc files.
-
-For the setup you can follow the [Setup Guides](setup/README.md).
+Start with the [setup guides](setup/README.md).
 For macOS/Apple Silicon contributors, see the [macOS/Apple Silicon Setup Guide](setup/macos.md).
 For installing the released plugin and configuring its backend, see the [plugin installation guide](plugin-installation.md).
 
 Documentation for the main chatbot features is available here:
 
+- [API reference](chatbot-core/api/api.md)
+- [Frontend guide](frontend/frontend.md)
 - [LLM-as-a-Judge evaluation pipeline](chatbot-core/eval/llm-as-a-judge.md)
 - [GraphRAG documentation](chatbot-core/rag/graph.md)
 - [Diagnosis Agent documentation](chatbot-core/diagnosis-agent.md)
@@ -53,39 +57,32 @@ Documentation for the main chatbot features is available here:
 
 ## Data Pipeline
 
-The first thing we want to be able to do is running the whole data pipeline. The data pipeline comprehends the following phases:
+The pipeline collects data, preprocesses documentation and plugin pages, splits text into chunks,
+builds the plugin dependency graph and stores embeddings in per-source FAISS indexes.
+[Stack Overflow collection](chatbot-core/data/collection.md) is a separate manual step.
 
-- Data Collection
-- Preprocessing
-- Chunking
-- Embedding
-- Storage
-
-> **Note:** the collection of StackOverflow's data is not included; to include it you must follow [this](chatbot-core/data/collection.md).
-
-So starting from the identification of the data sources(e.g. Jenkins Official Documentation) the data pipeline will collect it, process it, and finally store it in a vector database(FAISS) to later perform semantic search.
-
-To run the following pipeline you can use the `run-data-pipeline` target:
+On a fresh checkout, prepare the graph inputs first. Run `make run-data-collection-plugins`,
+`make run-data-preprocessing-plugins` and `make run-data-chunking-plugins`, then
+[fetch the Update Center snapshot](chatbot-core/rag/graph.md#build-and-refresh-commands).
+Run the pipeline from the repository root and follow progress in `logs/data-pipeline.log`.
 
 ```bash
 make run-data-pipeline
 ```
 
-> **Note:** for more details on the scripts and on the single processes you can visit the docs under `docs/chatbot-core/data/` and `docs/chatbot-core/rag/`.
-
-For the plugin dependency graph and its Update Center integration, see the [GraphRAG guide](chatbot-core/rag/graph.md).
+See [preprocessing](chatbot-core/data/preprocessing.md), [chunking](chatbot-core/data/chunking.md),
+[embedding](chatbot-core/rag/embedding.md) and [vector storage](chatbot-core/rag/vectorstore.md)
+for individual steps.
 
 ## API
 
-Another key component in this repo is the backend, that allows to run the API that serves the chatbot functionalities. Also for the API there is a specific target in the `Makefile`, that does all the setup, installing the correct dependencies in the virtual environment, and runs the API.
-
-To run it you can use the `api` target:
+Start the backend on the default port (8000).
 
 ```bash
 make api
 ```
 
-> **Note:** for more details on the API and on the architectural overview you can visit the docs under `docs/chatbot-core/api/`.
+For request examples and response fields, see the [API reference](chatbot-core/api/api.md).
 
 ## User Interface
 
@@ -101,16 +98,81 @@ Terminal 2: mvn hpi:run
 `mvn hpi:run` builds the frontend and packages it into the plugin
 automatically. Use `make build-frontend` only when you need to rebuild the
 frontend assets independently while investigating a local development issue.
-For frontend-only work, run `npm run dev` from the `frontend/` directory.
-
-> **Note:** for more details on the frontend you can visit the docs under `docs/frontend/`.
+For standalone development, follow the [frontend setup](frontend/frontend.md#setup-and-use).
 
 ## Tests
 
-For both the frontend and the backend we have a suite of unit and integration tests. Also in this case we have a specific target to run all the tests.
+### Run the application suites
 
-To run the tests:
+From the repository root, use a POSIX shell with Make, Python 3.12 or 3.13, Node.js and npm.
+See the [setup guide](setup/README.md#what-does-setup-backend-do) if you already have a virtual environment.
 
 ```bash
 make run-test
 ```
+
+This runs the following targets in order. You can also run either one on its own.
+
+| Target | What it runs |
+| --- | --- |
+| `make run-frontend-tests` | Installs frontend dependencies with `npm install` and runs Jest with coverage. |
+| `make run-backend-tests` | Sets up the backend if needed, then runs unit tests followed by integration tests. |
+
+To select the interpreter and CPU dependencies on first setup, use
+`make run-backend-tests PYTHON=python3.12 IS_CPU_REQ=1`.
+The testing configuration skips local chat inference. The first run may need network access
+to cache the `all-MiniLM-L6-v2` embedding model from Hugging Face.
+[Evaluation runs](chatbot-core/eval/llm-as-a-judge.md) are separate.
+
+### Run individual backend suites
+
+Run tests from a full checkout. Some tests read workflow files under `.github/workflows/`
+and the tracked `chatbot-core/data/raw/plugin_names.json` list.
+After setup, start at the repository root. Use `-rs` to see why tests were skipped.
+Provider tests that mock the native bindings require the optional `llama-cpp-python` package.
+
+```bash
+cd chatbot-core
+. venv/bin/activate
+export PYTHONPATH="$PWD"
+pytest -rs tests/unit
+pytest -rs tests/integration
+```
+
+To include the [evaluation runner tests](chatbot-core/eval/llm-as-a-judge.md#plugin-specific-retrieval)
+in the same run, use `pytest -rs tests` from `chatbot-core/` instead of the two
+individual pytest commands. This does not run a live evaluation.
+
+### Lint the backend
+
+For the separate [Pylint workflow](../.github/workflows/pylint.yml), use a fresh
+virtual environment at the repository root and run the following commands.
+
+```bash
+python -m pip install -r .github/workflows/requirements-pylint.txt
+pylint --disable=import-error,no-name-in-module $(git ls-files '*.py')
+```
+
+### Check the frontend
+
+In a new terminal, start at the repository root. The formatting check leaves files unchanged.
+
+```bash
+cd frontend
+npm ci
+npm test
+npm run lint
+npm run format:check
+npm run build
+```
+
+### Test the Jenkins plugin
+
+Run the Java tests separately from the repository root with JDK 17 or later and Maven 3.9.6 or later.
+
+```bash
+mvn test
+```
+
+Maven installs Node.js and npm and builds the frontend during the plugin build.
+Run Jest separately to exercise the frontend tests.

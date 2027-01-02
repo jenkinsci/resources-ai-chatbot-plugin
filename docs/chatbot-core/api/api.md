@@ -4,7 +4,7 @@ This section documents the API component of the chatbot. It exposes the function
 
 ## Starting the server
 
-Start the FastAPI service from the repository root with the Makefile targets. The targets create the Python environment and install dependencies when they are not already available.
+Start the FastAPI service from the repository root with the Makefile targets. The targets create the Python environment and install dependencies only when `chatbot-core/venv` is absent.
 
 For API, backend, or data-pipeline development, use lite mode:
 
@@ -18,7 +18,7 @@ Lite mode starts the service without loading a local LLM. Use full mode when you
 make api
 ```
 
-Full mode requires the GGUF model described in the [setup guide](../../setup/README.md).
+Local replies require `llama-cpp-python` and the GGUF model described in the [setup guide](../../setup/README.md).
 The API is available at `http://127.0.0.1:8000` by default.
 
 If you do not want to download the local model, configure a hosted provider and its API key for LiteLLM, then start the backend in lite mode. The selected provider is used for chat requests through the same API, so local model inference is not required for hosted-provider usage. Provider configuration is documented in the [third-party provider integration guide](../litellm.md).
@@ -34,10 +34,6 @@ The plugin installation and backend URL configuration are documented in the [plu
 
 ## Available Endpoints
 
-Here’s a summary of the API routes and their expected request/response structures:
-
-The following table summarizes all API routes:
-
 | Endpoint | Method | Description |
 |----------|--------|-------------|
 | `/api/chatbot/sessions` | POST | Create a new chat session |
@@ -49,11 +45,39 @@ The following table summarizes all API routes:
 | `/api/chatbot/files/supported-extensions` | GET | List supported upload file types |
 | `/api/chatbot/log-preview` | POST | Prepare a sanitized build-log excerpt (see the [diagnosis guide](../diagnosis-agent.md)) |
 | `/api/chatbot/providers` | GET | List the available LLM providers (see the [provider guide](../litellm.md)) |
+| `/api/chatbot/pipeline/validate` | POST | Check Jenkinsfile structure without a session |
 | `/health` | GET | Service health check |
+
+### `POST /api/chatbot/pipeline/validate`
+
+Send a Jenkinsfile as JSON. This check does not execute the script or require a model.
+
+```json
+{
+  "pipeline_content": "node { stage('Build') { echo 'ok' } }"
+}
+```
+
+A well-formed request returns HTTP 200, including when the script has structural errors.
+
+```json
+{
+  "is_valid": true,
+  "pipeline_type": "scripted",
+  "errors": [],
+  "warnings": [],
+  "suggestions": ["Consider Declarative Pipeline syntax for pipelines with simple control flow."],
+  "stages": ["Build"]
+}
+```
+
+`is_valid` reports the outcome of structural checks only. Jenkins compatibility and runtime
+behavior are outside their scope. Missing, blank or oversized input returns HTTP 422.
+The limit is 100,000 characters.
 
 ### `POST /api/chatbot/sessions`
 
-Creates a new chat session.
+Creates a new chat session and returns HTTP 201.
 
 **Response:**
 ```json
@@ -64,12 +88,16 @@ Creates a new chat session.
 
 ### `POST /api/chatbot/sessions/{session_id}/message`
 
-Sends a user message to the chatbot and receives a generated response.
+Send a nonblank message of up to 5,000 characters by default. Invalid messages return HTTP 422,
+unknown providers return HTTP 400 and missing sessions return HTTP 404.
+The optional `provider` field defaults to `local` for JSON, multipart and WebSocket messages.
+Use `GET /api/chatbot/providers` to find provider IDs.
 
 **Request body:**
 ```json
 {
-  "message": "string"
+  "message": "string",
+  "provider": "local"
 }
 ```
 
@@ -130,10 +158,13 @@ Sends a user message with optional file attachments to the chatbot. Files are pr
 
 **Request:**
 - Content-Type: `multipart/form-data`
-- `message` (form field, required): The user message.
+- `message` (form field): Required only when no files are attached.
+- `provider` (optional form field): Provider ID.
 - `files` (file field, optional): One or more uploaded files.
 
-Supported file types include text files (`.txt`, `.log`, `.md`, `.json`, `.xml`, `.yaml`, `.yml`, code files) and image files (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.bmp`). Use the `/files/supported-extensions` endpoint for the full list.
+Supported file types include text files (`.txt`, `.log`, `.md`, `.json`, `.xml`, `.yaml`, `.yml`, code files) and image files (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.bmp`). Use the `/api/chatbot/files/supported-extensions` endpoint for the full list.
+
+Each text file can be up to 5 MiB and each image up to 10 MiB. Filenames are limited to 255 characters.
 
 At most 10,000 characters of a text file are used. A longer log (`.log`, or `.txt` with a Jenkins failure in it) is reduced to its errors, the lines around them if all of them fit, and as much of its end as fits. Any other longer file keeps its start.
 
@@ -146,8 +177,8 @@ At most 10,000 characters of a text file are used. A longer log (`.log`, or `.tx
 
 **Error responses:**
 - `404 Not Found`: Session does not exist.
-- `400 Bad Request`: Unsupported file type, file too large, or content type mismatch.
-- `422 Unprocessable Entity`: Both message is empty and no files provided.
+- `400 Bad Request`: Unknown provider, invalid filename, unsupported type, oversized file or content type mismatch.
+- `422 Unprocessable Entity`: No nonblank message or attachment was supplied, or the message exceeds the configured length limit.
 
 ---
 
@@ -160,7 +191,8 @@ WebSocket endpoint for real-time token streaming. Streams chatbot responses toke
 **Send (JSON):**
 ```json
 {
-  "message": "string"
+  "message": "string",
+  "provider": "local"
 }
 ```
 
@@ -229,7 +261,7 @@ The API is organized with a clean separation of concerns:
 
 Chat memory is managed **in-memory** using the `ChatMemory` class (`api/services/memory.py`), stored in a module-level dictionary keyed by `session_id`.
 
-This allows the assistant to maintain conversation history across multiple chats. Sessions are also persisted to disk as JSON files, enabling recovery across server restarts. A background task periodically cleans up expired sessions based on the configured timeout.
+This allows the assistant to maintain conversation history across multiple chats. Sessions are also persisted to disk as JSON files, enabling recovery across server restarts. By default, the cleanup task checks hourly for sessions that have been inactive for 24 hours. See `session` in [config.yml](../../../chatbot-core/api/config/config.yml).
 
 ## LLM Abstraction and Extensibility
 

@@ -5,8 +5,8 @@ This guide provides step-by-step instructions for setting up the Jenkins AI Chat
 ## Prerequisites
 
 - macOS with Apple Silicon (M1, M2, or M3)
-- Python 3.12+
-- Node.js 24+
+- Python 3.12 or 3.13
+- Node.js for standalone frontend development (Maven installs its own version)
 - Java JDK 17+ and Maven 3.9.6+
 - Homebrew
 
@@ -15,7 +15,7 @@ This guide provides step-by-step instructions for setting up the Jenkins AI Chat
 ### 1. Install System Dependencies
 
 ```bash
-brew install cmake
+brew install cmake python@3.12
 xcode-select --install
 ```
 
@@ -26,19 +26,19 @@ git clone https://github.com/jenkinsci/resources-ai-chatbot-plugin
 cd resources-ai-chatbot-plugin
 ```
 
-### 3. Setup the Backend
+### 3. Set Up the Backend
 
 ```bash
 cd chatbot-core
-python3 -m venv venv
+python3.12 -m venv venv
 source venv/bin/activate
 pip install -r requirements-cpu.txt
-pip install llama-cpp-python
 ```
 
-> **Note:** `llama-cpp-python` is required but not listed in `requirements-cpu.txt`. It must be installed manually before running the API.
+For local replies, run `pip install llama-cpp-python` in this environment and continue with steps 4 and 5.
+For a [hosted provider](../chatbot-core/litellm.md), skip to step 6.
 
-### 4. Download the LLM Model (~4GB)
+### 4. Download the LLM Model (~4 GB)
 
 ```bash
 mkdir -p api/models/mistral
@@ -55,14 +55,13 @@ Open `chatbot-core/api/config/config.yml` and change:
 + gpu_layers: 32
 ```
 
-> **Important:** The default `gpu_layers: 0` causes all inference to run on CPU, resulting in response times of 5+ minutes. Setting it to 32 enables Apple Metal GPU acceleration, reducing response time to under 30 seconds.
+A Metal-enabled build can offload layers to the GPU. Adjust the layer count to fit available memory.
 
 ### 6. Run the Data Pipeline
 
-From the repo root:
+Return to the repository root with `cd ..` and [prepare the pipeline inputs](../README.md#data-pipeline).
 
 ```bash
-cd ..
 make run-data-pipeline
 ```
 
@@ -79,10 +78,8 @@ tail -f logs/data-pipeline.log
 From the repo root:
 
 ```bash
-IS_CPU_REQ=1 make api
+make api
 ```
-
-> **Note:** The `IS_CPU_REQ=1` flag ensures `requirements-cpu.txt` is used instead of `requirements.txt`, avoiding numpy version conflicts.
 
 API available at `http://127.0.0.1:8000`
 
@@ -92,7 +89,7 @@ For frontend-only development, run the Vite development server in a new terminal
 
 ```bash
 cd frontend
-npm install
+npm ci
 npm run dev
 ```
 
@@ -107,7 +104,6 @@ mvn hpi:run
 ## Verifying Your Setup
 
 When using the Vite development server, open `http://localhost:5173`. When using the bundled plugin, open the Jenkins URL shown by Maven and send a test message from the chatbot panel.
-You should see a response within 30 seconds with GPU acceleration enabled.
 
 You can also verify the API directly:
 
@@ -122,20 +118,13 @@ curl -X POST http://127.0.0.1:8000/api/chatbot/sessions \
 
 - Ensure `llama-cpp-python` is installed in the venv
 - Verify the model file exists at `chatbot-core/api/models/mistral/mistral-7b-instruct-v0.2.Q4_K_M.gguf`
-- Check that `gpu_layers: 32` is set in `config.yml`
 
-### Slow responses (5+ minutes)
+### Slow responses
 
-- This indicates CPU-only inference
-- Ensure `gpu_layers: 32` is set in `config.yml`
-- Verify Metal GPU support: `system_profiler SPDisplaysDataType | grep Metal`
+- Check Metal support with `system_profiler SPDisplaysDataType | grep Metal`.
+- Check the startup logs for GPU offloading.
 
-### numpy version conflict
+### Backend already set up
 
-- Use `IS_CPU_REQ=1 make api` instead of `make api`
-- This uses `requirements-cpu.txt` which avoids the numpy version conflict present in `requirements.txt`
-
-### Backend already set up message
-
-- If you see "Backend already set up. Skipping...", the venv already exists
-- To reinstall dependencies: `make clean` then `IS_CPU_REQ=1 make api`
+Make reuses the environment created in step 3. If installation failed, follow
+the [environment recovery instructions](README.md#what-does-setup-backend-do).
