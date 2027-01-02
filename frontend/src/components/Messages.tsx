@@ -122,6 +122,22 @@ const parseMessageSegments = (text: string): MessageSegment[] => {
 };
 
 /**
+ * Removes Markdown formatting from a reply, but keeps inline code as written.
+ * Placeholders like `<job-name>` would otherwise be removed as HTML tags.
+ */
+const removeMarkdown = (text: string): string => {
+  const inlineCode: string[] = [];
+  const masked = text.replace(
+    /(?<!`)(`{1,2})(?!`)([^`\n]+)\1(?!`)/g,
+    (_, _ticks, code) => `\uF000${inlineCode.push(code) - 1}\uF001`,
+  );
+  return removeMd(masked).replace(
+    /\uF000(\d+)\uF001/g,
+    (_, index) => inlineCode[Number(index)],
+  );
+};
+
+/**
  * Props for the Messages component.
  */
 export interface MessagesProps {
@@ -239,7 +255,7 @@ export const Messages = ({
         prompt={prompt}
         onSendPrompt={onSendPrompt}
       >
-        <MessageBubble text={text} files={files} />
+        <MessageBubble sender={sender} text={text} files={files} />
       </MessageRow>
     );
   };
@@ -274,9 +290,10 @@ export const Messages = ({
 };
 
 const MessageBubble = memo(function MessageBubble({
+  sender,
   text,
   files,
-}: Pick<Message, "text" | "files">) {
+}: Pick<Message, "sender" | "text" | "files">) {
   return (
     <div className="chatbot-message-bubble">
       {/* Render file attachments if present */}
@@ -302,10 +319,12 @@ const MessageBubble = memo(function MessageBubble({
           );
         }
 
+        // User messages are not Markdown and can contain a build log.
         // Keep an unfinished streamed fence intact until its closing line arrives.
-        const content = /`{3}|~{3}/.test(segment.content)
-          ? segment.content
-          : removeMd(segment.content) || segment.content;
+        const content =
+          sender === "user" || /`{3}|~{3}/.test(segment.content)
+            ? segment.content
+            : removeMarkdown(segment.content) || segment.content;
         return content
           .replace(/\r\n?/g, "\n")
           .replace(/^(?:[ \t]*\n)+|(?:\n[ \t]*)+$/g, "")
