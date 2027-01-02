@@ -46,7 +46,7 @@ requests-toolbelt==1.0.0
 
 # Utilities
 python-dotenv==1.2.2
-PyYAML==6.0.2
+PyYAML==6.0.3
 tqdm==4.67.1
 click==8.2.1
 python-dateutil==2.9.0.post0

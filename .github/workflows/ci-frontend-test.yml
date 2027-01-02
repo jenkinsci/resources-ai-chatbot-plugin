@@ -9,6 +9,7 @@ on:
     paths:
       - 'frontend/**'
       - 'chatbot-core/tests/eval/dashboard/**'
+      - '.github/workflows/ci-frontend-test.yml'
 
 jobs:
   test:
