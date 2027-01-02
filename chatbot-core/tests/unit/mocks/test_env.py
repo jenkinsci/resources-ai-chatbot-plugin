@@ -22,6 +22,12 @@ def mock_retrieve_context(mocker):
     """Mock the retrieve_context function."""
     return mocker.patch("api.services.chat_service.retrieve_context")
 
+
+@pytest.fixture
+def mock_retrieve_context_with_passages(mocker):
+    """Mock the retrieve_context_with_passages function."""
+    return mocker.patch("api.services.chat_service.retrieve_context_with_passages")
+
 @pytest.fixture
 def mock_prompt_builder(mocker):
     """Mock the build_prompt function."""
