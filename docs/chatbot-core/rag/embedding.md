@@ -13,6 +13,8 @@ This phase converts preprocessed and chunked text documents into dense vector re
 - **Model**: `sentence-transformers/all-MiniLM-L6-v2`  
   This lightweight embedding model offers a good trade-off between speed and semantic performance. The vector's output dimension is 384.
 
+Both index construction and query-time retrieval use `retrieval.embedding_model_name` from the active configuration. If you change it, rebuild all FAISS indexes and their metadata before querying. Matching vector dimensions alone do not make embeddings from different models compatible.
+
 ---
 
 ## Script: `embed_chunks.py`

@@ -5,11 +5,11 @@ and returns both embeddings and associated metadata.
 
 import os
 import json
+from api.config.loader import CONFIG
 from .embedding_utils import load_embedding_model, embed_documents
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 PROCESSED_DIR = os.path.join(SCRIPT_DIR, "..", "..", "data", "processed")
-MODEL_NAME = "sentence-transformers/all-MiniLM-L6-v2"
 
 # Maps a source_name (matching CONFIG["tool_names"] values and the
 # {source_name}_index.idx files the retriever expects) to its chunk JSON file.
@@ -89,7 +89,7 @@ def embed_chunks(logger, chunk_files=None):
         })
 
     texts = [el["chunk_text"] for el in metadata]
-    model = load_embedding_model(MODEL_NAME, logger)
+    model = load_embedding_model(CONFIG["retrieval"]["embedding_model_name"], logger)
     vectors = embed_documents(texts, model, logger)
 
     return vectors, metadata
