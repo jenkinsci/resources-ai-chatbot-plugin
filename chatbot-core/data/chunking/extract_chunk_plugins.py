@@ -3,6 +3,7 @@
 
 import os
 from bs4 import BeautifulSoup
+from api.config.loader import get_chunk_settings
 from data.chunking.chunking_utils import(
     extract_code_blocks,
     assign_code_blocks_to_chunks,
@@ -20,8 +21,7 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 INPUT_PATH = os.path.join(SCRIPT_DIR, "..", "processed", "processed_plugin_docs.json")
 OUTPUT_PATH = os.path.join(SCRIPT_DIR, "..", "processed", "chunks_plugin_docs.json")
 
-CHUNK_SIZE = 500
-CHUNK_OVERLAP = 100
+CHUNK_SIZE, CHUNK_OVERLAP = get_chunk_settings()
 CODE_BLOCK_PLACEHOLDER_PATTERN = r"\[\[CODE_BLOCK_(\d+)\]\]"
 PLACEHOLDER_TEMPLATE = "[[CODE_BLOCK_{}]]"
 
