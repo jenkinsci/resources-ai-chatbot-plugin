@@ -289,6 +289,102 @@ def test_redacts_docker_login_passwords(raw, expected):
             "+ curl -fsSLuadmin:[REDACTED] https://repo.example.com",
         ),
         (
+            "+ curl -u root:hunter2 https://repo.example.com",
+            "+ curl -u root:[REDACTED] https://repo.example.com",
+        ),
+        (
+            "+ curl -u root:root https://repo.example.com",
+            "+ curl -u root:[REDACTED] https://repo.example.com",
+        ),
+        (
+            "+ curl --user root:root https://repo.example.com",
+            "+ curl --user root:[REDACTED] https://repo.example.com",
+        ),
+        (
+            "+ curl --proxy-user root:root https://repo.example.com",
+            "+ curl --proxy-user root:[REDACTED] https://repo.example.com",
+        ),
+        (
+            "+ http --auth root:root https://x.example.com",
+            "+ http --auth root:[REDACTED] https://x.example.com",
+        ),
+        (
+            "+ sudo curl -u root:root https://x.example.com",
+            "+ sudo curl -u root:[REDACTED] https://x.example.com",
+        ),
+        (
+            "+ docker run img curl -u root:root https://x.example.com",
+            "+ docker run img curl -u root:[REDACTED] https://x.example.com",
+        ),
+        (
+            "+ docker ps; curl -u root:root https://x.example.com",
+            "+ docker ps; curl -u root:[REDACTED] https://x.example.com",
+        ),
+        (
+            "+ docker ps\ncurl -u root:root https://x.example.com",
+            "+ docker ps\ncurl -u root:[REDACTED] https://x.example.com",
+        ),
+        (
+            "+ curl https://docker.example.com -u root:root",
+            "+ curl https://docker.example.com -u root:[REDACTED]",
+        ),
+        (
+            'curl "https://ci.example.com/job?a=1&tool=docker" -u root:root',
+            'curl "https://ci.example.com/job?a=1&tool=docker" -u root:[REDACTED]',
+        ),
+        (
+            'curl -H "X: a|b docker " -u root:root https://x.example.com',
+            'curl -H "X: a|b docker " -u root:[REDACTED] https://x.example.com',
+        ),
+        (
+            'curl -H "use sudo" -u root:root https://x.example.com',
+            'curl -H "use sudo" -u root:[REDACTED] https://x.example.com',
+        ),
+        (
+            '+ sudo $CURL -u root:root https://x.example.com',
+            '+ sudo $CURL -u root:[REDACTED] https://x.example.com',
+        ),
+        (
+            '+ sudo ./upload.sh -u root:root',
+            '+ sudo ./upload.sh -u root:[REDACTED]',
+        ),
+        (
+            '+ sudo -E curl -u root:root https://x.example.com',
+            '+ sudo -E curl -u root:[REDACTED] https://x.example.com',
+        ),
+        (
+            '+ docker run --rm curlimages/curl -u root:root https://x.example.com',
+            '+ docker run --rm curlimages/curl -u root:[REDACTED] https://x.example.com',
+        ),
+        (
+            '{"script":"docker ps\\\\ncurl -u root:root https://x.example.com"}',
+            '{"script":"docker ps\\\\ncurl -u root:[REDACTED] https://x.example.com"}',
+        ),
+        (
+            'curl -u "admin:$(echo hunter2)" https://x.example.com',
+            'curl -u "admin:[REDACTED]" https://x.example.com',
+        ),
+        (
+            'curl -u "admin:$(cat /run/secrets/pw)" https://x.example.com',
+            'curl -u "admin:[REDACTED]" https://x.example.com',
+        ),
+        (
+            "+ sudo --auth root:root x",
+            "+ sudo --auth root:[REDACTED] x",
+        ),
+        (
+            "+ docker run --proxy-user root:root maven:3",
+            "+ docker run --proxy-user root:[REDACTED] maven:3",
+        ),
+        (
+            "+ ./my-sudo -u root:root",
+            "+ ./my-sudo -u root:[REDACTED]",
+        ),
+        (
+            "+ curl -u admin:root https://repo.example.com",
+            "+ curl -u admin:[REDACTED] https://repo.example.com",
+        ),
+        (
             "+ curl -sSu 'John Doe:hunter2' https://repo.example.com",
             "+ curl -sSu 'John Doe:[REDACTED]' https://repo.example.com",
         ),
@@ -317,6 +413,26 @@ def test_redacts_cli_credential_passwords(raw, expected):
         "+ docker run -iu 1000:1000 maven:3 mvn -B verify",
         "+ git push -fu origin HEAD:main",
         "+ curl -fsSLu $USER:$TOKEN https://repo.example.com",
+        "+ docker run -u root:root maven:3 mvn -B verify",
+        "args '-u root:root -v /var/run/docker.sock:/var/run/docker.sock'",
+        "+ docker run --user jenkins:docker maven:3 mvn -B verify",
+        "+ docker run -u 1000:docker maven:3 mvn -B verify",
+        "+ sudo -u jenkins:jenkins true",
+        "+ podman exec --user root:root app id",
+        "+ docker run --rm -v \"$PWD:/src\" -w /src -u root:root maven:3 mvn -B verify",
+        "docker.inside('-u root:root') { sh 'make' }",
+        "docker.image('maven:3').inside('-v /a:/a -u root:root') { sh 'make' }",
+        "+ docker compose run -u root:root app",
+        "+ docker create -u root:root maven:3",
+        "+ docker run --cap-add SYS_ADMIN -u root:root maven:3",
+        "+ docker run \\\n  -u root:root maven:3",
+        '+ docker run -u "1000:$(getent group docker)" maven:3',
+        "$ docker run -t -d -u 1000:1000 -u root:root maven:3 cat",
+        "+ docker run --env=A=1 --network=host -u root:root maven:3",
+        '+ docker run -u "$(id -u):$(stat -c %g /var/run/docker.sock)" maven:3',
+        "+ docker run --rm \\\n  -u root:root maven:3 mvn -B verify",
+        "+ docker run -u root:root curlimages/curl https://x.example.com",
+        '+ docker run -u "$(id -u):$(id -g)" maven:3 mvn -B verify',
     ],
 )
 def test_keeps_cli_options_without_credentials(raw):
@@ -370,6 +486,8 @@ def test_cli_credential_redaction_stays_fast_on_long_lines():
     """Keep credential option redaction linear on long lines of repeated options."""
     start = time.perf_counter()
     sanitize_logs("curl -u " * 6000)
+    for option in ("--env=A=1 ", "-v=/a:/b ", "-e ==a ", "--network=host ", "-u a "):
+        sanitize_logs("docker run " + option * 40 + "img -u root:root")
     assert time.perf_counter() - start < 2
 
 
