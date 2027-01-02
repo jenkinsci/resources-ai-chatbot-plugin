@@ -10,7 +10,7 @@ from typing import AsyncGenerator, List, Optional, Tuple
 from api.config.loader import CONFIG
 from api.models.embedding_model import EMBEDDING_MODEL
 from api.models.llama_cpp_provider import llm_provider
-from api.models.llm_provider import LLMProvider
+from api.models.llm_provider import INCOMPLETE_STREAM, LLMProvider
 from api.models.provider_manager import build_provider_manager, get_current_provider
 from api.models.schemas import ChatResponse, QueryType, try_str_to_query_type, FileAttachment
 from api.prompts.prompt_builder import build_prompt
@@ -607,6 +607,14 @@ async def generate_answer_stream(
             prompt=sanitized_prompt,
             max_tokens=target_tokens
         ):
+            if token is INCOMPLETE_STREAM:
+                # The provider signalled the model's reply was cut off. Surface
+                # the fallback and mark the turn unsuccessful so the partial
+                # reply is streamed but never saved to memory.
+                logger.warning(
+                    "LLM stream ended before the reply was complete")
+                yield "Sorry, I'm having trouble generating a response right now.", False
+                return
             yield token, True
     except (ImportError, AttributeError) as e:
         logger.error("LLM provider unavailable: %s", e)
