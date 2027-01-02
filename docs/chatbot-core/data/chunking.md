@@ -27,6 +27,7 @@ This script performs chunking on the Jenkins documentation using a recursive spl
 - Chunks are approximately **500 characters long** with **100 characters of overlap**.
 - HTML is parsed with BeautifulSoup, and the text is extracted using `get_text()`, with separator as `\n`.
 - Splitting is done using a hierarchy of separators: `\n\n`, `\n`, space, and character level.
+- Repeated chunks (same text and same code blocks) are skipped across all pages, and only the first copy is kept.
 
 ### Code Block Handling
 
