@@ -88,6 +88,7 @@ If the backend reports that a chat no longer exists, the browser forgets its ID.
 To delete the current conversation, select **Clear chat** in the header.
 You can also select the trash icon next to a conversation in **Chat history**.
 Choose **Delete** to confirm or **Cancel** to keep the chat.
+If the backend cannot delete the chat, the chat stays and you can try again.
 
 ## UI Integration in Jenkins
 

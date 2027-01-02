@@ -350,15 +350,23 @@ export const fetchProviders = async (): Promise<ProviderMetadata[]> => {
 /**
  * Sends a request to the backend to delete the chat session with session id sessionId.
  *
+ * A session the backend no longer has counts as deleted.
+ *
  * @param sessionId - The session id of the chat to delete
+ * @throws If the backend did not confirm that the session is gone
  */
 export const deleteChatSession = async (sessionId: string): Promise<void> => {
-  await callChatbotApi<void>(
+  const deleted = await callChatbotApi<unknown>(
     `sessions/${sessionId}`,
     { method: "DELETE" },
-    undefined,
+    false,
     CHATBOT_API_TIMEOUTS_MS.DELETE_SESSION,
+    async (response) => response.status === 404,
   );
+
+  if (deleted === false) {
+    throw new Error("Failed to delete the chat session");
+  }
 };
 
 /**
