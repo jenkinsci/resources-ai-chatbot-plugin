@@ -2,9 +2,10 @@
 
 import ast
 import asyncio
+from dataclasses import dataclass
+import inspect
 import json
 import re
-import inspect
 from typing import AsyncGenerator, List, Optional, Tuple
 
 from api.config.loader import CONFIG
@@ -61,6 +62,24 @@ SOURCE_TOP_K_CONFIG_KEYS = {
     "docs": "top_k_docs",
     "discourse": "top_k_discourse",
 }
+
+@dataclass(frozen=True)
+class PromptPassage:
+    """Metadata and text of one retrieved passage included in a prompt."""
+
+    source: str
+    passage_id: str
+    title: str
+    text: str
+
+
+@dataclass(frozen=True)
+class RetrievedContext:
+    """Combined prompt context string paired with its retrieved passages."""
+
+    context: str
+    passages: List[PromptPassage]
+
 
 def _sanitize_log_payload(payload: object) -> str:
     """
@@ -124,7 +143,9 @@ def get_chatbot_reply(
         raise RuntimeError(
             f"Session '{session_id}' not found in the memory store.")
 
-    context = _retrieve_context_for(user_input, files)
+    retrieved = _retrieve_context_for(user_input, files)
+    _log_passages(session_id, retrieved.passages)
+    context = retrieved.context
     logger.debug("Context retrieved: %s", _sanitize_log_payload(context))
 
     # Process file context if files are provided
@@ -439,25 +460,54 @@ def _get_query_context_relevance(query: str, context: str) -> int:
     return relevance_score
 
 
+def _log_passages(session_id: str, passages: List[PromptPassage]) -> None:
+    """
+    Logs the source, ID, and title of each retrieved passage for a session, in
+    prompt order, so that an answer can be traced back to them.
+
+    Args:
+        session_id (str): The unique ID for the chat session.
+        passages (List[PromptPassage]): Retrieved passages in prompt order.
+    """
+    if not passages:
+        return
+    entries = [
+        (
+            f"[{number}] ({passage.source}) {passage.passage_id} "
+            f"{' '.join(passage.title.split())}"
+        ).rstrip()
+        for number, passage in enumerate(passages, 1)
+    ]
+    logger.info(
+        "Passages retrieved for session '%s': %s",
+        _sanitize_log_payload(session_id),
+        _sanitize_log_payload("; ".join(entries)),
+    )
+
+
 # pylint: disable=duplicate-code
-def retrieve_context(user_input: str) -> str:
+def retrieve_context_with_passages(user_input: str) -> RetrievedContext:
     """
     Retrieves the most relevant document chunks for a user query across every
-    configured source (plugins, jenkins docs, community threads, ...) and
-    reconstructs them by replacing placeholder tokens with actual code blocks.
+    configured source (plugins, jenkins docs, community threads, ...),
+    reconstructs code blocks, and keeps each passage's source, ID, and title
+    alongside its text in prompt order.
 
     Args:
         user_input (str): The input query string.
 
     Returns:
-        str: Combined, reconstructed context text. Returns retrieval_config["empty_context_message"]
-        if any context have been retrieved.
+        RetrievedContext: Combined prompt context string and the list of
+        retrieved passages in prompt order.
     """
     # Dev mode: bypass RAG when indices are not built
     if CONFIG.get("dev_mode", False):
         logger.info(
             "Dev mode enabled - skipping RAG retrieval. Build indices to enable full RAG.")
-        return "Dev mode: RAG indices not built. This is a placeholder context for testing."
+        return RetrievedContext(
+            context="Dev mode: RAG indices not built. This is a placeholder context for testing.",
+            passages=[],
+        )
 
     # Pull the same set of sources the new-architecture tools use.
     tool_names = CONFIG.get("tool_names")
@@ -467,6 +517,7 @@ def retrieve_context(user_input: str) -> str:
     source_names = list(tool_names.values())
 
     context_texts = []
+    passages: List[PromptPassage] = []
     for source_name in source_names:
         top_k_config_key = SOURCE_TOP_K_CONFIG_KEYS.get(
             source_name, "top_k")
@@ -502,6 +553,14 @@ def retrieve_context(user_input: str) -> str:
             replace = make_placeholder_replacer(code_iter, item_id, logger)
             text = re.sub(CODE_BLOCK_PLACEHOLDER_PATTERN, replace, text)
             text = add_plugin_name(item, text)
+            passages.append(
+                PromptPassage(
+                    source=source_name,
+                    passage_id=item_id,
+                    title=(item.get("metadata") or {}).get("title") or "",
+                    text=text,
+                )
+            )
             context_texts.append(f"[Source: {source_name}]\n{text}")
 
     if build_graph_runtime_context is None:
@@ -513,9 +572,28 @@ def retrieve_context(user_input: str) -> str:
 
     if not context_texts:
         logger.warning(retrieval_config["empty_context_message"])
-        return retrieval_config["empty_context_message"]
+        return RetrievedContext(
+            context=retrieval_config["empty_context_message"],
+            passages=[],
+        )
 
-    return "\n\n".join(context_texts)
+    return RetrievedContext(context="\n\n".join(context_texts), passages=passages)
+
+
+def retrieve_context(user_input: str) -> str:
+    """
+    Retrieves the most relevant document chunks for a user query across every
+    configured source (plugins, jenkins docs, community threads, ...) and
+    reconstructs them by replacing placeholder tokens with actual code blocks.
+
+    Args:
+        user_input (str): The input query string.
+
+    Returns:
+        str: Combined, reconstructed context text, or the configured empty
+        context message if no context was retrieved.
+    """
+    return retrieve_context_with_passages(user_input).context
 
 
 def generate_answer(prompt: str, max_tokens: Optional[int] = None) -> str:
@@ -644,7 +722,9 @@ async def get_chatbot_reply_stream(
 
     # Building the query for a pasted log makes a blocking LLM call, so it
     # runs with the retrieval in a worker thread, off the event loop.
-    context = await asyncio.to_thread(_retrieve_context_for, user_input)
+    retrieved = await asyncio.to_thread(_retrieve_context_for, user_input)
+    _log_passages(session_id, retrieved.passages)
+    context = retrieved.context
     logger.debug("Context retrieved: %s", _sanitize_log_payload(context))
 
     prompt = build_prompt(user_input, context, memory)
@@ -712,9 +792,9 @@ def _generate_search_query_from_logs(log_text: str) -> str:
 
 
 def _retrieve_context_for(
-        user_input: str, files: Optional[List[FileAttachment]] = None) -> str:
-    """Retrieve context for a message, searching a build log by a short query."""
-    return retrieve_context(_build_retrieval_query(user_input, files))
+        user_input: str, files: Optional[List[FileAttachment]] = None) -> RetrievedContext:
+    """Retrieve context and passage metadata, searching a build log by a short query."""
+    return retrieve_context_with_passages(_build_retrieval_query(user_input, files))
 
 
 def _find_build_log(user_input: str, files: Optional[List[FileAttachment]]) -> str:

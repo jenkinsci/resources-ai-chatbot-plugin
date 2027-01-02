@@ -12,6 +12,7 @@ import pytest
 from api.models import llama_cpp_provider as lcp
 from api.services import chat_service
 from api.services.chat_service import (
+    RetrievedContext,
     generate_answer,
     get_chatbot_reply,
     get_chatbot_reply_stream,
@@ -35,7 +36,7 @@ def expected_context_for_all_sources(text: str) -> str:
 
 def test_get_chatbot_reply_success(
     mock_get_session,
-    mock_retrieve_context,
+    mock_retrieve_context_with_passages,
     mock_prompt_builder,
     mock_llm_provider,
     mocker
@@ -45,7 +46,9 @@ def test_get_chatbot_reply_success(
     mock_session = mock_get_session.return_value
     mock_session.chat_memory = mock_chat_memory
 
-    mock_retrieve_context.return_value = "Context to answer"
+    mock_retrieve_context_with_passages.return_value = RetrievedContext(
+        "Context to answer", []
+    )
     mock_prompt_builder.return_value = "Built prompt"
     mock_llm_provider.generate.return_value = "LLM answers to the query"
 
@@ -72,7 +75,7 @@ def test_get_chatbot_reply_session_not_found(mock_get_session):
 
 def test_get_chatbot_reply_does_not_log_raw_content(
     mock_get_session,
-    mock_retrieve_context,
+    mock_retrieve_context_with_passages,
     mock_prompt_builder,
     mock_llm_provider,
     caplog
@@ -87,7 +90,9 @@ def test_get_chatbot_reply_does_not_log_raw_content(
     mock_chat_memory = MagicMock()
     mock_session = mock_get_session.return_value
     mock_session.chat_memory = mock_chat_memory
-    mock_retrieve_context.return_value = sensitive_context
+    mock_retrieve_context_with_passages.return_value = RetrievedContext(
+        sensitive_context, []
+    )
     mock_prompt_builder.return_value = sensitive_prompt
     mock_llm_provider.generate.return_value = "safe response"
 
@@ -102,7 +107,7 @@ def test_get_chatbot_reply_does_not_log_raw_content(
 
 def test_get_chatbot_reply_debug_logs_are_sanitized(
     mock_get_session,
-    mock_retrieve_context,
+    mock_retrieve_context_with_passages,
     mock_prompt_builder,
     mock_llm_provider,
     caplog
@@ -117,7 +122,9 @@ def test_get_chatbot_reply_debug_logs_are_sanitized(
     mock_chat_memory = MagicMock()
     mock_session = mock_get_session.return_value
     mock_session.chat_memory = mock_chat_memory
-    mock_retrieve_context.return_value = "context password=top-secret"
+    mock_retrieve_context_with_passages.return_value = RetrievedContext(
+        "context password=top-secret", []
+    )
     mock_prompt_builder.return_value = (
         "prompt Authorization: Bearer "
         "ghp_1234567890abcdef1234567890abcdef1234"
@@ -155,14 +162,14 @@ FALLBACK_REPLY = "Sorry, I'm having trouble generating a response right now."
 
 def test_get_chatbot_reply_llm_failure_skips_memory(
     mock_get_session,
-    mock_retrieve_context,
+    mock_retrieve_context_with_passages,
     mock_prompt_builder,
     mock_llm_provider
 ):
     """On provider failure the fallback is returned but the turn is not saved."""
     mock_chat_memory = MagicMock()
     mock_get_session.return_value.chat_memory = mock_chat_memory
-    mock_retrieve_context.return_value = "Context"
+    mock_retrieve_context_with_passages.return_value = RetrievedContext("Context", [])
     mock_prompt_builder.return_value = "Built prompt"
     mock_llm_provider.generate.side_effect = RuntimeError("provider failure")
 
@@ -180,7 +187,10 @@ def _run_stream(mocker, mock_llm_provider, tokens, error=None):
     mocker.patch(
         "api.services.chat_service.get_session_async",
         new=mocker.AsyncMock(return_value=session))
-    mocker.patch("api.services.chat_service.retrieve_context", return_value="Context")
+    mocker.patch(
+        "api.services.chat_service.retrieve_context_with_passages",
+        return_value=RetrievedContext("Context", []),
+    )
     mocker.patch("api.services.chat_service.build_prompt", return_value="Built prompt")
 
     async def fake_stream(**_kwargs):
@@ -243,10 +253,10 @@ def test_get_chatbot_reply_stream_does_not_block_event_loop(mocker, mock_llm_pro
     def blocking_retrieve_context(_user_input):
         started.set()
         assert allow_finish.wait(timeout=2.0), "event loop was blocked during retrieve_context"
-        return "Context"
+        return RetrievedContext("Context", [])
 
     mocker.patch(
-        "api.services.chat_service.retrieve_context",
+        "api.services.chat_service.retrieve_context_with_passages",
         side_effect=blocking_retrieve_context,
     )
 
@@ -460,7 +470,7 @@ def test_execute_search_tools_skips_unknown_tool(caplog):
 
 def test_get_chatbot_reply_with_file_attachment(
     mock_get_session,
-    mock_retrieve_context,
+    mock_retrieve_context_with_passages,
     mock_prompt_builder,
     mock_llm_provider,
     mocker
@@ -471,7 +481,7 @@ def test_get_chatbot_reply_with_file_attachment(
     mock_session = mock_get_session.return_value
     mock_session.chat_memory = mock_chat_memory
 
-    mock_retrieve_context.return_value = "Context"
+    mock_retrieve_context_with_passages.return_value = RetrievedContext("Context", [])
     mock_prompt_builder.return_value = "Built prompt"
     mock_llm_provider.generate.return_value = "Reply with file context"
 
@@ -493,7 +503,7 @@ def test_get_chatbot_reply_with_file_attachment(
 
 def test_get_chatbot_reply_memory_updated_correctly(
     mock_get_session,
-    mock_retrieve_context,
+    mock_retrieve_context_with_passages,
     mock_prompt_builder,
     mock_llm_provider,
     mocker
@@ -503,7 +513,7 @@ def test_get_chatbot_reply_memory_updated_correctly(
     mock_session = mock_get_session.return_value
     mock_session.chat_memory = mock_chat_memory
 
-    mock_retrieve_context.return_value = "Some context"
+    mock_retrieve_context_with_passages.return_value = RetrievedContext("Some context", [])
     mock_prompt_builder.return_value = "Built prompt"
     mock_llm_provider.generate.return_value = "AI response"
 
@@ -515,7 +525,7 @@ def test_get_chatbot_reply_memory_updated_correctly(
 
 def test_get_chatbot_reply_empty_context(
     mock_get_session,
-    mock_retrieve_context,
+    mock_retrieve_context_with_passages,
     mock_prompt_builder,
     mock_llm_provider,
     mocker
@@ -525,7 +535,7 @@ def test_get_chatbot_reply_empty_context(
     mock_session = mock_get_session.return_value
     mock_session.chat_memory = mock_chat_memory
 
-    mock_retrieve_context.return_value = ""
+    mock_retrieve_context_with_passages.return_value = RetrievedContext("", [])
     mock_prompt_builder.return_value = "Built prompt"
     mock_llm_provider.generate.return_value = "Fallback reply"
 
@@ -537,7 +547,7 @@ def test_get_chatbot_reply_empty_context(
 
 def test_get_chatbot_reply_prompt_builder_called_with_context(
     mock_get_session,
-    mock_retrieve_context,
+    mock_retrieve_context_with_passages,
     mock_prompt_builder,
     mock_llm_provider,
     mocker
@@ -547,7 +557,9 @@ def test_get_chatbot_reply_prompt_builder_called_with_context(
     mock_session = mock_get_session.return_value
     mock_session.chat_memory = mock_chat_memory
 
-    mock_retrieve_context.return_value = "Important context"
+    mock_retrieve_context_with_passages.return_value = RetrievedContext(
+        "Important context", []
+    )
     mock_prompt_builder.return_value = "Built prompt"
     mock_llm_provider.generate.return_value = "Response"
 
@@ -560,7 +572,7 @@ def test_get_chatbot_reply_prompt_builder_called_with_context(
 
 def test_get_chatbot_reply_multiple_file_attachments(
     mock_get_session,
-    mock_retrieve_context,
+    mock_retrieve_context_with_passages,
     mock_prompt_builder,
     mock_llm_provider,
     mocker
@@ -570,7 +582,7 @@ def test_get_chatbot_reply_multiple_file_attachments(
     mock_session = mock_get_session.return_value
     mock_session.chat_memory = mock_chat_memory
 
-    mock_retrieve_context.return_value = "Context"
+    mock_retrieve_context_with_passages.return_value = RetrievedContext("Context", [])
     mock_prompt_builder.return_value = "Built prompt"
     mock_llm_provider.generate.return_value = "Multi-file reply"
 
@@ -603,18 +615,24 @@ PASTED_LOG = "\n".join(
 
 
 def test_pasted_log_is_searched_with_generated_query(
-    mock_get_session, mock_retrieve_context, mock_prompt_builder, mock_llm_provider, mocker
+    mock_get_session,
+    mock_retrieve_context_with_passages,
+    mock_prompt_builder,
+    mock_llm_provider,
+    mocker,
 ):
     """A pasted log is searched with the short query; the prompt keeps the full paste."""
     mock_get_session.return_value.chat_memory = mocker.MagicMock()
-    mock_retrieve_context.return_value = "Context"
+    mock_retrieve_context_with_passages.return_value = RetrievedContext("Context", [])
     mock_prompt_builder.return_value = "Built prompt"
     mock_llm_provider.generate.side_effect = ["NullPointerException BUILD FAILURE", "Answer"]
 
     response = get_chatbot_reply("session-id", PASTED_LOG)
 
     assert response.reply == "Answer"
-    mock_retrieve_context.assert_called_once_with("NullPointerException BUILD FAILURE")
+    mock_retrieve_context_with_passages.assert_called_once_with(
+        "NullPointerException BUILD FAILURE"
+    )
     assert mock_prompt_builder.call_args[0][0] == PASTED_LOG
     query_prompt = mock_llm_provider.generate.call_args_list[0].kwargs["prompt"]
     assert "step 0" not in query_prompt
@@ -622,33 +640,41 @@ def test_pasted_log_is_searched_with_generated_query(
 
 
 def test_plain_question_is_searched_as_typed(
-    mock_get_session, mock_retrieve_context, mock_prompt_builder, mock_llm_provider, mocker
+    mock_get_session,
+    mock_retrieve_context_with_passages,
+    mock_prompt_builder,
+    mock_llm_provider,
+    mocker,
 ):
     """A normal question goes to retrieval unchanged, with no extra LLM call."""
     mock_get_session.return_value.chat_memory = mocker.MagicMock()
-    mock_retrieve_context.return_value = "Context"
+    mock_retrieve_context_with_passages.return_value = RetrievedContext("Context", [])
     mock_prompt_builder.return_value = "Built prompt"
     mock_llm_provider.generate.return_value = "Answer"
 
     get_chatbot_reply("session-id", "How do I install a plugin?")
 
-    mock_retrieve_context.assert_called_once_with("How do I install a plugin?")
+    mock_retrieve_context_with_passages.assert_called_once_with("How do I install a plugin?")
     assert mock_llm_provider.generate.call_count == 1
 
 
 def test_pasted_log_falls_back_to_full_text_when_query_fails(
-    mock_get_session, mock_retrieve_context, mock_prompt_builder, mock_llm_provider, mocker
+    mock_get_session,
+    mock_retrieve_context_with_passages,
+    mock_prompt_builder,
+    mock_llm_provider,
+    mocker,
 ):
     """If the query cannot be generated, retrieval uses the message as typed."""
     mock_get_session.return_value.chat_memory = mocker.MagicMock()
-    mock_retrieve_context.return_value = "Context"
+    mock_retrieve_context_with_passages.return_value = RetrievedContext("Context", [])
     mock_prompt_builder.return_value = "Built prompt"
     mock_llm_provider.generate.side_effect = [RuntimeError("provider failure"), "Answer"]
 
     response = get_chatbot_reply("session-id", PASTED_LOG)
 
     assert response.reply == "Answer"
-    mock_retrieve_context.assert_called_once_with(PASTED_LOG)
+    mock_retrieve_context_with_passages.assert_called_once_with(PASTED_LOG)
 
 
 def test_stream_builds_query_and_retrieves_off_the_event_loop(mocker, mock_llm_provider):
@@ -661,13 +687,15 @@ def test_stream_builds_query_and_retrieves_off_the_event_loop(mocker, mock_llm_p
 
     def retrieve_reply(_query):
         calling_threads["retrieve"] = threading.get_ident()
-        return "Context"
+        return RetrievedContext("Context", [])
 
     mocker.patch(
         "api.services.chat_service.get_session_async",
         new=mocker.AsyncMock(return_value=MagicMock(chat_memory=MagicMock())))
     retrieve = mocker.patch(
-        "api.services.chat_service.retrieve_context", side_effect=retrieve_reply)
+        "api.services.chat_service.retrieve_context_with_passages",
+        side_effect=retrieve_reply,
+    )
     mocker.patch("api.services.chat_service.build_prompt", return_value="Built prompt")
     mock_llm_provider.generate.side_effect = query_reply
 
@@ -687,11 +715,15 @@ def test_stream_builds_query_and_retrieves_off_the_event_loop(mocker, mock_llm_p
 
 
 def test_pasted_log_falls_back_to_full_text_when_query_is_too_long(
-    mock_get_session, mock_retrieve_context, mock_prompt_builder, mock_llm_provider, mocker
+    mock_get_session,
+    mock_retrieve_context_with_passages,
+    mock_prompt_builder,
+    mock_llm_provider,
+    mocker,
 ):
     """A generated query over the length cap is not used; retrieval uses the message as typed."""
     mock_get_session.return_value.chat_memory = mocker.MagicMock()
-    mock_retrieve_context.return_value = "Context"
+    mock_retrieve_context_with_passages.return_value = RetrievedContext("Context", [])
     mock_prompt_builder.return_value = "Built prompt"
     too_long_query = "x" * (chat_service.MAX_LOG_SEARCH_QUERY_CHARS + 1)
     mock_llm_provider.generate.side_effect = [too_long_query, "Answer"]
@@ -699,7 +731,7 @@ def test_pasted_log_falls_back_to_full_text_when_query_is_too_long(
     response = get_chatbot_reply("session-id", PASTED_LOG)
 
     assert response.reply == "Answer"
-    mock_retrieve_context.assert_called_once_with(PASTED_LOG)
+    mock_retrieve_context_with_passages.assert_called_once_with(PASTED_LOG)
 
 
 ANALYZE_BUILD_MESSAGE = "Analyze this Jenkins Build Failure.\nBuild #42 (shop » main #42)"
@@ -712,18 +744,24 @@ def attach(content, filename="jenkins-build.log"):
 
 
 def test_attached_build_log_is_searched_with_generated_query(
-    mock_get_session, mock_retrieve_context, mock_prompt_builder, mock_llm_provider, mocker
+    mock_get_session,
+    mock_retrieve_context_with_passages,
+    mock_prompt_builder,
+    mock_llm_provider,
+    mocker,
 ):
     """An attached build log is searched like a pasted one; the prompt keeps message and file."""
     mock_get_session.return_value.chat_memory = mocker.MagicMock()
-    mock_retrieve_context.return_value = "Context"
+    mock_retrieve_context_with_passages.return_value = RetrievedContext("Context", [])
     mock_prompt_builder.return_value = "Built prompt"
     mock_llm_provider.generate.side_effect = ["NullPointerException BUILD FAILURE", "Answer"]
 
     response = get_chatbot_reply("session-id", ANALYZE_BUILD_MESSAGE, [attach(PASTED_LOG)])
 
     assert response.reply == "Answer"
-    mock_retrieve_context.assert_called_once_with("NullPointerException BUILD FAILURE")
+    mock_retrieve_context_with_passages.assert_called_once_with(
+        "NullPointerException BUILD FAILURE"
+    )
     query_prompt = mock_llm_provider.generate.call_args_list[0].kwargs["prompt"]
     assert "step 0" not in query_prompt
     assert "NullPointerException" in query_prompt
@@ -735,17 +773,21 @@ def test_attached_build_log_is_searched_with_generated_query(
 @pytest.mark.parametrize(
     "query", [RuntimeError("provider failure"), "", "x" * 501], ids=["error", "empty", "too long"])
 def test_attached_build_log_falls_back_to_the_message(
-    mock_get_session, mock_retrieve_context, mock_prompt_builder, mock_llm_provider, query
+    mock_get_session,
+    mock_retrieve_context_with_passages,
+    mock_prompt_builder,
+    mock_llm_provider,
+    query,
 ):
     """Without a usable query the message is searched, never the text of the file."""
     mock_get_session.return_value.chat_memory = MagicMock()
-    mock_retrieve_context.return_value = "Context"
+    mock_retrieve_context_with_passages.return_value = RetrievedContext("Context", [])
     mock_prompt_builder.return_value = "Built prompt"
     mock_llm_provider.generate.side_effect = [query, "Answer"]
 
     get_chatbot_reply("session-id", ANALYZE_BUILD_MESSAGE, [attach(PASTED_LOG)])
 
-    mock_retrieve_context.assert_called_once_with(ANALYZE_BUILD_MESSAGE)
+    mock_retrieve_context_with_passages.assert_called_once_with(ANALYZE_BUILD_MESSAGE)
 
 
 @pytest.mark.parametrize("files", [
@@ -756,17 +798,21 @@ def test_attached_build_log_falls_back_to_the_message(
     [attach(PASTED_LOG, "jenkins-build.log.txt")],
 ])
 def test_question_without_a_build_log_is_searched_as_typed(
-    mock_get_session, mock_retrieve_context, mock_prompt_builder, mock_llm_provider, files
+    mock_get_session,
+    mock_retrieve_context_with_passages,
+    mock_prompt_builder,
+    mock_llm_provider,
+    files,
 ):
     """Without files, or with any other file, a question is searched as typed."""
     mock_get_session.return_value.chat_memory = MagicMock()
-    mock_retrieve_context.return_value = "Context"
+    mock_retrieve_context_with_passages.return_value = RetrievedContext("Context", [])
     mock_prompt_builder.return_value = "Built prompt"
     mock_llm_provider.generate.return_value = "Answer"
 
     get_chatbot_reply("session-id", "How do I add a stage?", files)
 
-    mock_retrieve_context.assert_called_once_with("How do I add a stage?")
+    mock_retrieve_context_with_passages.assert_called_once_with("How do I add a stage?")
     assert mock_llm_provider.generate.call_count == 1
 
 
@@ -873,7 +919,10 @@ def test_get_chatbot_reply_with_llama_cpp_failure_skips_memory(mocker, monkeypat
     mock_chat_memory = MagicMock()
     session = MagicMock(chat_memory=mock_chat_memory)
     mocker.patch("api.services.chat_service.get_session", return_value=session)
-    mocker.patch("api.services.chat_service.retrieve_context", return_value="Context")
+    mocker.patch(
+        "api.services.chat_service.retrieve_context_with_passages",
+        return_value=RetrievedContext("Context", []),
+    )
     mocker.patch("api.services.chat_service.build_prompt", return_value="Built prompt")
 
     with _failing_llama_provider(monkeypatch) as provider:
@@ -894,7 +943,10 @@ def test_get_chatbot_reply_stream_with_llama_cpp_mid_failure_skips_memory(mocker
         "api.services.chat_service.get_session_async",
         new=mocker.AsyncMock(return_value=session),
     )
-    mocker.patch("api.services.chat_service.retrieve_context", return_value="Context")
+    mocker.patch(
+        "api.services.chat_service.retrieve_context_with_passages",
+        return_value=RetrievedContext("Context", []),
+    )
     mocker.patch("api.services.chat_service.build_prompt", return_value="Built prompt")
 
     with _failing_llama_provider(monkeypatch) as provider:
