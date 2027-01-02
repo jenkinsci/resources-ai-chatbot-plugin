@@ -215,8 +215,8 @@ The refresh is synchronous by design. The API does not report startup completion
 
 ### Build and Refresh Commands
 
-- `make run-data-graph` builds the graph artifacts from the configured graph inputs.
-- `--update-center-path` builds the graph using an existing local Update Center snapshot.
+- `make run-data-graph` builds the graph artifacts from the configured graph inputs. It downloads `data/raw/update-center.actual.json` if the file is missing, and reuses it otherwise.
+- `--update-center-path` builds the graph using a local Update Center snapshot. Only the default `data/raw` file is downloaded when missing.
 - `--refresh-update-center` fetches the latest Update Center snapshot before rebuilding the graph manually. These options are provided by [`build_graph_artifacts.py`](../../../chatbot-core/rag/graph/build_graph_artifacts.py).
 
 ---

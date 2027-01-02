@@ -2,7 +2,9 @@
 
 import json
 import hashlib
+import shlex
 from io import BytesIO
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 import pytest
@@ -13,6 +15,7 @@ from rag.graph.build_graph_artifacts import (
     load_update_center_triples,
     load_plugin_chunks,
     load_plugin_ids,
+    main,
     refresh_graph_if_stale,
     run_graph_build,
 )
@@ -410,3 +413,93 @@ def test_refresh_graph_rebuilds_missing_artifact(tmp_path):
 
     fetch.assert_called_once()
     build.assert_called_once()
+
+
+def graph_recipe_args() -> list[str]:
+    """
+    Read the build_graph_artifacts.py arguments from the Makefile recipe.
+
+    Returns:
+        list[str]: Literal arguments passed by run-data-graph-plugins.
+    """
+    makefile = Path(__file__).resolve().parents[5] / "Makefile"
+    text = makefile.read_text(encoding="utf-8").replace("\\\n", " ")
+    recipe = text.split("\nrun-data-graph-plugins:", 1)[1].split("\n\n", 1)[0]
+    command = recipe.split("build_graph_artifacts.py", 1)[1]
+    return shlex.split(command.split("&&", 1)[0])
+
+
+def run_graph_recipe(tmp_path, monkeypatch, update_center_args: list[str]) -> Mock:
+    """
+    Run main() in tmp_path with one plugin and a mocked Update Center download.
+
+    Returns:
+        Mock: The mocked urlopen, which serves a snapshot depending on "downloaded".
+    """
+    names_path = tmp_path / "plugin_names.json"
+    chunks_path = tmp_path / "chunks_plugin_docs.json"
+    names_path.write_text('["source-plugin"]', encoding="utf-8")
+    chunks_path.write_text(
+        json.dumps([build_chunk("source-plugin", "Some text.")]), encoding="utf-8"
+    )
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        "rag.graph.build_graph_artifacts.DEFAULT_UPDATE_CENTER_PATH",
+        tmp_path / "data" / "raw" / "update-center.actual.json",
+    )
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "build_graph_artifacts.py",
+            *update_center_args,
+            "--plugin-names-path", str(names_path),
+            "--chunks-path", str(chunks_path),
+            "--graph-path", str(tmp_path / "plugin_graph.json"),
+            "--triples-path", str(tmp_path / "triples.jsonl"),
+            "--report-path", str(tmp_path / "extraction_report.json"),
+        ],
+    )
+    with patch(
+        "rag.graph.build_graph_artifacts.urlopen",
+        return_value=BytesIO(snapshot_with_dependency("downloaded").encode()),
+    ) as download:
+        main()
+    return download
+
+
+def snapshot_with_dependency(name: str) -> str:
+    """Return an Update Center snapshot where source-plugin depends on name."""
+    return json.dumps({"plugins": {"source-plugin": {"dependencies": [{"name": name}]}}})
+
+
+def test_make_graph_target_downloads_missing_snapshot(tmp_path, monkeypatch):
+    """Verify the make recipe works on a checkout with no Update Center file."""
+    download = run_graph_recipe(tmp_path, monkeypatch, graph_recipe_args())
+
+    download.assert_called_once()
+    graph = load_graph(str(tmp_path / "plugin_graph.json"), Mock())
+    assert graph is not None
+    assert graph.has_edge("source-plugin", "downloaded")
+
+
+def test_make_graph_target_reuses_existing_snapshot(tmp_path, monkeypatch):
+    """Verify the make recipe does not download over an existing file."""
+    snapshot_path = tmp_path / "data" / "raw" / "update-center.actual.json"
+    snapshot_path.parent.mkdir(parents=True)
+    snapshot_path.write_text(snapshot_with_dependency("existing"), encoding="utf-8")
+
+    download = run_graph_recipe(tmp_path, monkeypatch, graph_recipe_args())
+
+    download.assert_not_called()
+    graph = load_graph(str(tmp_path / "plugin_graph.json"), Mock())
+    assert graph is not None
+    assert graph.has_edge("source-plugin", "existing")
+
+
+def test_missing_custom_snapshot_path_is_not_downloaded(tmp_path, monkeypatch):
+    """Verify a mistyped --update-center-path fails instead of downloading."""
+    with pytest.raises(FileNotFoundError):
+        run_graph_recipe(tmp_path, monkeypatch, ["--update-center-path", "typo.json"])
+
+    assert not (tmp_path / "typo.json").exists()
