@@ -64,13 +64,50 @@ def test_extract_chunks_aggregates_chunks(mock_get_splitter, mock_process_page):
     }
 
     mock_get_splitter.return_value = "splitter"
+    chunk_a1 = {"chunk_text": "chunk A1", "code_blocks": []}
+    chunk_a2 = {"chunk_text": "chunk A2", "code_blocks": []}
+    chunk_b1 = {"chunk_text": "chunk B1", "code_blocks": []}
     mock_process_page.side_effect = [
-        ["chunk A1", "chunk A2"],
-        ["chunk B1"]
+        [chunk_a1, chunk_a2],
+        [chunk_b1]
     ]
 
     result = extract_chunks(docs)
 
     mock_get_splitter.assert_called_once_with(500, 100)
     assert mock_process_page.call_count == 2
-    assert result == ["chunk A1", "chunk A2", "chunk B1"]
+    assert result == [chunk_a1, chunk_a2, chunk_b1]
+
+
+@patch("data.chunking.extract_chunk_docs.process_page")
+def test_extract_chunks_skips_repeated_chunks(mock_process_page):
+    """Test extract_chunks keeps only the first copy of a repeated chunk."""
+    docs = {
+        "http://a": "<html></html>",
+        "http://b": "<html></html>"
+    }
+    first = {"id": "1", "chunk_text": "same text", "code_blocks": []}
+    same_page = {"id": "2", "chunk_text": "same text", "code_blocks": []}
+    other_page = {"id": "3", "chunk_text": "same text", "code_blocks": []}
+    other_code = {"id": "4", "chunk_text": "same text", "code_blocks": ["print(1)"]}
+    mock_process_page.side_effect = [
+        [first, same_page],
+        [other_page, other_code]
+    ]
+
+    result = extract_chunks(docs)
+
+    assert result == [first, other_code]
+
+
+@patch("data.chunking.extract_chunk_docs.process_page")
+def test_extract_chunks_ignores_placeholder_numbers(mock_process_page):
+    """Test extract_chunks skips a repeat whose code block only has another number."""
+    first = {"id": "1", "chunk_text": "Run [[CODE_BLOCK_3]]", "code_blocks": ["git init"]}
+    repeat = {"id": "2", "chunk_text": "Run [[CODE_BLOCK_9]]", "code_blocks": ["git init"]}
+    other_code = {"id": "3", "chunk_text": "Run [[CODE_BLOCK_12]]", "code_blocks": ["git clone"]}
+    mock_process_page.return_value = [first, repeat, other_code]
+
+    result = extract_chunks({"http://a": "<html></html>"})
+
+    assert result == [first, other_code]

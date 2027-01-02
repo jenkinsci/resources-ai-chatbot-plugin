@@ -1,12 +1,15 @@
 """Unit tests for chat service logic."""
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 import json
 import logging
 import threading
 from types import MappingProxyType
 from unittest.mock import MagicMock, create_autospec
 import pytest
+from api.models import llama_cpp_provider as lcp
 from api.services import chat_service
 from api.services.chat_service import (
     generate_answer,
@@ -817,3 +820,75 @@ def test_execute_search_tools_runs_default_calls(mocker):
     for name, mock_tool in registry.items():
         mock_tool.assert_called_once()
         assert f"{name} output" in result
+
+
+@contextmanager
+def _failing_llama_provider(monkeypatch):
+    """Yield a LlamaCppProvider whose model yields one token then raises."""
+    executor = ThreadPoolExecutor(max_workers=1)
+    try:
+        monkeypatch.setattr(lcp, "LLAMA_CPP_AVAILABLE", True)
+        provider = object.__new__(lcp.LlamaCppProvider)
+        provider.lock = lcp._FairLock()  # pylint: disable=protected-access
+        provider.lock_timeout = 5
+        provider.first_token_timeout = 5
+        provider._stream_executor = executor  # pylint: disable=protected-access
+        provider._closed = False  # pylint: disable=protected-access
+
+        def failing_llm(**_kwargs):
+            def gen():
+                yield {"choices": [{"text": "Partial "}]}
+                raise RuntimeError("boom")
+            return gen()
+
+        provider.llm = failing_llm
+        yield provider
+    finally:
+        executor.shutdown(wait=True)
+
+
+def test_get_chatbot_reply_with_llama_cpp_failure_skips_memory(mocker, monkeypatch):
+    """A LlamaCppProvider.generate failure returns fallback and skips ChatMemory."""
+    mock_chat_memory = MagicMock()
+    session = MagicMock(chat_memory=mock_chat_memory)
+    mocker.patch("api.services.chat_service.get_session", return_value=session)
+    mocker.patch("api.services.chat_service.retrieve_context", return_value="Context")
+    mocker.patch("api.services.chat_service.build_prompt", return_value="Built prompt")
+
+    with _failing_llama_provider(monkeypatch) as provider:
+        with chat_service.provider_manager.activate_provider(provider):
+            response = get_chatbot_reply("session-id", "How does Jenkins work?")
+        assert not provider.lock.locked()
+
+    assert response.reply == "Sorry, something went wrong during generation."
+    mock_chat_memory.add_user_message.assert_not_called()
+    mock_chat_memory.add_ai_message.assert_not_called()
+
+
+def test_get_chatbot_reply_stream_with_llama_cpp_mid_failure_skips_memory(mocker, monkeypatch):
+    """A mid-stream LlamaCppProvider failure yields fallback and skips ChatMemory."""
+    mock_chat_memory = MagicMock()
+    session = MagicMock(chat_memory=mock_chat_memory)
+    mocker.patch(
+        "api.services.chat_service.get_session_async",
+        new=mocker.AsyncMock(return_value=session),
+    )
+    mocker.patch("api.services.chat_service.retrieve_context", return_value="Context")
+    mocker.patch("api.services.chat_service.build_prompt", return_value="Built prompt")
+
+    with _failing_llama_provider(monkeypatch) as provider:
+        async def collect():
+            with chat_service.provider_manager.activate_provider(provider):
+                return [
+                    token
+                    async for token in get_chatbot_reply_stream(
+                        "session-id", "How does Jenkins work?"
+                    )
+                ]
+
+        tokens = asyncio.run(collect())
+        assert not provider.lock.locked()
+
+    assert tokens == ["Partial ", "Sorry, an unexpected error occurred."]
+    mock_chat_memory.add_user_message.assert_not_called()
+    mock_chat_memory.add_ai_message.assert_not_called()
