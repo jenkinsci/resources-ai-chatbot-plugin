@@ -50,6 +50,7 @@ import { AssistantIcon } from "./AssistantIcon";
 import {
   ANALYZE_BUILD_INPUT_PREFIX,
   ANALYZE_BUILD_MESSAGE,
+  ANALYZE_FILES_MESSAGE,
   buildDisplayedMessage,
   fetchBuildLog,
   removeLogContext,
@@ -530,8 +531,11 @@ export const Chatbot = () => {
             buildContext.displayName ? ` (${buildContext.displayName})` : ""
           }`
         : "";
+    const defaultMessage = logContext
+      ? ANALYZE_BUILD_MESSAGE
+      : ANALYZE_FILES_MESSAGE;
     const requestMessage = `${
-      messageWithoutLog || ANALYZE_BUILD_MESSAGE
+      messageWithoutLog || defaultMessage
     }${buildDescription}`;
 
     const fileAttachments = attachedFiles.map(fileToAttachment);
@@ -591,7 +595,7 @@ export const Chatbot = () => {
         filesToSend.length > 0
           ? await fetchChatbotReplyWithFiles(
               sessionId,
-              requestMessage || "Please analyze the attached file(s).",
+              requestMessage,
               filesToSend,
               controller.signal,
               ...(selectedProviderId === "local" ? [] : [selectedProviderId]),
