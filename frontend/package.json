@@ -8,8 +8,8 @@
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "test": "jest --coverage",
-    "format": "prettier --write .",
-    "format:check": "prettier --check .",
+    "format": "prettier --end-of-line auto --write .",
+    "format:check": "prettier --end-of-line auto --check .",
     "preview": "vite preview"
   },
   "dependencies": {

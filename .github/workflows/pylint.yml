@@ -8,6 +8,8 @@ on:
     types: [opened, synchronize, reopened]
     paths:
       - 'chatbot-core/**'
+      - '.github/workflows/pylint.yml'
+      - '.github/workflows/requirements-pylint.txt'
 
 jobs:
   build:

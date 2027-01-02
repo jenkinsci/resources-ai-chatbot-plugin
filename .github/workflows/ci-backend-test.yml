@@ -8,6 +8,7 @@ on:
     types: [opened, synchronize, reopened]
     paths:
       - 'chatbot-core/**'
+      - '.github/workflows/ci-backend-test.yml'
 
 jobs:
   test:

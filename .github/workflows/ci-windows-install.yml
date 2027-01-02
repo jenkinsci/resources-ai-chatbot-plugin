@@ -8,6 +8,7 @@ on:
     types: [opened, synchronize, reopened]
     paths:
       - 'chatbot-core/requirements-cpu.txt'
+      - '.github/workflows/ci-windows-install.yml'
 
 jobs:
   install-test:

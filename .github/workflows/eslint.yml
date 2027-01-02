@@ -8,6 +8,7 @@ on:
     types: [opened, synchronize, reopened]
     paths:
       - 'frontend/**'
+      - '.github/workflows/eslint.yml'
 
 jobs:
   lint:
