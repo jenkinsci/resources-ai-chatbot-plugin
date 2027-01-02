@@ -124,10 +124,15 @@ the GraphRAG shortcut and supplies fixed FAISS and BM25 candidates. It checks
 the order of the plugin chunks returned by the production search tool. These
 cases run independently of the 50 scored questions and require no Ollama judge.
 
-Run from `chatbot-core` with the backend dependencies installed.
+The test still validates plugin IDs against the tracked [plugin list](../../../chatbot-core/data/raw/plugin_names.json).
+If a local data collection run changed that file, check that it contains both `git` and `git-client`.
+
+Run from `chatbot-core/` with the backend environment active. The second command checks
+the shard merger independently of the retrieval test.
 
 ```bash
 python -m pytest -v tests/integration/test_plugin_retrieval_eval.py
+python -m pytest -v tests/eval/runners/test_merge_shards.py
 ```
 
 To inspect results with local indexes, run the retrieval stage on the same inputs.

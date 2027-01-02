@@ -25,16 +25,9 @@ to build or start a separate frontend application.
 
 ## Prepare RAG Data
 
-Before using documentation-based answers for the first time, generate the
-retrieval data and vector indexes from the repository root:
-
-```bash
-make run-data-pipeline
-```
-
-This collects, processes, chunks, embeds, and stores the configured data
-sources. The backend can start without this step, but RAG-based answers will
-not work until the required indexes have been created.
+For documentation-based answers, follow the [data pipeline guide](README.md#data-pipeline)
+to build the graph and vector indexes. On a fresh checkout, use the first-run steps.
+The backend can start without the indexes, but retrieval requires them.
 
 ## Start the Backend
 
@@ -121,19 +114,18 @@ For frontend-only development, the frontend can also be started separately:
 
 ```bash
 cd frontend
+npm ci
 npm run dev
 ```
 
 ## Backend Status
 
-The chatbot header shows whether the configured backend is reachable:
+Hover over or focus the status in the header to see the latest health check and its time.
 
-- Green indicator: the backend is available.
-- Red indicator: the backend is unavailable.
-
-When the backend is unavailable, the chatbot shows the `make api` command and
-a link to the repository setup guide. The status indicator tooltip shows the
-latest health-check result and check time.
+- **Connecting…** appears while the first check is pending.
+- **Connected** means the backend is reachable.
+- **Local model unavailable** means the backend is reachable but local replies are unavailable. You can still check Jenkinsfiles or select a configured hosted provider.
+- **Offline** means the backend could not be reached.
 
 ## Troubleshooting
 
@@ -144,6 +136,6 @@ If the chatbot cannot connect:
 3. Confirm that the configured URL is also reachable from your browser.
 4. Refresh the Jenkins page after changing the configuration.
 
-If RAG answers are unavailable, confirm that `make run-data-pipeline` finished successfully and check `logs/data-pipeline.log` for errors.
+If retrieval fails, check the output of the [pipeline steps](README.md#data-pipeline). For a rebuild with `make run-data-pipeline`, check `logs/data-pipeline.log`.
 
 If the frontend appears stale during local development, run `make build-frontend` and restart Jenkins.

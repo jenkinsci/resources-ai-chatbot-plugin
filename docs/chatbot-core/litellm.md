@@ -84,7 +84,7 @@ The selected provider is sent with a normal JSON request, multipart upload, or W
 | [`provider_manager.py`](../../chatbot-core/api/models/provider_manager.py) | Resolves local or hosted providers and scopes activation to a request. |
 | [`litellm/provider.py`](../../chatbot-core/api/models/litellm/provider.py) | Adapts LiteLLM completion and streaming calls to `LLMProvider`. |
 | [`chatbot.py`](../../chatbot-core/api/routes/chatbot.py) | Exposes provider metadata and applies provider selection to REST, upload, and WebSocket routes. |
-| [`Header.tsx`](../../frontend/src/components/Header.tsx) | Displays provider selection and API-key availability. |
+| [`ProviderPicker.tsx`](../../frontend/src/components/ProviderPicker.tsx) | Displays provider choices and key availability beside the send button. |
 
 ---
 

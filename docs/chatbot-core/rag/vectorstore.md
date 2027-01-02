@@ -7,28 +7,28 @@ This phase follows the **embedding** step and precedes the **retrieval** phase. 
 ## Index Type
 
 - **FAISS Index**: `IndexIVFFlat` with `L2` distance
-- **Number of clusters (`nlist`)**
-- **Number of clusters to probe during search (`nprobe`)** 
-These are tunable hyperparameters. For the number of clusters faiss offers a guideline that can be found [here](https://github.com/facebookresearch/faiss/wiki/Guidelines-to-choose-an-index). Given our use case the ideal would be to stay between 4 x sqrt(#vectors) and 16 x sqrt(#vectors).`nprobe` should be instead tuned.
+- **Clusters (`nlist`)**: 256
+- **Clusters probed per search (`nprobe`)**: 20
 
 ## Script: `store_embeddings.py`
 
 ### Purpose
 
-Embeds all preprocessed chunks, builds a FAISS index (`IndexIVFFlat`), and stores:
-- The trained FAISS index to disk
-- The metadata aligned to each vector
+Builds a separate FAISS index and metadata file for each selected source.
 
 ### To Run
 
-> **Note**: Make sure you have installed all the dependencies listed in `requirements.txt`.
-> To try out, it is encouraged to comment out the most heavy chunk files(Jenkins Docs and Jenkins Plugin Docs) in `embed_chunks`, since embedding all the chunks is quite computationally heavy.
+After chunking, run `make run-data-storage` from the repository root to index all three sources.
+For just one source, run a target such as `make run-data-storage-docs` or use the script directly.
 
 ```bash
-python rag/vectorstore/store_embeddings.py
+cd chatbot-core
+. venv/bin/activate
+PYTHONPATH=. python rag/vectorstore/store_embeddings.py --source docs
 ```
 
-This will, for each source (`plugins`, `docs`, and `discourse`, or only the one passed with `--source`):
+Choose `docs`, `plugins` or `discourse` for `--source`. Omit the option to process all three.
+For each selected source the script performs these steps.
 
 - Load the processed chunk file for that source
 - Compute embeddings using the `all-MiniLM-L6-v2` SentenceTransformer model

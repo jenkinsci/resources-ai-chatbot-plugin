@@ -9,7 +9,7 @@ https://learn.microsoft.com/en-us/windows/wsl/install
 ## Prerequisites
 
 - Windows 10 (build 19041+) or Windows 11
-- At least 8GB RAM recommended
+- At least 8 GB RAM recommended
 
 ## Step 1 — Install WSL2
 
@@ -98,9 +98,9 @@ java -version
 Expected output:
 openjdk version "17.x.x" ...
 
-## Step 5 — Install Maven 3.9+
+## Step 5 — Install Maven 3.9.6 or later
 
-The default Maven from apt is too old (3.6.x). Install 3.9+ manually.
+Check `mvn -version` first. If Maven is missing or older than 3.9.6, install it manually.
 
 First, set the version as a variable so it only needs to be updated here if the
 version changes in the future:
@@ -135,8 +135,10 @@ mvn -version
 ```
 
 Expected output:
-Apache Maven 3.9.x (...)
+```text
+Apache Maven 3.9.9 (...)
 Java version: 17.x.x
+```
 
 ## Step 6 — Clone the Repository
 
@@ -161,7 +163,7 @@ make api PYTHON=python3.12
 
 `PYTHON` selects the version used to create `chatbot-core/venv`. Once the virtual
 environment exists, `make api` is enough. If it was created with another Python
-version, run `make clean` first.
+version, deactivate it and move it aside before rerunning setup.
 
 The default backend URL is `http://localhost:8000`.
 

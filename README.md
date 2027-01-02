@@ -10,7 +10,7 @@ This plugin was developed as part of a Google Summer of Code 2025 and 2026 proje
 
 ## Prerequisites
 
-- **Python**: 3.12+
+- **Python**: 3.12 or 3.13
 - **Build tools**: `make`, `cmake` (≥3.14), C/C++ compiler (`gcc`/`clang`/MSVC)
 - **Java**: JDK 17+ and Maven 3.9.6+ (for plugin development)
 
@@ -48,7 +48,7 @@ make dev-lite
 This will:
 
 - Set up the Python environment automatically
-- Install dependencies (skips the 4GB model download)
+- Install dependencies on first setup without downloading the 4 GB chat model
 - Start the API server without loading the LLM
 
 The API will be available at `http://127.0.0.1:8000` within a few minutes.
@@ -59,14 +59,13 @@ Verify it's working:
 curl -X POST http://127.0.0.1:8000/api/chatbot/sessions
 ```
 
-**What works:** All API endpoints, session management, context search, data pipeline  
-**What doesn't work:** Actual chat completions (no model loaded)
+Lite mode skips local inference. You can create sessions and validate Jenkinsfiles. For replies, configure a [hosted provider](docs/chatbot-core/litellm.md). Context search requires the relevant indexes.
 
 ### Option 2: Full Mode (For Testing Chat Functionality)
 
 Use this if you need to test the chatbot with real LLM responses or work on model-specific features.
 
-First, complete the full setup in the [setup guides](docs/setup/README.md). This includes installing llama-cpp-python and downloading the 4GB model.
+First, complete the full setup in the [setup guides](docs/setup/README.md). This includes installing llama-cpp-python and downloading the 4 GB model.
 
 Then run:
 
@@ -76,7 +75,7 @@ make api
 
 The API will be available at `http://127.0.0.1:8000`.
 
-**What works:** Everything, including actual chat completions with the local LLM
+**What works:** Local chat completions with the model installed
 
 See [docs/README.md](docs/README.md) for detailed explanations.
 
@@ -97,17 +96,17 @@ See [docs/README.md](docs/README.md) for detailed explanations.
 ### Model Downloads
 
 - **Symptom**: The application appears "stuck" or frozen during the first run of the data pipeline or API.
-- **Cause**: The system is downloading the embedding model (`all-MiniLM-L6-v2`, ~80MB) or initializing the LLM.
+- **Cause**: The system is downloading the embedding model (`all-MiniLM-L6-v2`, ~80 MB) or initializing the LLM.
 - **Solution**: This is normal behavior for the first run. Please wait for a few minutes. Ensure you have a stable internet connection.
 - **Installed plugin cannot connect**: Confirm that the FastAPI service is
   running with `make api`, then check the backend URL under **Manage Jenkins >
-  System**. The configured URL must be reachable from the Jenkins instance.
+  System**. The configured URL must be reachable from Jenkins and your browser.
 
 ### Python Version Mismatches
 
 - **Symptom**: `SyntaxError` or `ModuleNotFoundError` during setup or execution.
 - **Solution**:
-  - Ensure you are using **Python 3.12+**. Verify with `python --version`.
+  - Ensure you are using **Python 3.12 or 3.13**. Verify with `python --version`.
   - Ensure the virtual environment is activated:
     ```bash
     source chatbot-core/venv/bin/activate
@@ -115,7 +114,7 @@ See [docs/README.md](docs/README.md) for detailed explanations.
 
 ### Common Startup Errors
 
-- **Memory Limits**: If the process is killed (e.g., `OOM Killed`), ensure your machine has sufficient RAM (at least 8GB recommended for full mode). Try running in **Lite Mode** (`make dev-lite`) first.
+- **Memory Limits**: If the process is killed (e.g., `OOM Killed`), ensure your machine has sufficient RAM (at least 8 GB recommended for full mode). Try running in **Lite Mode** (`make dev-lite`) first.
 - **Missing Dependencies**: If you see import errors, re-run dependency installation:
   ```bash
   pip install -r chatbot-core/requirements.txt
@@ -126,13 +125,15 @@ See [docs/README.md](docs/README.md) for detailed explanations.
 
 To confirm your local setup is correct:
 
-1. **Virtual Environment**: Ensure `(venv)` appears in your terminal prompt.
-2. **Lite Mode Check**: Run `make dev-lite`. It should start without errors.
-3. **API Check**: Run `curl -X POST http://127.0.0.1:8000/api/chatbot/sessions`. It should return a default session response.
+1. From the repository root, run `make dev-lite`. Make activates the environment for its own commands.
+2. In another terminal, run `curl -i -X POST http://127.0.0.1:8000/api/chatbot/sessions`.
+3. Check for HTTP 201 and a JSON response containing `session_id`.
 
 For more details, see the [setup guides](docs/setup/README.md).
 
 ## Developer Documentation
+
+See the [testing guide](docs/README.md#tests) for backend, frontend and plugin checks.
 
 Development-related documentation can be found in the [`docs/`](docs/) directory.
 

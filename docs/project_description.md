@@ -104,7 +104,7 @@ Raw data from different sources required careful cleaning and filtering:
 
 #### Plugin Documentation
 - Preprocessing removed unnecessary HTML elements and boilerplate content
-- Filtered out trivial descriptions with fewer than 60 characters
+- Filtered out trivial descriptions with 60 or fewer visible characters
 - Ensured only meaningful plugin content was passed forward
 
 #### Discourse Threads
@@ -210,7 +210,7 @@ The provider catalog and selection details are documented in the [LiteLLM provid
 
 ### Available Endpoints
 
-The API exposes the following main endpoints:
+See the [API reference](chatbot-core/api/api.md#available-endpoints) for the current endpoint list and request formats. The main session operations include the following.
 
 1. **`POST /api/chatbot/sessions`**
    Creates a new chat session and returns a `session_id`
@@ -224,7 +224,11 @@ The API exposes the following main endpoints:
 4. **`DELETE /api/chatbot/sessions/{session_id}`**
    Deletes an existing session
 
-5. **WebSocket endpoint** for real-time streaming responses
+5. **`GET /api/chatbot/sessions/{session_id}/message`**
+   Retrieves the conversation history
+
+6. **`WebSocket /api/chatbot/sessions/{session_id}/stream`**
+   Streams response tokens
 
 These endpoints provide a comprehensive interface for managing conversations, with support for file uploads, real-time streaming, and session persistence.
 
@@ -281,7 +285,7 @@ The chatbot UI is designed to be simple and intuitive:
 
 - **File Attachments**: Users can attach files (logs, code, configs, images) to provide context for their queries
 
-- **Real-time Streaming**: Responses stream in real-time via WebSocket for immediate feedback
+- **Replies**: The frontend sends messages over HTTP and displays the completed reply. The API also supports WebSocket streaming for other clients.
 
 - **Message Cancellation**: Users can cancel in-flight messages during generation
 
@@ -309,6 +313,8 @@ This design mirrors familiar chat interfaces, reducing the learning curve and ma
 ---
 
 ## Testing
+
+For current commands, see the [developer testing guide](README.md#tests).
 
 Testing played a central role in the development of this project. Given the chatbot's integration of multiple components—from data processing to API endpoints and frontend interactions—ensuring correctness, stability, and maintainability was crucial throughout the development cycle.
 

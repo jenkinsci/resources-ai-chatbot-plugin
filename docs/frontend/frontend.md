@@ -27,50 +27,39 @@ under the [Apache 2.0 license](https://www.apache.org/licenses/LICENSE-2.0).
   - `package.json`: NPM metadata and scripts
 
 ## Setup and Use
-> **Note**:  
-> It is encouraged to use the latest **Node.js LTS** (the Maven build uses Node.js 22.14.0, pinned in `pom.xml`).  
-> Ensure `npm` is available in your environment.
 
-To build and run the frontend as part of the Jenkins plugin:
+Start the [backend](../setup/README.md) from the repository root in one terminal.
+In another terminal at the same location, run the plugin.
 
-1. Navigate to the frontend directory:
-    ```bash
-    cd frontend
-    ```
+```bash
+mvn hpi:run
+```
 
-2. Install dependencies:
-    ```bash
-    npm install
-    ```
+Maven installs the Node.js version pinned in [pom.xml](../../pom.xml), installs
+dependencies and builds the frontend into `src/main/webapp/static/`.
 
-3. Build the frontend and copy the output to Jenkins:
-    ```bash
-    npm run build
-    ```
+For standalone development with Node.js and npm, start at the repository root.
 
-    This command builds the frontend using Vite and writes the compiled assets directly to this folder, which is ignored in Git:
+```bash
+cd frontend
+npm ci
+npm run dev
+```
 
-    ```
-    src/main/webapp/static/
-    ```
-
-4. Move back to the project root and start Jenkins:
-    ```bash
-    cd ..
-    mvn hpi:run
-    ```
+Open the URL printed by Vite, usually `http://localhost:5173`. If that port is busy, Vite may select another one.
+The frontend sends API requests to `http://localhost:8000` by default.
+Set `VITE_API_BASE_URL` before starting Vite to use another backend. In Jenkins,
+the URL configured by the plugin takes precedence. See [frontend checks](../README.md#check-the-frontend).
 
 ## Using the Chatbot in Jenkins
 
-Once Jenkins is running:
+Open the launcher in the bottom-right corner and select **New chat**.
+Choose a provider next to the send button. Press **Enter** to send or **Shift+Enter** for a new line.
+Use the attachment control to add [supported files](../chatbot-core/api/api.md#post-apichatbotsessionssession_idmessageupload).
 
-- Look for a 💬 button in the **bottom-right corner**.
-- Click it to toggle the chatbot panel.
-- You can:
-  - Type or paste questions (supports multiline)
-  - Press `Enter` to send
-  - Press `Shift + Enter` for a new line
-  - Open **Chat history** in the header to switch conversations
+Use the export menu in the header to download the current chat as plain text,
+Markdown, Word or PDF. In a Jenkinsfile code block, **Check** runs the structural
+validator, **Copy** copies the code and **Download** saves just the Jenkinsfile.
 
 ### Chat history
 
@@ -95,7 +84,7 @@ To inject the React-based chatbot into the Jenkins interface, the plugin uses a 
 
 ### `ChatbotGlobalDecorator.java`
 
-This java file is placed in:
+This Java file is placed in:
 
 ```
 src/main/java/io/jenkins/plugins/chatbot/ChatbotGlobalDecorator.java
