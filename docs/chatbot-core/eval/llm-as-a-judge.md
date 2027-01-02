@@ -91,6 +91,49 @@ The golden dataset is the fixed set of questions used for every evaluation run. 
 
 The dataset currently contains 50 Jenkins-related questions. Each entry includes the question, a reference answer, source context, and metadata used to identify and group the evaluation case.
 
+### Graph evaluation snapshot
+
+Graph reference answers use the bundled Update Center snapshot generated on
+2027-01-02 at 15:11:24 UTC. Its source URL and SHA-256 are recorded in
+[`graphrag_snapshot.json`](../../../chatbot-core/tests/eval/fixtures/graphrag_snapshot.json).
+The full JSON is stored compressed so dataset authors and cache builds can use
+the same dependency metadata without fetching a newer version.
+
+From `chatbot-core`, restore the snapshot and build the graph after the collection,
+preprocessing and chunking stages have produced the plugin lookup and chunks.
+
+```bash
+python tests/eval/runners/prepare_graph_snapshot.py
+python -m rag.graph.build_graph_artifacts --plugin-names-path data/graph/plugin_names.json --update-center-path data/raw/update-center.actual.json
+```
+
+The snapshot preparation command also writes `data/graph/plugin_names.json` from
+the snapshot's plugin IDs and dependency targets. The evaluation graph builder
+uses this lookup with `--plugin-names-path data/graph/plugin_names.json`.
+The retrieval job selects it through `GRAPH_PLUGIN_NAMES_PATH`. Ordinary chat
+keeps using `data/raw/plugin_names.json`, which can include documented plugins
+that no longer appear in the Update Center.
+
+The cache includes the graph, both plugin lookups, plugin chunks and pinned snapshot
+alongside the vector indexes. Its manifest records their checksums. Verification
+after restore rejects missing or mixed graph files and checks that the graph
+lookup contains exactly the snapshot plugin IDs and dependency targets.
+Vector-only caches use a different artifact name and are not reused.
+
+Keep the existing 50 questions unchanged. Append graph questions with
+`additional_metadata.category` set to `graphrag`. In the workflow,
+`question_count` remains the baseline prefix length. The shard planner includes
+the appended graph cases with `--include-graphrag`, and retrieval generation,
+response validation and shard merging use that same selected count.
+With 20 or 30 appended questions, the matrix has 7 or 8 shards of 10. The first
+five shards retain their original offsets, and up to eight shards can run in
+parallel. An untagged appended case fails planning rather than being omitted.
+
+When refreshing the snapshot, rebuild the cache and recheck every graph reference
+answer against the replacement metadata. The retrieval checks must identify graph
+cases using the golden dataset IDs or retain their category in the response
+artifact, which currently does not carry that metadata.
+
 | Field                            | Usage                                                                                                                                                                   |
 | -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `input`                          | Jenkins-related question sent to the response model.                                                                                                                    |
@@ -206,8 +249,8 @@ flowchart TD
 | Response generation model | `qwen3:4b-instruct` |
 | Evaluation judge model | `gemma3:4b-it-qat` |
 | Dataset file | [`chatbot-core/tests/eval/datasets/golden_dataset.json`](../../../chatbot-core/tests/eval/datasets/golden_dataset.json) |
-| Number of evaluation cases | `50` |
-| Matrix shards | `5` shards of `10` questions |
+| Number of evaluation cases | `50` plus appended GraphRAG questions |
+| Matrix shards | `5` baseline shards, plus one per `10` appended questions |
 
 Other parameters, such as thresholds, context windows, retry settings, timeouts, and Ollama runtime options, are configured in [`chatbot-core/tests/eval/config.json`](../../../chatbot-core/tests/eval/config.json) and [`.github/workflows/eval.yml`](../../../.github/workflows/eval.yml).
 

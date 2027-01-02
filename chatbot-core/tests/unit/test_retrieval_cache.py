@@ -84,13 +84,28 @@ def test_cache_name_matches_build_workflow():
     steps = workflow["jobs"]["build-retrieval-cache"]["steps"]
     script = next(step["run"] for step in steps if step.get("id") == "cache-name")
 
-    assert f'artifact_name="{name}"' in script
+    assert "get_retrieval_cache_run.py --print-artifact-name" in script
+    assert name.startswith("retrieval-vector-graph-json-v2-")
 
 
-def test_legacy_artifact_name_is_not_reused(monkeypatch):
+def test_artifact_name_changes_with_snapshot(monkeypatch, tmp_path):
+    """Updating the snapshot cannot select an older graph cache."""
+    spec = tmp_path / "snapshot.json"
+    monkeypatch.setattr(get_retrieval_cache_run, "SNAPSHOT_SPEC_PATH", spec)
+    spec.write_text(json.dumps({"sha256": "a" * 64}), encoding="utf-8")
+    previous = get_retrieval_cache_run.default_artifact_name()
+    spec.write_text(json.dumps({"sha256": "b" * 64}), encoding="utf-8")
+
+    assert get_retrieval_cache_run.default_artifact_name() != previous
+
+
+@pytest.mark.parametrize(
+    "legacy_name", ["retrieval-vector-database", "retrieval-vector-database-json"]
+)
+def test_legacy_artifact_name_is_not_reused(monkeypatch, legacy_name):
     """A cache published under the pickle-era name must trigger a rebuild."""
     legacy = {
-        "name": "retrieval-vector-database",
+        "name": legacy_name,
         "expired": False,
         "workflow_run": {"id": 1},
     }

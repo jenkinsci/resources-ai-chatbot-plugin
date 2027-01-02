@@ -1,4 +1,4 @@
-name: Build Retrieval Vector Cache
+name: Build Retrieval Cache
 
 on:
   workflow_call:
@@ -10,7 +10,7 @@ on:
         default: 28
     outputs:
       artifact_name:
-        description: Name of the uploaded retrieval vector cache artifact.
+        description: Name of the uploaded vector and graph retrieval cache artifact.
         value: ${{ jobs.build-retrieval-cache.outputs.artifact_name }}
   workflow_dispatch:
     inputs:
@@ -57,8 +57,7 @@ jobs:
           set -euo pipefail
           artifact_name="${RETRIEVAL_CACHE_ARTIFACT}"
           if [[ -z "$artifact_name" ]]; then
-            # Keep in sync with default_artifact_name() in get_retrieval_cache_run.py.
-            artifact_name="retrieval-vector-database-json"
+            artifact_name="$(python3 chatbot-core/tests/eval/runners/get_retrieval_cache_run.py --print-artifact-name)"
           fi
           echo "artifact_name=$artifact_name" >> "$GITHUB_OUTPUT"
 
@@ -75,21 +74,18 @@ jobs:
             make -j2 run-data-storage
           } 2>&1 | tee logs/data-pipeline.log
 
-      - name: Verify retrieval artifacts
-        run: chatbot-core/venv/bin/python chatbot-core/tests/eval/runners/verify_retrieval_cache.py
-
-      - name: Write cache manifest
+      - name: Build graph from the evaluation snapshot
+        working-directory: chatbot-core
         shell: bash
         run: |
           set -euo pipefail
-          cat > chatbot-core/data/embeddings/retrieval-cache-manifest.json <<EOF
-          {
-            "artifact": "${{ steps.cache-name.outputs.artifact_name }}",
-            "source_branch": "${GITHUB_REF_NAME}",
-            "source_sha": "${GITHUB_SHA}",
-            "run_id": "${GITHUB_RUN_ID}"
-          }
-          EOF
+          venv/bin/python tests/eval/runners/prepare_graph_snapshot.py
+          venv/bin/python -m rag.graph.build_graph_artifacts \
+            --plugin-names-path data/graph/plugin_names.json \
+            --update-center-path data/raw/update-center.actual.json
+
+      - name: Verify retrieval artifacts and write cache manifest
+        run: chatbot-core/venv/bin/python chatbot-core/tests/eval/runners/verify_retrieval_cache.py --write-manifest
 
       - name: Upload retrieval vector cache
         uses: actions/upload-artifact@v7
@@ -97,6 +93,10 @@ jobs:
           name: ${{ steps.cache-name.outputs.artifact_name }}
           path: |
             chatbot-core/data/embeddings/
+            chatbot-core/data/graph/
+            chatbot-core/data/raw/plugin_names.json
+            chatbot-core/data/raw/update-center.actual.json
+            chatbot-core/data/processed/chunks_plugin_docs.json
             logs/data-pipeline.log
           if-no-files-found: error
           # Keep cache artifacts short-lived because they are regenerated regularly.

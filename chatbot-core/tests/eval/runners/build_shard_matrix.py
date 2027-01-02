@@ -54,6 +54,32 @@ def load_dataset(path: Path) -> list[object]:
     return dataset
 
 
+def select_question_count(
+    dataset: list[object], question_count: int, include_graphrag: bool = False
+) -> int:
+    """Include appended graph questions without changing the baseline prefix."""
+    if question_count < 1:
+        raise ValueError("question_count must be positive")
+    if question_count > len(dataset):
+        raise ValueError(
+            f"question_count {question_count} exceeds dataset size {len(dataset)}"
+        )
+    if not include_graphrag:
+        return question_count
+
+    def is_graph_question(entry: object) -> bool:
+        if not isinstance(entry, dict):
+            return False
+        metadata = entry.get("additional_metadata")
+        return isinstance(metadata, dict) and metadata.get("category") == "graphrag"
+
+    if any(is_graph_question(entry) for entry in dataset[:question_count]):
+        raise ValueError("GraphRAG questions must be appended after the baseline questions")
+    if not all(is_graph_question(entry) for entry in dataset[question_count:]):
+        raise ValueError("Every question after the baseline must have category 'graphrag'")
+    return len(dataset)
+
+
 def write_github_output(
     output_path: Path,
     question_count: int,
@@ -85,6 +111,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--dataset", type=Path, required=True)
     parser.add_argument("--question-count", type=int, required=True)
     parser.add_argument("--shard-size", type=int, required=True)
+    parser.add_argument(
+        "--include-graphrag",
+        action="store_true",
+        help="Include all appended GraphRAG questions after the requested baseline prefix.",
+    )
     parser.add_argument("--github-output", type=Path)
     return parser.parse_args()
 
@@ -99,21 +130,20 @@ def main() -> int:
     args = parse_args()
 
     dataset = load_dataset(args.dataset)
-    if args.question_count > len(dataset):
-        raise ValueError(
-            f"question_count {args.question_count} exceeds dataset size {len(dataset)}"
-        )
+    question_count = select_question_count(
+        dataset, args.question_count, include_graphrag=args.include_graphrag
+    )
 
-    matrix = build_matrix(args.question_count, args.shard_size)
+    matrix = build_matrix(question_count, args.shard_size)
     output = {
-        "question_count": args.question_count,
+        "question_count": question_count,
         "shard_count": len(matrix),
         "matrix": matrix,
     }
     print(json.dumps(output, indent=2))
 
     if args.github_output:
-        write_github_output(args.github_output, args.question_count, matrix)
+        write_github_output(args.github_output, question_count, matrix)
     return 0
 
 
