@@ -37,7 +37,7 @@ CONFLICT_RELATIONS = (
     ("incompatible with", "conflict"),
 )
 # Also matches contractions such as "don't" (straight or curly apostrophe).
-NEGATION_PATTERN = re.compile(r"\b(?:not|never|cannot)\b|n['\u2019]t\b", re.IGNORECASE)
+NEGATION_PATTERN = re.compile(r"\b(?:not|never|cannot|no\s+longer)\b|n['\u2019]t\b", re.IGNORECASE)
 # "I need", "you require" and "we need" are not plugin relations.
 PERSON_SUBJECTS = frozenset({"i", "we", "you"})
 # Words allowed between a person subject and the relation, as in "I really need".
