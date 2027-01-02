@@ -78,17 +78,31 @@ def load_plugin_relation_graph(
 
 def load_query_plugin_lookup(
     path: Path = DEFAULT_PLUGIN_NAMES_PATH,
+    *,
+    graph: nx.MultiDiGraph | None = None,
 ) -> PluginLookup:
     """
     Load the canonical plugin lookup used for query-time entity matching.
 
     Args:
         path (Path): Path to the canonical plugin names JSON file.
+        graph (nx.MultiDiGraph | None): Loaded graph with additional plugin IDs.
 
     Returns:
         PluginLookup: Canonical forms mapped to plugin IDs.
     """
-    return build_plugin_lookup(load_plugin_ids(path))
+    plugin_ids = load_plugin_ids(path)
+    if graph is not None:
+        graph_ids = {
+            node_id
+            for node_id, node in graph.nodes(data=True)
+            if isinstance(node_id, str)
+            and node_id.strip()
+            and node.get("entity_type", GraphEntityType.PLUGIN.value)
+            == GraphEntityType.PLUGIN.value
+        }
+        plugin_ids.extend(sorted(graph_ids.difference(plugin_ids)))
+    return build_plugin_lookup(plugin_ids)
 
 
 def build_graph_relation(
