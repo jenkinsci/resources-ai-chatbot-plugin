@@ -1,6 +1,7 @@
 """Unit Tests for extact_chunk_discourse module."""
 
 from unittest.mock import Mock, patch
+import pytest
 from data.chunking.extract_chunk_discourse import (
     extract_code_blocks,
     process_thread,
@@ -86,3 +87,15 @@ def test_extract_chunks_aggregates_all_chunks(mock_process, mock_splitter):
     mock_splitter.assert_called_once_with(500, 100)
     assert mock_process.call_count == 2
     assert result == ["chunk1a", "chunk1b", "chunk2a"]
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("```groovy\r\nnode {}\r\n```", "node {}"),
+    ("```jenkins-file\nnode {}\n```", "node {}"),
+    ("```yaml \nfoo: bar\n```", "foo: bar"),
+    ("```mvn clean install\nmvn test\n```", "mvn clean install\nmvn test"),
+])
+def test_extract_code_blocks_fence_info_line(text, expected):
+    """The language tag is dropped, but code on the fence line is kept."""
+    blocks, _ = extract_code_blocks(text)
+    assert blocks == [expected]
