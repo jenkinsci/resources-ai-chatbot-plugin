@@ -128,6 +128,11 @@ async def _collect(provider, prompt="p"):
     return [token async for token in provider.generate_stream(prompt, 10)]
 
 
+async def _collect_with_status(provider, prompt="p"):
+    """Drain generate_stream_with_status into a list."""
+    return [item async for item in provider.generate_stream_with_status(prompt, 10)]
+
+
 async def _wait_for(condition):
     """Poll until condition() is true, failing after TIMEOUT seconds."""
     for _ in range(TIMEOUT * 200):
@@ -267,12 +272,22 @@ def test_stream_waits_for_a_blocking_generate_call(provider):
 
 
 def test_error_mid_stream_returns_fallback_and_frees_lock(provider):
-    """A failure mid-stream yields the fallback text and frees the lock."""
+    """A failure mid-stream yields the fallback with ok=False and frees the lock."""
     provider.llm = FakeLlama(provider.lock, fail_at=1)
 
-    tokens = asyncio.run(_collect(provider))
+    items = asyncio.run(_collect_with_status(provider))
 
-    assert tokens == ["t0 ", "Sorry, an unexpected error occurred."]
+    assert items == [("t0 ", True), ("Sorry, an unexpected error occurred.", False)]
+    assert _is_idle(provider)
+
+
+def test_error_before_first_token_returns_fallback_and_frees_lock(provider):
+    """A failure before any token yields fallback with ok=False and frees the lock."""
+    provider.llm = FakeLlama(provider.lock, fail_at=0)
+
+    items = asyncio.run(_collect_with_status(provider))
+
+    assert items == [("Sorry, an unexpected error occurred.", False)]
     assert _is_idle(provider)
 
 
@@ -451,13 +466,13 @@ def test_worker_start_failure_does_not_leave_a_queued_acquire(provider):
     provider._stream_executor = _NoThreadExecutor(max_workers=1)
 
     async def main():
-        first = await _collect(provider)
+        first = await _collect_with_status(provider)
         second = await asyncio.wait_for(_collect(provider), TIMEOUT)
         return first, second
 
     first, second = asyncio.run(main())
 
-    assert first == ["Sorry, an unexpected error occurred."]
+    assert first == [("Sorry, an unexpected error occurred.", False)]
     assert second == ["t0 ", "t1 ", "t2 "]
     assert _is_idle(provider)
 
@@ -564,9 +579,9 @@ def test_stream_ends_when_the_worker_job_exits_without_a_result(provider):
     provider.llm = FakeLlama(provider.lock)
     provider._produce = lambda _job: None
 
-    tokens = asyncio.run(asyncio.wait_for(_collect(provider), TIMEOUT))
+    items = asyncio.run(asyncio.wait_for(_collect_with_status(provider), TIMEOUT))
 
-    assert tokens == ["Sorry, an unexpected error occurred."]
+    assert items == [("Sorry, an unexpected error occurred.", False)]
     assert _is_idle(provider)
 
 
@@ -651,7 +666,7 @@ def test_close_cancels_queued_streams_and_ends_the_worker(provider):
     async def main():
         running = asyncio.create_task(_collect(provider, "a"))
         await _wait_for(pause.entered.is_set)
-        queued = asyncio.create_task(_collect(provider, "b"))
+        queued = asyncio.create_task(_collect_with_status(provider, "b"))
         await _wait_for(lambda: provider._stream_executor._work_queue.qsize() == 1)
         workers = list(provider._stream_executor._threads)
         provider.close()
@@ -661,7 +676,7 @@ def test_close_cancels_queued_streams_and_ends_the_worker(provider):
         return replies
 
     assert asyncio.run(main()) == [
-        ["t0 ", "t1 "], ["Sorry, an unexpected error occurred."]
+        ["t0 ", "t1 "], [("Sorry, an unexpected error occurred.", False)]
     ]
     assert provider.llm.calls == ["a"]
     assert _is_idle(provider)
@@ -673,7 +688,9 @@ def test_streams_after_close_fail_without_starting_a_new_worker(provider):
     provider.close()
     executor = provider._stream_executor
 
-    assert asyncio.run(_collect(provider)) == ["Sorry, an unexpected error occurred."]
+    assert asyncio.run(_collect_with_status(provider)) == [
+        ("Sorry, an unexpected error occurred.", False)
+    ]
     assert provider._stream_executor is executor
     assert not provider.llm.calls
 
@@ -700,3 +717,63 @@ def test_open_and_close_without_llama_cpp_do_not_raise(monkeypatch):
     provider.close()
     provider.open()
     assert provider._stream_executor is None
+
+
+def test_generate_and_stream_with_status_handle_unavailable_gracefully(monkeypatch):
+    """Missing llama-cpp-python returns (fallback, False) in both status paths."""
+    monkeypatch.setattr(lcp, "LLAMA_CPP_AVAILABLE", False)
+
+    provider = lcp.LlamaCppProvider()
+    reply, ok = provider.generate_with_status("Prompt", max_tokens=10)
+    assert not ok
+    assert "LLM is not available" in reply
+
+    items = asyncio.run(_collect_with_status(provider))
+    assert len(items) == 1
+    assert items[0][1] is False
+    assert "LLM is not available" in items[0][0]
+
+
+def test_generate_and_stream_with_status_handle_value_error_gracefully(provider):
+    """ValueError from the model returns (fallback, False) in both status paths."""
+    def fail_value_error(**_kwargs):
+        raise ValueError("Invalid path")
+
+    provider.llm = fail_value_error
+
+    reply, ok = provider.generate_with_status("Prompt", max_tokens=10)
+    assert not ok
+    assert "LLM model could not be initialized" in reply
+    assert _is_idle(provider)
+
+    items = asyncio.run(_collect_with_status(provider))
+    assert len(items) == 1
+    assert items[0][1] is False
+    assert "LLM model could not be initialized" in items[0][0]
+    assert _is_idle(provider)
+
+
+def test_generate_with_status_handles_runtime_error_gracefully(provider):
+    """Runtime errors during normal generation return (fallback, False)."""
+    provider.llm = FakeLlama(provider.lock, fail_at=1)
+
+    reply, ok = provider.generate_with_status("Prompt", max_tokens=10)
+    assert not ok
+    assert "Sorry, something went wrong during generation." in reply
+    assert _is_idle(provider)
+
+
+def test_unexpected_programming_error_is_not_swallowed(provider):
+    """Unexpected defects are not turned into ok=True responses."""
+    def broken_llm(**_kwargs):
+        raise TypeError("unexpected bug")
+
+    provider.llm = broken_llm
+
+    with pytest.raises(TypeError, match="unexpected bug"):
+        provider.generate_with_status("Prompt", max_tokens=10)
+    assert _is_idle(provider)
+
+    items = asyncio.run(_collect_with_status(provider))
+    assert items == [("Sorry, an unexpected error occurred.", False)]
+    assert _is_idle(provider)
