@@ -439,19 +439,70 @@ def _get_query_context_relevance(query: str, context: str) -> int:
     return relevance_score
 
 
+def _retrieve_source_context(user_input: str, source_name: str, top_k: int) -> List[str]:
+    """
+    Retrieves the most relevant chunks of one source and reconstructs them by
+    replacing placeholder tokens with actual code blocks.
+
+    Args:
+        user_input (str): The input query string.
+        source_name (str): The source to search.
+        top_k (int): Number of chunks to retrieve.
+
+    Returns:
+        List[str]: The reconstructed chunk texts, labeled with their source.
+    """
+    data_retrieved, _ = get_relevant_documents(
+        user_input,
+        EMBEDDING_MODEL,
+        logger=logger,
+        source_name=source_name,
+        top_k=top_k,
+    )
+    if not data_retrieved:
+        logger.info("No relevant chunks from source '%s'.", source_name)
+        return []
+
+    context_texts = []
+    for item in data_retrieved:
+        item_id = item.get("id", "")
+        if not item_id:
+            logger.warning(
+                "Id of retrieved context not found in source '%s'. Skipping element.",
+                source_name,
+            )
+            continue
+        text = item.get("chunk_text", "")
+        if not text:
+            logger.warning(
+                "Text of chunk with ID %s (source '%s') is missing",
+                item_id, source_name,
+            )
+            continue
+
+        code_iter = iter(item.get("code_blocks", []))
+        replace = make_placeholder_replacer(code_iter, item_id, logger)
+        text = re.sub(CODE_BLOCK_PLACEHOLDER_PATTERN, replace, text)
+        text = add_plugin_name(item, text)
+        context_texts.append(f"[Source: {source_name}]\n{text}")
+
+    return context_texts
+
+
 # pylint: disable=duplicate-code
 def retrieve_context(user_input: str) -> str:
     """
     Retrieves the most relevant document chunks for a user query across every
-    configured source (plugins, jenkins docs, community threads, ...) and
-    reconstructs them by replacing placeholder tokens with actual code blocks.
+    configured source (plugins, jenkins docs, community threads, ...) and the
+    plugin relation graph. A source that fails is logged and skipped, so the
+    others can still be used.
 
     Args:
         user_input (str): The input query string.
 
     Returns:
         str: Combined, reconstructed context text. Returns retrieval_config["empty_context_message"]
-        if any context have been retrieved.
+        if no context has been retrieved.
     """
     # Dev mode: bypass RAG when indices are not built
     if CONFIG.get("dev_mode", False):
@@ -464,54 +515,39 @@ def retrieve_context(user_input: str) -> str:
     if not isinstance(tool_names, dict) or not tool_names:
         raise ValueError("tool_names missing from config")
 
-    source_names = list(tool_names.values())
+    # Read outside the loop below, so that a broken config is not skipped.
+    searches = [
+        (source_name, retrieval_config[SOURCE_TOP_K_CONFIG_KEYS.get(source_name, "top_k")])
+        for source_name in tool_names.values()
+    ]
 
     context_texts = []
-    for source_name in source_names:
-        top_k_config_key = SOURCE_TOP_K_CONFIG_KEYS.get(
-            source_name, "top_k")
-        top_k = retrieval_config[top_k_config_key]
-        data_retrieved, _ = get_relevant_documents(
-            user_input,
-            EMBEDDING_MODEL,
-            logger=logger,
-            source_name=source_name,
-            top_k=top_k,
-        )
-        if not data_retrieved:
-            logger.info("No relevant chunks from source '%s'.", source_name)
-            continue
-
-        for item in data_retrieved:
-            item_id = item.get("id", "")
-            if not item_id:
-                logger.warning(
-                    "Id of retrieved context not found in source '%s'. Skipping element.",
-                    source_name,
-                )
-                continue
-            text = item.get("chunk_text", "")
-            if not text:
-                logger.warning(
-                    "Text of chunk with ID %s (source '%s') is missing",
-                    item_id, source_name,
-                )
-                continue
-
-            code_iter = iter(item.get("code_blocks", []))
-            replace = make_placeholder_replacer(code_iter, item_id, logger)
-            text = re.sub(CODE_BLOCK_PLACEHOLDER_PATTERN, replace, text)
-            text = add_plugin_name(item, text)
-            context_texts.append(f"[Source: {source_name}]\n{text}")
+    # Errors are logged by type only, because their messages can repeat user input.
+    failed_searches = []
+    for source_name, top_k in searches:
+        try:
+            context_texts.extend(_retrieve_source_context(user_input, source_name, top_k))
+        except Exception as exc:  # pylint: disable=broad-except
+            failed_searches.append(source_name)
+            logger.error("Search in source '%s' failed (%s); continuing without it.",
+                         source_name, type(exc).__name__)
 
     if build_graph_runtime_context is None:
         logger.warning("GraphRAG is unavailable; using semantic retrieval only.")
     else:
-        graph_context = build_graph_runtime_context(user_input, logger)
+        try:
+            graph_context = build_graph_runtime_context(user_input, logger)
+        except Exception as exc:  # pylint: disable=broad-except
+            failed_searches.append("plugin graph")
+            logger.error("GraphRAG lookup failed (%s); continuing without it.",
+                         type(exc).__name__)
+            graph_context = ""
         if graph_context:
             context_texts.append(graph_context)
 
     if not context_texts:
+        if failed_searches:
+            logger.error("No search results; failed searches: %s", ", ".join(failed_searches))
         logger.warning(retrieval_config["empty_context_message"])
         return retrieval_config["empty_context_message"]
 

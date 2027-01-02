@@ -119,6 +119,27 @@ def test_full_chat_lifecycle(client, mock_llm_provider, mock_get_relevant_docume
     assert delete_resp.json()["message"] == f"Session {session_id} deleted."
 
 
+def test_reply_when_one_source_fails(client, mock_llm_provider, mock_get_relevant_documents):
+    """Should answer from the remaining sources when the search in one fails."""
+    def search(*_args, source_name, **_kwargs):
+        if source_name == "docs":
+            raise RuntimeError("damaged index")
+        return get_relevant_documents_output()
+
+    mock_get_relevant_documents.side_effect = search
+    mock_llm_provider.generate.return_value = "Reply"
+    session_id = client.post("/sessions").json()["session_id"]
+
+    response = client.post(f"/sessions/{session_id}/message", json={"message": "Hello"})
+
+    assert response.status_code == 200
+    assert response.json() == {"reply": "Reply"}
+    prompt = mock_llm_provider.generate.call_args.kwargs["prompt"]
+    assert "[Source: plugins]" in prompt
+    assert "[Source: discourse]" in prompt
+    assert "[Source: docs]" not in prompt
+
+
 def test_multiple_messages_in_session(client, mock_llm_provider, mock_get_relevant_documents):
     """Ensure multiple consecutive messages are handled in the same session."""
     mock_llm_provider.generate.side_effect = [
