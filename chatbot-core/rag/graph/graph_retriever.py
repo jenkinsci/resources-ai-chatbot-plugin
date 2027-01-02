@@ -187,6 +187,42 @@ def iter_relation_edges(
     return matching_edges
 
 
+def _pairwise_dependency_paths(
+    graph: nx.MultiDiGraph,
+    source: str,
+    target: str,
+    relation_types: tuple[str, ...],
+) -> tuple[GraphRelation, ...]:
+    """Collect evidence on directed dependency paths of at most two hops."""
+
+    def matching_edges(start: str, end: str) -> list[GraphRelation]:
+        return [
+            build_graph_relation(graph, start, end, data)
+            for data in graph.get_edge_data(start, end, default={}).values()
+            if data.get("relation") in relation_types
+        ]
+
+    if source == target:
+        return tuple(dict.fromkeys(matching_edges(source, target)))
+
+    paths = []
+    extra_evidence = []
+    for middle in graph.successors(source):
+        if middle in (source, target) or not graph.has_edge(middle, target):
+            continue
+        first = matching_edges(source, middle)
+        second = matching_edges(middle, target)
+        if first and second:
+            # Keep complete paths together before the prompt formatter truncates.
+            paths.extend((first[0], second[0]))
+            extra_evidence.extend(first[1:])
+            extra_evidence.extend(second[1:])
+
+    paths.extend(matching_edges(source, target))
+    paths.extend(extra_evidence)
+    return tuple(dict.fromkeys(paths))
+
+
 def collect_graph_relations(
     graph: nx.MultiDiGraph,
     plan: GraphQueryPlan,
@@ -201,6 +237,17 @@ def collect_graph_relations(
     Returns:
         tuple[GraphRelation, ...]: Matching graph relations with evidence.
     """
+    if (
+        plan.direction == "pairwise"
+        and plan.traversal_depth == 2
+        and plan.source_entity is not None
+        and plan.target_entity is not None
+        and GraphRelationType.CONFLICTS_WITH.value not in plan.relation_types
+    ):
+        return _pairwise_dependency_paths(
+            graph, plan.source_entity.entity_id, plan.target_entity.entity_id, plan.relation_types
+        )
+
     anchor = plan.source_entity or plan.target_entity
     if anchor is None:
         return ()

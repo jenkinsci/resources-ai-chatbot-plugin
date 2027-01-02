@@ -188,6 +188,12 @@ flowchart TD
 
 Graph retrieval uses the parsed plan to select outgoing, incoming, or pairwise edges. A basic `indirect` or `transitive` modifier increases traversal depth for supported queries.
 
+For a question such as `Does A indirectly depend on C?`, the retriever looks for paths
+`A → B → C` where both edges match the requested dependency types. It returns the
+two source-backed edges together, followed by any direct dependency and additional
+evidence. A direct edge alone does not establish an indirect path. Conflict queries
+still check only the two named plugins.
+
 The formatted graph context contains the graph relationship, evidence text, and the source chunk when it is available. This lets the response model combine explicit graph structure with the original plugin documentation.
 
 ---
