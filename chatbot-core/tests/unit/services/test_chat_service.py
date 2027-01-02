@@ -294,6 +294,23 @@ def test_retrieve_context_with_placeholders(mock_get_relevant_documents):
     assert result == expected_context_for_all_sources(expected_text)
 
 
+def test_retrieve_context_uses_placeholder_number_for_code_blocks(mock_get_relevant_documents):
+    """Test retrieve_context maps each placeholder by its number, not by text order (#645)."""
+    mock_documents = [
+        {
+            "id": "doc-645",
+            "chunk_text": "Run [[CODE_SNIPPET_1]] with this file: [[CODE_BLOCK_0]]",
+            "code_blocks": ["pipeline { agent any }", "kubectl"],
+        }
+    ]
+    mock_get_relevant_documents.return_value = (mock_documents, None)
+
+    result = retrieve_context("query")
+
+    expected_text = "Run kubectl with this file: pipeline { agent any }"
+    assert result == expected_context_for_all_sources(expected_text)
+
+
 def test_retrieve_context_no_documents(mock_get_relevant_documents):
     """Test retrieve_context returns empty context message when no data is found."""
     mock_get_relevant_documents.return_value = ([], None)

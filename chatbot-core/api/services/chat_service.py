@@ -496,8 +496,9 @@ def retrieve_context(user_input: str) -> str:
                 )
                 continue
 
-            code_iter = iter(item.get("code_blocks", []))
-            replace = make_placeholder_replacer(code_iter, item_id, logger)
+            replace = make_placeholder_replacer(
+                item.get("code_blocks", []), text, item_id, logger
+            )
             text = re.sub(CODE_BLOCK_PLACEHOLDER_PATTERN, replace, text)
             context_texts.append(f"[Source: {source_name}]\n{text}")
 
