@@ -22,7 +22,7 @@ OUTPUT_PATH = os.path.join(SCRIPT_DIR, "..", "processed", "chunks_discourse_docs
 CHUNK_SIZE = 500
 CHUNK_OVERLAP = 100
 CODE_BLOCK_PLACEHOLDER_PATTERN = r"\[\[(?:CODE_BLOCK|CODE_SNIPPET)_(\d+)\]\]"
-TRIPLE_BACKTICK_CODE_PATTERN = r"```(?:\w+\n)?(.*?)```"
+TRIPLE_BACKTICK_CODE_PATTERN = r"```(?:[\w+#.-]+[ \t]*\r?\n)?(.*?)```"
 INLINE_BACKTICK_CODE_PATTERN = r"`([^`\n]+?)`"
 
 def extract_code_blocks(text):
