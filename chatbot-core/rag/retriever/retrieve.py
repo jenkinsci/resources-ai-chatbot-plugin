@@ -6,7 +6,14 @@ from rag.embedding.embedding_utils import embed_documents
 from rag.retriever.retriever_utils import load_vector_index, search_index
 from api.config.loader import CONFIG
 
-def get_relevant_documents(query, model, logger, source_name, top_k=5):
+
+def embed_query(query, model, logger):
+    """Encode one query for semantic search."""
+    return embed_documents([query], model, logger)[0]
+
+
+# pylint: disable-next=too-many-arguments
+def get_relevant_documents(query, model, logger, source_name, top_k=5, *, encode=embed_query):
     """
     Retrieve the top-k most relevant chunks for a given natural language query.
 
@@ -16,6 +23,7 @@ def get_relevant_documents(query, model, logger, source_name, top_k=5):
         logger (logging.Logger): Logger for warnings and file-level updates.
         source_name (str): The source name that we want to consider.
         top_k (int): Number of top results to retrieve. Defaults to 5.
+        encode (callable): Query encoder, called only when the source is available.
 
     Returns:
         tuple[list[dict], list[float]]: Metadata and squared L2 distances (lower is closer).
@@ -29,7 +37,7 @@ def get_relevant_documents(query, model, logger, source_name, top_k=5):
     if not index or not metadata:
         return [], []
 
-    query_vector = embed_documents([query], model, logger)[0]
+    query_vector = encode(query, model, logger)
     data, scores = search_index(query_vector, index, metadata, logger, top_k)
 
     filtered = [(d, s) for d, s in zip(data, scores)

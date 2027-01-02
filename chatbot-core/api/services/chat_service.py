@@ -5,6 +5,7 @@ import asyncio
 import json
 import re
 import inspect
+from functools import cache
 from typing import AsyncGenerator, List, Optional, Tuple
 
 from api.config.loader import CONFIG
@@ -42,7 +43,7 @@ try:
 except ImportError:
     build_graph_runtime_context = None
 
-from rag.retriever.retrieve import get_relevant_documents
+from rag.retriever.retrieve import embed_query, get_relevant_documents
 from utils import LoggerFactory
 
 logger = LoggerFactory.instance().get_logger("api")
@@ -466,6 +467,8 @@ def retrieve_context(user_input: str) -> str:
 
     source_names = list(tool_names.values())
 
+    # Share the embedding across sources for this request only.
+    encode = cache(embed_query)
     context_texts = []
     for source_name in source_names:
         top_k_config_key = SOURCE_TOP_K_CONFIG_KEYS.get(
@@ -477,6 +480,7 @@ def retrieve_context(user_input: str) -> str:
             logger=logger,
             source_name=source_name,
             top_k=top_k,
+            encode=encode,
         )
         if not data_retrieved:
             logger.info("No relevant chunks from source '%s'.", source_name)
