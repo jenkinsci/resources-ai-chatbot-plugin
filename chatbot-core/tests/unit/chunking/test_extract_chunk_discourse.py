@@ -93,6 +93,7 @@ def test_extract_chunks_aggregates_all_chunks(mock_process, mock_splitter):
     ("```groovy\r\nnode {}\r\n```", "node {}"),
     ("```jenkins-file\nnode {}\n```", "node {}"),
     ("```yaml \nfoo: bar\n```", "foo: bar"),
+    ("```c++\nint x;\n```", "int x;"),
     ("```mvn clean install\nmvn test\n```", "mvn clean install\nmvn test"),
 ])
 def test_extract_code_blocks_fence_info_line(text, expected):
