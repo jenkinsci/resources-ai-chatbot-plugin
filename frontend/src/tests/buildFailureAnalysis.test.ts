@@ -1,6 +1,9 @@
+import fetchMock from "jest-fetch-mock";
 import {
   ANALYZE_BUILD_MESSAGE,
   ANALYZE_BUILD_INPUT_PREFIX,
+  fetchBuildLog,
+  getBuildUrl,
   getConsoleLogContext,
   removeLogContext,
   buildDisplayedMessage,
@@ -43,6 +46,112 @@ describe("buildFailureAnalysis utils", () => {
       document.body.appendChild(pre);
 
       expect(getConsoleLogContext()).toBe("");
+    });
+
+    it("returns the complete lines in the last 5 MB of a longer page", () => {
+      const lastLines = "y".repeat(5 * 1024 * 1024 - 10);
+      const pre = document.createElement("pre");
+      pre.className = "console-output";
+      pre.textContent = `first line\n${lastLines}`;
+      document.body.appendChild(pre);
+
+      expect(getConsoleLogContext() === lastLines).toBe(true);
+    });
+  });
+
+  describe("fetchBuildLog", () => {
+    const LOG_URL =
+      "http://localhost/job/shop/job/main/42/logText/progressiveText";
+
+    /** Answers like Jenkins, which sends a log from the given byte on. */
+    const mockLog = (log: string) =>
+      fetchMock.mockResponse(async ({ url }) => ({
+        body: log.slice(Number(new URL(url).searchParams.get("start"))),
+        headers: { "X-Text-Size": String(log.length) },
+      }));
+
+    beforeEach(() => {
+      fetchMock.resetMocks();
+      window.history.pushState({}, "", "/job/shop/job/main/42/console");
+      document.body.innerHTML = `<pre class="console-output">end of the log</pre>`;
+    });
+
+    afterEach(() => {
+      document.body.innerHTML = "";
+      window.history.pushState({}, "", "/");
+    });
+
+    it("reads the whole log, with an early error that is not on the console page", async () => {
+      const log = `[ERROR] early\n${"x".repeat(200_000)}\nend of the log`;
+      mockLog(log);
+
+      await expect(fetchBuildLog()).resolves.toBe(log);
+      expect(fetchMock.mock.calls).toEqual([
+        [`${LOG_URL}?start=0`, { method: "HEAD", credentials: "same-origin" }],
+        [`${LOG_URL}?start=0`, { credentials: "same-origin" }],
+      ]);
+    });
+
+    it.each([
+      ["a log of exactly 5 MB", 0, "first line\n"],
+      ["a log that is one byte longer, without the line that is cut", 1, ""],
+    ])("reads %s", async (_, extraBytes, firstLine) => {
+      const size = 5 * 1024 * 1024 + extraBytes;
+      const rest = "y".repeat(size - "first line\n".length);
+      mockLog(`first line\n${rest}`);
+
+      const log = await fetchBuildLog();
+
+      expect(log === firstLine + rest).toBe(true);
+      expect(fetchMock.mock.calls[1][0]).toBe(`${LOG_URL}?start=${extraBytes}`);
+    });
+
+    it("leaves out a single line that is longer than 5 MB", async () => {
+      mockLog("x".repeat(5 * 1024 * 1024 + 1));
+
+      // The console page has the end of the same line, so it is not used either.
+      await expect(fetchBuildLog()).resolves.toBe("");
+    });
+
+    it.each([
+      [
+        "has no access",
+        () =>
+          fetchMock.mockResponse("Access Denied", {
+            status: 403,
+            headers: { "X-Text-Size": "100" },
+          }),
+      ],
+      ["gets no answer", () => fetchMock.mockReject(new Error("offline"))],
+      ["gets an empty log", () => mockLog("")],
+    ])("uses the console page if the browser %s", async (_, mock) => {
+      mock();
+
+      await expect(fetchBuildLog()).resolves.toBe("end of the log");
+    });
+
+    it.each([
+      ["missing", {}],
+      ["empty", { "X-Text-Size": "" }],
+      ["not a number", { "X-Text-Size": "unknown" }],
+      ["negative", { "X-Text-Size": "-1" }],
+    ])("does not load the log if its size is %s", async (_, headers) => {
+      fetchMock.mockResponse("the whole log", { headers });
+
+      await expect(fetchBuildLog()).resolves.toBe("end of the log");
+      expect(fetchMock.mock.calls).toEqual([
+        [`${LOG_URL}?start=0`, { method: "HEAD", credentials: "same-origin" }],
+      ]);
+    });
+
+    it.each([
+      "/jenkins/job/shop/42/console",
+      "/jenkins/job/shop/42/console/",
+      "/jenkins/job/shop/42/consoleFull",
+    ])("knows the build of %s", (path) => {
+      window.history.pushState({}, "", path);
+
+      expect(getBuildUrl()).toBe("http://localhost/jenkins/job/shop/42");
     });
   });
 

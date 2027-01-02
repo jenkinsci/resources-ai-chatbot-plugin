@@ -50,8 +50,9 @@ import { AssistantIcon } from "./AssistantIcon";
 import {
   ANALYZE_BUILD_INPUT_PREFIX,
   ANALYZE_BUILD_MESSAGE,
+  ANALYZE_FILES_MESSAGE,
   buildDisplayedMessage,
-  getConsoleLogContext,
+  fetchBuildLog,
   removeLogContext,
 } from "../utils/buildFailureAnalysis";
 
@@ -316,7 +317,34 @@ export const Chatbot = () => {
   }, [finishReply]);
 
   /**
-   * Restores the chats of a closed tab when the chatbot is opened without any.
+   * Adds the chats of a closed tab to the chats of this one.
+   */
+  const restorePreviousChats = useCallback(async () => {
+    const restored = await restoreChats();
+    if (restored.length === 0) {
+      return;
+    }
+    // A new chat can have been created in the meantime.
+    setSessions((prev) => [
+      ...prev,
+      ...restored.filter(({ id }) => prev.every((s) => s.id !== id)),
+    ]);
+    setCurrentSessionId((current) => current ?? restored[0].id);
+    restored
+      .filter(
+        ({ id, isLoading }) =>
+          isLoading && !interruptedRepliesRef.current.has(id),
+      )
+      .forEach(({ id }) =>
+        finishReply(id, async (signal) => {
+          const history = await waitForCompletedHistory(id, signal);
+          return (messages) => (history ? toChatMessages(history) : messages);
+        }),
+      );
+  }, [finishReply]);
+
+  /**
+   * Restores the previous chats when the chatbot is opened without any.
    */
   const hasNoChats = sessions.length === 0;
   useEffect(() => {
@@ -325,30 +353,10 @@ export const Chatbot = () => {
     }
 
     const restore = async () => {
-      const restored = await restoreChats();
-      if (restored.length === 0) {
-        return;
-      }
-      // A new chat can have been created in the meantime.
-      setSessions((prev) => [
-        ...prev,
-        ...restored.filter(({ id }) => prev.every((s) => s.id !== id)),
-      ]);
-      setCurrentSessionId((current) => current ?? restored[0].id);
-      restored
-        .filter(
-          ({ id, isLoading }) =>
-            isLoading && !interruptedRepliesRef.current.has(id),
-        )
-        .forEach(({ id }) =>
-          finishReply(id, async (signal) => {
-            const history = await waitForCompletedHistory(id, signal);
-            return (messages) => (history ? toChatMessages(history) : messages);
-          }),
-        );
+      await restorePreviousChats();
     };
     restore();
-  }, [isOpen, hasNoChats, finishReply]);
+  }, [isOpen, hasNoChats, restorePreviousChats]);
 
   /**
    * Saving the chat sessions in the session storage only
@@ -523,8 +531,11 @@ export const Chatbot = () => {
             buildContext.displayName ? ` (${buildContext.displayName})` : ""
           }`
         : "";
+    const defaultMessage = logContext
+      ? ANALYZE_BUILD_MESSAGE
+      : ANALYZE_FILES_MESSAGE;
     const requestMessage = `${
-      messageWithoutLog || ANALYZE_BUILD_MESSAGE
+      messageWithoutLog || defaultMessage
     }${buildDescription}`;
 
     const fileAttachments = attachedFiles.map(fileToAttachment);
@@ -584,7 +595,7 @@ export const Chatbot = () => {
         filesToSend.length > 0
           ? await fetchChatbotReplyWithFiles(
               sessionId,
-              requestMessage || "Please analyze the attached file(s).",
+              requestMessage,
               filesToSend,
               controller.signal,
               ...(selectedProviderId === "local" ? [] : [selectedProviderId]),
@@ -714,6 +725,12 @@ export const Chatbot = () => {
     setAnalysisActionSuppressed(true);
 
     if (!isOpen) {
+      // The new chat is added before the chatbot opens, so opening it does not
+      // restore the previous chats.
+      if (hasNoChats) {
+        restorePreviousChats();
+      }
+
       const id = await createChatSession();
       if (!id) {
         console.error("Failed to create a session for build analysis.");
@@ -734,7 +751,7 @@ export const Chatbot = () => {
 
     setIsOpen(true);
 
-    const logs = getConsoleLogContext();
+    const logs = await fetchBuildLog();
 
     if (logs) {
       const preview = await fetchLogPreview(logs);
