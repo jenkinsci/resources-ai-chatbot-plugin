@@ -81,6 +81,18 @@ export const Header = ({
     checking: "Connecting…",
   }[connectionState];
 
+  const runExport = async (
+    download: (messages: Message[]) => void | Promise<void>,
+  ) => {
+    closeExportMenu();
+    try {
+      await download(messages);
+    } catch (error) {
+      console.error("Chat export failed:", error);
+      alert("Could not export the chat. Reload the page and try again.");
+    }
+  };
+
   useEffect(() => {
     if (!showExportMenu) return;
 
@@ -204,10 +216,7 @@ export const Header = ({
                       <button
                         key={extension}
                         type="button"
-                        onClick={() => {
-                          download(messages);
-                          closeExportMenu();
-                        }}
+                        onClick={() => void runExport(download)}
                       >
                         <Icon size={15} aria-hidden="true" />
                         <span>{label}</span>
