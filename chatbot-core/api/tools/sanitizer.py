@@ -123,6 +123,21 @@ ASSIGNMENT_NAME_PATTERN = re.compile(
     """,
     re.IGNORECASE | re.VERBOSE,
 )
+
+
+def _brace_block_pattern(depth: int) -> str:
+    """Build a pattern for a {...} block with balanced braces, as in ${X:-${Y}}.
+
+    Python's re has no recursion, so each step puts the previous pattern inside
+    a new pair of braces.
+    """
+    pattern = r"{[^{}\r\n]*}"
+    for _ in range(depth - 1):
+        pattern = r"{(?:[^{}\r\n]|" + pattern + r")*}"
+    return pattern
+
+
+BRACE_BLOCK = _brace_block_pattern(depth=5)
 ASSIGNMENT_VALUE_PATTERN = re.compile(
     r"""
     # A quoted string before a colon is a label, so it is not the whole value.
@@ -130,16 +145,18 @@ ASSIGNMENT_VALUE_PATTERN = re.compile(
     |
     '(?:\\.|[^'\\\r\n])*'(?![ \t]*:)
     |
-    \${[^}\r\n]*}
-    |
+    # An unquoted value may start with ${...}. The text after the "}" is part of the value.
+    (?=[^\r\n,;&}\]\[])
+    # If its braces are not balanced, it ends at the first "}".
+    (?:\$""" + BRACE_BLOCK + r"""|\${[^}\r\n]*})?
     (?:
         # A quoted part or ${...}, such as -p "a,b", may contain characters that end the value.
         (?<=[\s:=])(?:"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*')
         |
-        \${[^{}\r\n]*}
+        \$""" + BRACE_BLOCK + r"""
         |
         [^\r\n,;&}\]\[]
-    )+
+    )*
     """,
     re.IGNORECASE | re.VERBOSE,
 )

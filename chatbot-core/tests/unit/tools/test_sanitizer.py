@@ -119,6 +119,27 @@ def test_redacts_unknown_label_below_a_secret_name(raw, expected):
     assert sanitize_logs(raw) == expected
 
 
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("password: ${X}hunter2", "password: [REDACTED]"),
+        ("password: ${X} hunter2", "password: [REDACTED]"),
+        ("password: ${X}${Y}hunter2", "password: [REDACTED]"),
+        ("password: ${x, y}hunter2", "password: [REDACTED]"),
+        ("password: ${x.find{a, hunter2}", "password: [REDACTED]"),
+        ("password: ${X:-${Y}}hunter2", "password: [REDACTED]"),
+        ("password: ${X:-${Y:-${Z}}}hunter2", "password: [REDACTED]"),
+        ("password: ${X:-${Y}, hunter2}", "password: [REDACTED]"),
+        ("password: a${X:-${Y}}hunter2", "password: [REDACTED]"),
+        ("{password: ${X:-${Y}}}", "{password: [REDACTED]}"),
+        ("{password: ${X}, status: failed}", "{password: [REDACTED], status: failed}"),
+    ],
+)
+def test_redacts_text_after_a_variable_reference(raw, expected):
+    """Redact the whole unquoted value when it starts with a ${...} reference."""
+    assert sanitize_logs(raw) == expected
+
+
 def test_redacts_secret_in_prompt_and_keeps_prompt_labels():
     """Redact a secret in the user message without changing the prompt around it."""
     prompt = build_prompt("DB_PASSWORD=hunter2", "", None)
