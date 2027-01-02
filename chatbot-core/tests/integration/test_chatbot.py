@@ -278,8 +278,7 @@ def test_upload_empty_payload(client):
     )
 
     assert response.status_code == 422
-    errors = response.json()["detail"]
-    assert any("Field required" in e["msg"] for e in errors)
+    assert response.json() == {"detail": "Either message or files must be provided."}
 
 
 def test_upload_unsupported_file_type(client):
@@ -296,6 +295,38 @@ def test_upload_unsupported_file_type(client):
 
     assert response.status_code == 400
     assert response.json() == {"detail": "Unable to process uploaded file."}
+
+
+@pytest.mark.parametrize(
+    "data, expected_message",
+    [
+        ({}, "Please analyze the attached file(s)."),
+        ({"message": ""}, "Please analyze the attached file(s)."),
+        ({"message": "   "}, "Please analyze the attached file(s)."),
+        ({"message": "Inspect this file"}, "Inspect this file"),
+    ],
+    ids=["omitted", "empty", "whitespace", "explicit"],
+)
+def test_upload_message_reaches_provider(
+    client, mock_llm_provider, mock_get_relevant_documents, data, expected_message
+):
+    """File-only uploads use the default message and include the attachment."""
+    mock_llm_provider.generate.return_value = "File received"
+    mock_get_relevant_documents.return_value = ([], [])
+    session_id = client.post("/sessions").json()["session_id"]
+
+    response = client.post(
+        f"/sessions/{session_id}/message/upload",
+        files={"files": ("sample.txt", b"Unique attachment content", "text/plain")},
+        data=data,
+    )
+
+    assert response.status_code == 200
+    assert response.json()["reply"] == "File received"
+    mock_llm_provider.generate.assert_called_once()
+    prompt = mock_llm_provider.generate.call_args.kwargs["prompt"]
+    assert expected_message in prompt
+    assert "Unique attachment content" in prompt
 
 
 @pytest.mark.parametrize(
