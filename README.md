@@ -12,18 +12,22 @@ This plugin was developed as part of a Google Summer of Code 2025 and 2026 proje
 
 - **Python**: 3.12+
 - **Build tools**: `make`, `cmake` (≥3.14), C/C++ compiler (`gcc`/`clang`/MSVC)
-- **Java**: JDK 11+ and Maven 3.6+ (for plugin development)
+- **Java**: JDK 17+ and Maven 3.9.6+ (for plugin development)
 
 ### Example system package installation
 
 ```bash
-# Ubuntu/Debian/WSL
+# Ubuntu 26.04 (including WSL): Python 3.12 comes from the deadsnakes PPA
+sudo apt install -y software-properties-common
+sudo add-apt-repository -y ppa:deadsnakes/ppa
 sudo apt install -y make cmake gcc g++ python3.12 python3.12-venv python3.12-dev
 
 # macOS
 brew install cmake python@3.12 && xcode-select --install
 
 ```
+
+On Ubuntu 26.04, `python3` is Python 3.14, which the pinned dependencies do not support. Run `make setup-backend PYTHON=python3.12` once before the other `make` commands.
 
 ## Getting Started
 
@@ -80,9 +84,13 @@ See [docs/README.md](docs/README.md) for detailed explanations.
 
 ## 🎥 Setup Video Tutorial
 
-[![Local Setup Video Tutorial](https://img.youtube.com/vi/1DnMNA4aLyE/0.jpg)](https://youtu.be/1DnMNA4aLyE)
+### How to Set It Up Locally (from GitHub)
 
-The tutorial shows how to fork the repo, set up the backend, download the LLM model, run the frontend, and verify the chatbot works.
+[![How to Set It Up Locally (from GitHub)](https://img.youtube.com/vi/Dc-TSGFXtig/0.jpg)](https://youtu.be/Dc-TSGFXtig)
+
+### How to Install It in Jenkins (through Manage Jenkins)
+
+[![How to Install It in Jenkins (through Manage Jenkins)](https://img.youtube.com/vi/0Rcm1oXtaiY/0.jpg)](https://youtu.be/0Rcm1oXtaiY)
 
 ## Troubleshooting
 

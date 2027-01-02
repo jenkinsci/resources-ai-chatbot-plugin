@@ -244,6 +244,12 @@ By default the target will use the `requirements.txt` to install the dependencie
 make setup-backend IS_CPU_REQ=1
 ```
 
+To create the virtual environment with a specific Python version, set `PYTHON`:
+
+```bash
+make setup-backend PYTHON=python3.12
+```
+
 > **Note:** The same logic holds for every other target that will be presented.
 
 > **Note:** The target **does not** include the installation of the LLM.

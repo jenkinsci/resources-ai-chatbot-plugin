@@ -50,3 +50,22 @@ class LLMProvider(ABC):
         ``INCOMPLETE_STREAM`` as the final item, so the caller streams what
         arrived but does not persist a partial reply.
         """
+
+    def generate_with_status(self, prompt: str, max_tokens: int) -> tuple[str, bool]:
+        """
+        Generate a response and return (text, succeeded).
+        Providers that handle failures gracefully can override this to return
+        (fallback_message, False) instead of raising.
+        """
+        return self.generate(prompt, max_tokens), True
+
+    async def generate_stream_with_status(
+        self, prompt: str, max_tokens: int
+    ) -> AsyncGenerator[tuple[str, bool], None]:
+        """
+        Stream response chunks paired with a boolean success flag.
+        Providers that handle failures gracefully can override this to yield
+        (fallback_message, False) instead of raising.
+        """
+        async for token in self.generate_stream(prompt, max_tokens):
+            yield token, True

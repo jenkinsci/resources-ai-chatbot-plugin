@@ -10,6 +10,10 @@ from utils import LoggerFactory
 
 logger = LoggerFactory.instance().get_logger("api")
 
+# Shown to the user when a reply was cut off. The turn is reported as unsuccessful
+# so the partial reply is streamed but never saved to memory.
+INCOMPLETE_REPLY_FALLBACK = "Sorry, I'm having trouble generating a response right now."
+
 
 class LiteLLMProvider(LLMProvider):
     """Generate responses through LiteLLM's unified completion interface."""
@@ -98,3 +102,19 @@ class LiteLLMProvider(LLMProvider):
             # but skips persisting the partial reply.
             logger.warning("Model stream ended %s, reply is incomplete", reason)
             yield INCOMPLETE_STREAM
+
+    async def generate_stream_with_status(
+        self, prompt: str, max_tokens: int
+    ) -> AsyncGenerator[tuple[str, bool], None]:
+        """Stream tokens paired with a success flag.
+
+        Reuses ``generate_stream`` and turns its ``INCOMPLETE_STREAM`` sentinel into a
+        ``(fallback, False)`` result: a cut-off reply still streams the tokens that
+        arrived, but the turn is reported as unsuccessful so the partial reply is not
+        saved to memory.
+        """
+        async for token in self.generate_stream(prompt, max_tokens):
+            if token is INCOMPLETE_STREAM:
+                yield INCOMPLETE_REPLY_FALLBACK, False
+                return
+            yield token, True

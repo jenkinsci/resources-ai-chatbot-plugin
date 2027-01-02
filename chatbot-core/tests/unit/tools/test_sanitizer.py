@@ -421,6 +421,40 @@ def test_redacts_url_passwords_containing_at_sign(raw, expected):
     assert sanitize_logs(raw) == expected
 
 
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (
+            "redis://:hunter2@cache:6379/0",
+            "redis://:[REDACTED]@cache:6379/0",
+        ),
+        (
+            "+ export REDIS_URL=redis://:p@ss@cache:6379",
+            "+ export REDIS_URL=redis://:[REDACTED]@cache:6379",
+        ),
+        (
+            "https://:ghtoken@github.com/org/repo.git",
+            "https://:[REDACTED]@github.com/org/repo.git",
+        ),
+    ],
+)
+def test_redacts_url_passwords_without_user_name(raw, expected):
+    """Redact a URL password when the user name before it is empty."""
+    assert sanitize_logs(raw) == expected
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "Listening on http://:8080",
+        "Listening on http://:8080/login?from=me@x.com",
+    ],
+)
+def test_keeps_url_with_port_and_no_host(raw):
+    """Leave a URL that has only a port unchanged."""
+    assert sanitize_logs(raw) == raw
+
+
 def test_keeps_user_at_host_without_password():
     """Leave user@host text with no URL password unchanged."""
     raw = "+ ssh user@host and mail me@x.com"
@@ -487,6 +521,43 @@ def test_redacts_truncated_private_key_block():
     raw = "before\n-----BEGIN PRIVATE KEY-----\ntruncated key"
 
     assert sanitize_logs(raw) == "before\n[REDACTED_PRIVATE_KEY]"
+
+
+def test_redacts_complete_pgp_private_key_block():
+    """Replace a complete PGP private-key block with one marker."""
+    raw = "\n".join(
+        [
+            "before",
+            "-----BEGIN PGP PRIVATE KEY BLOCK-----",
+            "key material",
+            "-----END PGP PRIVATE KEY BLOCK-----",
+            "after",
+        ]
+    )
+
+    assert sanitize_logs(raw) == "before\n[REDACTED_PRIVATE_KEY]\nafter"
+
+
+def test_redacts_truncated_pgp_private_key_block():
+    """Replace a PGP private-key block even when its closing marker is missing."""
+    raw = "before\n-----BEGIN PGP PRIVATE KEY BLOCK-----\ntruncated key"
+
+    assert sanitize_logs(raw) == "before\n[REDACTED_PRIVATE_KEY]"
+
+
+def test_preserves_pgp_public_key_block():
+    """Leave a PGP public-key block unchanged."""
+    raw = "\n".join(
+        [
+            "before",
+            "-----BEGIN PGP PUBLIC KEY BLOCK-----",
+            "key material",
+            "-----END PGP PUBLIC KEY BLOCK-----",
+            "after",
+        ]
+    )
+
+    assert sanitize_logs(raw) == raw
 
 
 def test_preserves_normal_non_secret_log_lines():
