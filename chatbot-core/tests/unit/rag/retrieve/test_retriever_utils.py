@@ -18,6 +18,7 @@ def test_load_vector_index_returns_index_and_metadata(mocker):
         "rag.retriever.retriever_utils.load_metadata",
         return_value=mock_metadata
     )
+    mocker.patch("rag.retriever.retriever_utils._loaded_indexes", {})
     source_name = "plugins"
 
     index, metadata = load_vector_index(mock_logger, source_name)
@@ -29,6 +30,24 @@ def test_load_vector_index_returns_index_and_metadata(mocker):
     mock_load_metadata.assert_called_once_with(expected_metadata_path, mock_logger)
     assert index == mock_index
     assert metadata == mock_metadata
+
+
+def test_load_vector_index_reads_files_only_when_needed(mocker, tmp_path):
+    """Test an index is kept until its files change, and a failed load is retried."""
+    index_path = tmp_path / "docs_index.idx"
+    index_path.touch()
+    mocker.patch("rag.retriever.retriever_utils.VECTOR_STORE_DIR", str(tmp_path))
+    mocker.patch("rag.retriever.retriever_utils._loaded_indexes", {})
+    mocker.patch("rag.retriever.retriever_utils.load_metadata", return_value=[{"id": 1}])
+    mocker.patch(
+        "rag.retriever.retriever_utils.load_faiss_index", side_effect=[None, "old", "new"]
+    )
+
+    indexes = [load_vector_index(mocker.Mock(), "docs")[0] for _ in range(3)]
+    assert indexes == [None, "old", "old"]
+
+    os.utime(index_path, (1, 1))
+    assert load_vector_index(mocker.Mock(), "docs")[0] == "new"
 
 
 def test_search_index_invalid_query_vector(mocker):
