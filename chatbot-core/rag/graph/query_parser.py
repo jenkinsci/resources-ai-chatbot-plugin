@@ -15,6 +15,10 @@ from rag.graph.triple_extractor import (
 QUERY_TOKEN_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9+._-]*")
 QUERY_WHITESPACE_PATTERN = re.compile(r"\s+")
 QUERY_PUNCTUATION_PATTERN = re.compile(r"[?!,:;]+")
+BOTH_DEPENDENCY_TYPES = re.compile(
+    r"\b(?:required\s+(?:and|or)\s+optional|optional\s+(?:and|or)\s+required)\b",
+    re.IGNORECASE,
+)
 MAX_QUERY_ENTITY_TOKENS = 8
 MULTI_HOP_QUERY_PATTERNS = (
     re.compile(r"\bindirect(?:ly)?\b", re.IGNORECASE),
@@ -252,15 +256,18 @@ def _relation_types(query: str, relation: RelationMention) -> tuple[str, ...]:
     """
     if relation.family == "conflict":
         return (GraphRelationType.CONFLICTS_WITH.value,)
+    both = (
+        GraphRelationType.DEPENDS_ON.value,
+        GraphRelationType.OPTIONAL_DEPENDS_ON.value,
+    )
+    if BOTH_DEPENDENCY_TYPES.search(query):
+        return both
     words = {token.text for token in _tokens(query)}
     if words & {"optional", "optionally"}:
         return (GraphRelationType.OPTIONAL_DEPENDS_ON.value,)
     if relation.phrase in {"require", "requires"} or "required" in words:
         return (GraphRelationType.DEPENDS_ON.value,)
-    return (
-        GraphRelationType.DEPENDS_ON.value,
-        GraphRelationType.OPTIONAL_DEPENDS_ON.value,
-    )
+    return both
 
 
 def detect_graph_relation_types(query: str) -> tuple[str, ...] | None:
