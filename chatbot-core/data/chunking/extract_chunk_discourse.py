@@ -3,6 +3,7 @@
 
 import os
 import re
+from api.config.loader import CONFIG
 from data.chunking.chunking_utils import(
     assign_code_blocks_to_chunks,
     save_chunks,
@@ -19,8 +20,8 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 INPUT_PATH = os.path.join(SCRIPT_DIR, "..", "raw", "topics_with_posts.json")
 OUTPUT_PATH = os.path.join(SCRIPT_DIR, "..", "processed", "chunks_discourse_docs.json")
 
-CHUNK_SIZE = 500
-CHUNK_OVERLAP = 100
+CHUNK_SIZE = CONFIG["chunking"]["chunk_size"]
+CHUNK_OVERLAP = CONFIG["chunking"]["chunk_overlap"]
 CODE_BLOCK_PLACEHOLDER_PATTERN = r"\[\[(?:CODE_BLOCK|CODE_SNIPPET)_(\d+)\]\]"
 TRIPLE_BACKTICK_CODE_PATTERN = r"```(?:\w+\n)?(.*?)```"
 INLINE_BACKTICK_CODE_PATTERN = r"`([^`\n]+?)`"

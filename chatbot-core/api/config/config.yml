@@ -39,6 +39,10 @@ retrieval:
   empty_context_message: "No context available."
   max_reformulate_iterations: 1
 
+chunking:
+  chunk_size: 500
+  chunk_overlap: 100
+
 tool_names:
   plugins: "plugins"
   jenkins_docs: "docs"
