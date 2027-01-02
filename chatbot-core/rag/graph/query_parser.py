@@ -49,6 +49,8 @@ PERSON_SUBJECT_FILLERS = frozenset(
     }
 )
 MAX_PERSON_SUBJECT_FILLERS = 3
+# "it" as the relation's object, in the same sentence and not "it's" or "it-...".
+OBJECT_IT_PATTERN = re.compile(r"(?<!\.)\s+it\b(?!['\u2019-])", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -277,6 +279,29 @@ def detect_graph_relation_types(query: str) -> tuple[str, ...] | None:
     return _relation_types(query, relation) if relation else None
 
 
+def _it_refers_to_entity(
+    query: str,
+    relation: RelationMention,
+    entity: ResolvedQueryEntity,
+) -> bool:
+    """
+    Check whether "it" after the relation refers to an earlier plugin.
+
+    Args:
+        query: Raw user query.
+        relation: Detected relation mention.
+        entity: Plugin mentioned before the relation.
+
+    Returns:
+        ``True`` for "remove git, which plugins depend on it". ``False`` when
+        the plugin is itself the subject, as in "does git depend on it".
+    """
+    if not OBJECT_IT_PATTERN.match(query, relation.end):
+        return False
+    between = {token.text for token in _tokens(query[entity.end : relation.start])}
+    return bool(between - PERSON_SUBJECT_FILLERS - {"plugin"})
+
+
 def _build_plan(
     query: str,
     relation: RelationMention,
@@ -305,8 +330,12 @@ def _build_plan(
     elif before:
         if relation.family == "conflict":
             return None
-        direction = "outgoing"
-        source, target = before[0].entity, None
+        if _it_refers_to_entity(query, relation, before[0]):
+            direction = "incoming"
+            source, target = None, before[0].entity
+        else:
+            direction = "outgoing"
+            source, target = before[0].entity, None
     elif after:
         if relation.family == "conflict":
             return None
