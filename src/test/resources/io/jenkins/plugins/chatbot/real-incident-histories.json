@@ -1,0 +1,477 @@
+[
+  {
+    "name": "configuration-as-code PR-2934",
+    "source": "https://github.com/jenkinsci/configuration-as-code-plugin/pull/2934",
+    "note": "GitHub cut the failure lists of 9, 12 and 14. Names are copied from 11, 11 and 13, which have the same failure count.",
+    "watchFrom": 3,
+    "delivery": [3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18],
+    "reports": {
+      "2": {},
+      "3": {
+        "failed": ["SelfConfiguratorTest.configure_pkcs7_decryption", "SelfConfiguratorTest.configure_pkcs7_decryption_rejects_unknown_attribute", "SelfConfiguratorTest.configure_pkcs7_decryption_warns_on_unknown_attribute"]
+      },
+      "4": {},
+      "5": {},
+      "6": {
+        "passed": ["*"]
+      },
+      "7": {
+        "passed": ["*"]
+      },
+      "9": {
+        "failed": [
+          "DecryptLookupTest.lookupDecryptsPayloadUsingMatchingEngine",
+          "DecryptLookupTest.lookupIncludesUnderlyingDecryptionFailureMessage",
+          "DecryptLookupTest.lookupPreservesColonsInPayload",
+          "DecryptLookupTest.lookupRejectsEmptyPayload",
+          "DecryptLookupTest.lookupRejectsMissingEnginePayloadSeparator",
+          "DecryptLookupTest.lookupRejectsUnknownEngine",
+          "DecryptLookupTest.lookupUsesFallbackMessageWhenDecryptionExceptionHasNullMessage",
+          "SecretSourceResolverTest.resolve_base64OverDecrypt",
+          "SecretSourceResolverTest.resolve_base64OverDecrypt_preservesInterpolationSyntax",
+          "SecretSourceResolverTest.resolve_decodeBase64OverDecrypt",
+          "SecretSourceResolverTest.resolve_decryptInDefaultExpression",
+          "SecretSourceResolverTest.resolve_decryptRsaLookup",
+          "SecretSourceResolverTest.resolve_decrypt_embeddedInLargerString_isPreservedLiterally",
+          "SecretSourceResolverTest.resolve_decrypt_plaintextThatIsOnlyAVariable_isPreservedLiterally",
+          "SecretSourceResolverTest.resolve_decrypt_plaintextWithMissingVariable_isPreservedLiterally",
+          "SecretSourceResolverTest.resolve_decrypt_plaintextWithNestedDecrypt_isPreservedLiterally",
+          "SecretSourceResolverTest.resolve_decrypt_plaintextWithSurroundingText_isPreservedLiterally",
+          "SecretSourceResolverTest.resolve_decrypt_strictMode_plaintextWithMissingVariable_isPreservedLiterally",
+          "SecretSourceResolverTest.resolve_failedFileBase64OverDecrypt_doesNotLogPlaintextOrException",
+          "SecretSourceResolverTest.resolve_failedReadFileOverDecrypt_doesNotLogPlaintextOrException",
+          "SecretSourceResolverTest.resolve_failedResolutionFollowedBySuccess_leavesNoStaleState",
+          "SecretSourceResolverTest.resolve_failedSysPropOverDecrypt_doesNotLogPlaintext",
+          "SecretSourceResolverTest.resolve_fileBase64OverDecrypt",
+          "SecretSourceResolverTest.resolve_helperReturningNullWithDecryptedInput_doesNotCallSecretSourceReveal",
+          "SecretSourceResolverTest.resolve_helperThrowingExceptionWithDecryptedInput_throwsSanitizedException",
+          "SecretSourceResolverTest.resolve_jsonOverDecrypt",
+          "SecretSourceResolverTest.resolve_multipleDecryptExpressions_resolvesBothCorrectly",
+          "SecretSourceResolverTest.resolve_multiplePlaceholdersInOneHelper",
+          "SecretSourceResolverTest.resolve_nestedHelperOverDecrypt_withPlaceholderLikePlaintext_isPreservedLiterally",
+          "SecretSourceResolverTest.resolve_nestedHelpersOverDecrypt",
+          "SecretSourceResolverTest.resolve_nestedTrimOverReadFileOverDecrypt_resolvesSuccessfully",
+          "SecretSourceResolverTest.resolve_placeholderRestoration_doesNotRescanInsertedPlaintext",
+          "SecretSourceResolverTest.resolve_prefixSuffixPreservationWithHelper",
+          "SecretSourceResolverTest.resolve_restoresCurrentInputDecryptedThreadLocal",
+          "SecretSourceResolverTest.resolve_trimOverDecrypt"
+        ]
+      },
+      "10": {
+        "failed": [
+          "DecryptLookupTest.lookupDecryptsPayloadUsingMatchingEngine",
+          "DecryptLookupTest.lookupIncludesUnderlyingDecryptionFailureMessage",
+          "DecryptLookupTest.lookupPreservesColonsInPayload",
+          "DecryptLookupTest.lookupRejectsEmptyPayload",
+          "DecryptLookupTest.lookupRejectsMissingEnginePayloadSeparator",
+          "DecryptLookupTest.lookupRejectsUnknownEngine",
+          "DecryptLookupTest.lookupUsesFallbackMessageWhenDecryptionExceptionHasNullMessage"
+        ]
+      },
+      "11": {
+        "failed": [
+          "DecryptLookupTest.lookupDecryptsPayloadUsingMatchingEngine",
+          "DecryptLookupTest.lookupIncludesUnderlyingDecryptionFailureMessage",
+          "DecryptLookupTest.lookupPreservesColonsInPayload",
+          "DecryptLookupTest.lookupRejectsEmptyPayload",
+          "DecryptLookupTest.lookupRejectsMissingEnginePayloadSeparator",
+          "DecryptLookupTest.lookupRejectsUnknownEngine",
+          "DecryptLookupTest.lookupUsesFallbackMessageWhenDecryptionExceptionHasNullMessage",
+          "SecretSourceResolverTest.resolve_base64OverDecrypt",
+          "SecretSourceResolverTest.resolve_base64OverDecrypt_preservesInterpolationSyntax",
+          "SecretSourceResolverTest.resolve_decodeBase64OverDecrypt",
+          "SecretSourceResolverTest.resolve_decryptInDefaultExpression",
+          "SecretSourceResolverTest.resolve_decryptRsaLookup",
+          "SecretSourceResolverTest.resolve_decrypt_embeddedInLargerString_isPreservedLiterally",
+          "SecretSourceResolverTest.resolve_decrypt_plaintextThatIsOnlyAVariable_isPreservedLiterally",
+          "SecretSourceResolverTest.resolve_decrypt_plaintextWithMissingVariable_isPreservedLiterally",
+          "SecretSourceResolverTest.resolve_decrypt_plaintextWithNestedDecrypt_isPreservedLiterally",
+          "SecretSourceResolverTest.resolve_decrypt_plaintextWithSurroundingText_isPreservedLiterally",
+          "SecretSourceResolverTest.resolve_decrypt_strictMode_plaintextWithMissingVariable_isPreservedLiterally",
+          "SecretSourceResolverTest.resolve_failedFileBase64OverDecrypt_doesNotLogPlaintextOrException",
+          "SecretSourceResolverTest.resolve_failedReadFileOverDecrypt_doesNotLogPlaintextOrException",
+          "SecretSourceResolverTest.resolve_failedResolutionFollowedBySuccess_leavesNoStaleState",
+          "SecretSourceResolverTest.resolve_failedSysPropOverDecrypt_doesNotLogPlaintext",
+          "SecretSourceResolverTest.resolve_fileBase64OverDecrypt",
+          "SecretSourceResolverTest.resolve_helperReturningNullWithDecryptedInput_doesNotCallSecretSourceReveal",
+          "SecretSourceResolverTest.resolve_helperThrowingExceptionWithDecryptedInput_throwsSanitizedException",
+          "SecretSourceResolverTest.resolve_jsonOverDecrypt",
+          "SecretSourceResolverTest.resolve_multipleDecryptExpressions_resolvesBothCorrectly",
+          "SecretSourceResolverTest.resolve_multiplePlaceholdersInOneHelper",
+          "SecretSourceResolverTest.resolve_nestedHelperOverDecrypt_withPlaceholderLikePlaintext_isPreservedLiterally",
+          "SecretSourceResolverTest.resolve_nestedHelpersOverDecrypt",
+          "SecretSourceResolverTest.resolve_nestedTrimOverReadFileOverDecrypt_resolvesSuccessfully",
+          "SecretSourceResolverTest.resolve_placeholderRestoration_doesNotRescanInsertedPlaintext",
+          "SecretSourceResolverTest.resolve_prefixSuffixPreservationWithHelper",
+          "SecretSourceResolverTest.resolve_restoresCurrentInputDecryptedThreadLocal",
+          "SecretSourceResolverTest.resolve_trimOverDecrypt"
+        ]
+      },
+      "12": {
+        "failed": [
+          "DecryptLookupTest.lookupDecryptsPayloadUsingMatchingEngine",
+          "DecryptLookupTest.lookupIncludesUnderlyingDecryptionFailureMessage",
+          "DecryptLookupTest.lookupPreservesColonsInPayload",
+          "DecryptLookupTest.lookupRejectsEmptyPayload",
+          "DecryptLookupTest.lookupRejectsMissingEnginePayloadSeparator",
+          "DecryptLookupTest.lookupRejectsUnknownEngine",
+          "DecryptLookupTest.lookupUsesFallbackMessageWhenDecryptionExceptionHasNullMessage",
+          "SecretSourceResolverTest.resolve_base64OverDecrypt",
+          "SecretSourceResolverTest.resolve_base64OverDecrypt_preservesInterpolationSyntax",
+          "SecretSourceResolverTest.resolve_decodeBase64OverDecrypt",
+          "SecretSourceResolverTest.resolve_decryptInDefaultExpression",
+          "SecretSourceResolverTest.resolve_decryptRsaLookup",
+          "SecretSourceResolverTest.resolve_decrypt_embeddedInLargerString_isPreservedLiterally",
+          "SecretSourceResolverTest.resolve_decrypt_plaintextThatIsOnlyAVariable_isPreservedLiterally",
+          "SecretSourceResolverTest.resolve_decrypt_plaintextWithMissingVariable_isPreservedLiterally",
+          "SecretSourceResolverTest.resolve_decrypt_plaintextWithNestedDecrypt_isPreservedLiterally",
+          "SecretSourceResolverTest.resolve_decrypt_plaintextWithSurroundingText_isPreservedLiterally",
+          "SecretSourceResolverTest.resolve_decrypt_strictMode_plaintextWithMissingVariable_isPreservedLiterally",
+          "SecretSourceResolverTest.resolve_failedFileBase64OverDecrypt_doesNotLogPlaintextOrException",
+          "SecretSourceResolverTest.resolve_failedReadFileOverDecrypt_doesNotLogPlaintextOrException",
+          "SecretSourceResolverTest.resolve_failedResolutionFollowedBySuccess_leavesNoStaleState",
+          "SecretSourceResolverTest.resolve_failedSysPropOverDecrypt_doesNotLogPlaintext",
+          "SecretSourceResolverTest.resolve_fileBase64OverDecrypt",
+          "SecretSourceResolverTest.resolve_helperReturningNullWithDecryptedInput_doesNotCallSecretSourceReveal",
+          "SecretSourceResolverTest.resolve_helperThrowingExceptionWithDecryptedInput_throwsSanitizedException",
+          "SecretSourceResolverTest.resolve_jsonOverDecrypt",
+          "SecretSourceResolverTest.resolve_multipleDecryptExpressions_resolvesBothCorrectly",
+          "SecretSourceResolverTest.resolve_multiplePlaceholdersInOneHelper",
+          "SecretSourceResolverTest.resolve_nestedHelperOverDecrypt_withPlaceholderLikePlaintext_isPreservedLiterally",
+          "SecretSourceResolverTest.resolve_nestedHelpersOverDecrypt",
+          "SecretSourceResolverTest.resolve_nestedTrimOverReadFileOverDecrypt_resolvesSuccessfully",
+          "SecretSourceResolverTest.resolve_placeholderRestoration_doesNotRescanInsertedPlaintext",
+          "SecretSourceResolverTest.resolve_prefixSuffixPreservationWithHelper",
+          "SecretSourceResolverTest.resolve_restoresCurrentInputDecryptedThreadLocal",
+          "SecretSourceResolverTest.resolve_trimOverDecrypt"
+        ]
+      },
+      "13": {
+        "failed": [
+          "SecretSourceResolverTest.resolve_base64OverDecrypt",
+          "SecretSourceResolverTest.resolve_base64OverDecrypt_preservesInterpolationSyntax",
+          "SecretSourceResolverTest.resolve_decodeBase64OverDecrypt",
+          "SecretSourceResolverTest.resolve_decryptInDefaultExpression",
+          "SecretSourceResolverTest.resolve_decryptRsaLookup",
+          "SecretSourceResolverTest.resolve_decrypt_embeddedInLargerString_isPreservedLiterally",
+          "SecretSourceResolverTest.resolve_decrypt_plaintextThatIsOnlyAVariable_isPreservedLiterally",
+          "SecretSourceResolverTest.resolve_decrypt_plaintextWithMissingVariable_isPreservedLiterally",
+          "SecretSourceResolverTest.resolve_decrypt_plaintextWithNestedDecrypt_isPreservedLiterally",
+          "SecretSourceResolverTest.resolve_decrypt_plaintextWithSurroundingText_isPreservedLiterally",
+          "SecretSourceResolverTest.resolve_decrypt_strictMode_plaintextWithMissingVariable_isPreservedLiterally",
+          "SecretSourceResolverTest.resolve_failedFileBase64OverDecrypt_doesNotLogPlaintextOrException",
+          "SecretSourceResolverTest.resolve_failedReadFileOverDecrypt_doesNotLogPlaintextOrException",
+          "SecretSourceResolverTest.resolve_failedResolutionFollowedBySuccess_leavesNoStaleState",
+          "SecretSourceResolverTest.resolve_failedSysPropOverDecrypt_doesNotLogPlaintext",
+          "SecretSourceResolverTest.resolve_fileBase64OverDecrypt",
+          "SecretSourceResolverTest.resolve_helperReturningNullWithDecryptedInput_doesNotCallSecretSourceReveal",
+          "SecretSourceResolverTest.resolve_helperThrowingExceptionWithDecryptedInput_throwsSanitizedException",
+          "SecretSourceResolverTest.resolve_jsonOverDecrypt",
+          "SecretSourceResolverTest.resolve_multipleDecryptExpressions_resolvesBothCorrectly",
+          "SecretSourceResolverTest.resolve_multiplePlaceholdersInOneHelper",
+          "SecretSourceResolverTest.resolve_nestedHelperOverDecrypt_withPlaceholderLikePlaintext_isPreservedLiterally",
+          "SecretSourceResolverTest.resolve_nestedHelpersOverDecrypt",
+          "SecretSourceResolverTest.resolve_nestedTrimOverReadFileOverDecrypt_resolvesSuccessfully",
+          "SecretSourceResolverTest.resolve_placeholderRestoration_doesNotRescanInsertedPlaintext",
+          "SecretSourceResolverTest.resolve_prefixSuffixPreservationWithHelper",
+          "SecretSourceResolverTest.resolve_restoresCurrentInputDecryptedThreadLocal",
+          "SecretSourceResolverTest.resolve_trimOverDecrypt"
+        ]
+      },
+      "14": {
+        "failed": [
+          "SecretSourceResolverTest.resolve_base64OverDecrypt",
+          "SecretSourceResolverTest.resolve_base64OverDecrypt_preservesInterpolationSyntax",
+          "SecretSourceResolverTest.resolve_decodeBase64OverDecrypt",
+          "SecretSourceResolverTest.resolve_decryptInDefaultExpression",
+          "SecretSourceResolverTest.resolve_decryptRsaLookup",
+          "SecretSourceResolverTest.resolve_decrypt_embeddedInLargerString_isPreservedLiterally",
+          "SecretSourceResolverTest.resolve_decrypt_plaintextThatIsOnlyAVariable_isPreservedLiterally",
+          "SecretSourceResolverTest.resolve_decrypt_plaintextWithMissingVariable_isPreservedLiterally",
+          "SecretSourceResolverTest.resolve_decrypt_plaintextWithNestedDecrypt_isPreservedLiterally",
+          "SecretSourceResolverTest.resolve_decrypt_plaintextWithSurroundingText_isPreservedLiterally",
+          "SecretSourceResolverTest.resolve_decrypt_strictMode_plaintextWithMissingVariable_isPreservedLiterally",
+          "SecretSourceResolverTest.resolve_failedFileBase64OverDecrypt_doesNotLogPlaintextOrException",
+          "SecretSourceResolverTest.resolve_failedReadFileOverDecrypt_doesNotLogPlaintextOrException",
+          "SecretSourceResolverTest.resolve_failedResolutionFollowedBySuccess_leavesNoStaleState",
+          "SecretSourceResolverTest.resolve_failedSysPropOverDecrypt_doesNotLogPlaintext",
+          "SecretSourceResolverTest.resolve_fileBase64OverDecrypt",
+          "SecretSourceResolverTest.resolve_helperReturningNullWithDecryptedInput_doesNotCallSecretSourceReveal",
+          "SecretSourceResolverTest.resolve_helperThrowingExceptionWithDecryptedInput_throwsSanitizedException",
+          "SecretSourceResolverTest.resolve_jsonOverDecrypt",
+          "SecretSourceResolverTest.resolve_multipleDecryptExpressions_resolvesBothCorrectly",
+          "SecretSourceResolverTest.resolve_multiplePlaceholdersInOneHelper",
+          "SecretSourceResolverTest.resolve_nestedHelperOverDecrypt_withPlaceholderLikePlaintext_isPreservedLiterally",
+          "SecretSourceResolverTest.resolve_nestedHelpersOverDecrypt",
+          "SecretSourceResolverTest.resolve_nestedTrimOverReadFileOverDecrypt_resolvesSuccessfully",
+          "SecretSourceResolverTest.resolve_placeholderRestoration_doesNotRescanInsertedPlaintext",
+          "SecretSourceResolverTest.resolve_prefixSuffixPreservationWithHelper",
+          "SecretSourceResolverTest.resolve_restoresCurrentInputDecryptedThreadLocal",
+          "SecretSourceResolverTest.resolve_trimOverDecrypt"
+        ]
+      },
+      "15": {
+        "passed": ["*"]
+      },
+      "16": {},
+      "17": {},
+      "18": {
+        "passed": ["*"]
+      }
+    },
+    "incidents": [
+      {
+        "cause": "tests use a key file path that is not absolute on Windows",
+        "evidence": "https://github.com/jenkinsci/configuration-as-code-plugin/commit/2375501",
+        "introduced": 3,
+        "failures": {
+          "3": ["*"]
+        }
+      },
+      {
+        "cause": "tests clear a JWE cache field that no longer exists",
+        "evidence": "https://github.com/jenkinsci/configuration-as-code-plugin/commit/44c2a70 and https://github.com/jenkinsci/configuration-as-code-plugin/commit/502caf8",
+        "introduced": 9,
+        "failures": {
+          "9": ["*"],
+          "10": ["*"],
+          "11": ["*"],
+          "12": ["*"],
+          "13": ["*"],
+          "14": ["*"]
+        }
+      }
+    ]
+  },
+  {
+    "name": "pipeline-graph-view PR-1631",
+    "source": "https://github.com/jenkinsci/pipeline-graph-view-plugin/pull/1631",
+    "watchFrom": 4,
+    "delivery": [4, 5, 6],
+    "reports": {
+      "3": {
+        "passed": ["*"]
+      },
+      "4": {
+        "failed": ["PipelineNodeUtilTest.chainedExceptionIncludeRootCause"]
+      },
+      "5": {
+        "failed": ["PipelineNodeUtilTest.chainedExceptionIncludeRootCause"]
+      },
+      "6": {
+        "passed": ["*"]
+      }
+    },
+    "incidents": [
+      {
+        "cause": "test asserts the wrong exception text",
+        "evidence": "https://github.com/jenkinsci/pipeline-graph-view-plugin/commit/3b0e856",
+        "introduced": 4,
+        "failures": {
+          "4": ["*"],
+          "5": ["*"]
+        }
+      }
+    ]
+  },
+  {
+    "name": "junit PR-1318",
+    "source": "https://github.com/jenkinsci/junit-plugin/pull/1318",
+    "watchFrom": 12,
+    "delivery": [12, 13, 14, 15],
+    "reports": {
+      "11": {
+        "passed": ["*"]
+      },
+      "12": {
+        "failed": ["OpenTestReportingRestartTest.fillsInMissingResultsFromReportFiles"]
+      },
+      "13": {
+        "passed": ["*"]
+      },
+      "14": {
+        "passed": ["*"]
+      },
+      "15": {
+        "passed": ["*"]
+      }
+    },
+    "incidents": [
+      {
+        "cause": "left out report files are shown with \\ on Windows",
+        "evidence": "https://github.com/jenkinsci/junit-plugin/commit/8abd452",
+        "introduced": 12,
+        "failures": {
+          "12": ["*"]
+        }
+      }
+    ]
+  },
+  {
+    "name": "kubernetes PR-2837",
+    "source": "https://github.com/jenkinsci/kubernetes-plugin/pull/2837",
+    "watchFrom": 21,
+    "delivery": [21, 22, 25, 26, 27, 28, 29],
+    "reports": {
+      "20": {
+        "passed": ["*"]
+      },
+      "21": {},
+      "22": {},
+      "25": {},
+      "26": {
+        "failed": ["KubernetesSamplesTest.smokes"]
+      },
+      "27": {
+        "passed": ["*"]
+      },
+      "28": {
+        "failed": ["KubernetesSamplesTest.smokes"]
+      },
+      "29": {
+        "passed": ["*"]
+      }
+    },
+    "incidents": [
+      {
+        "cause": "two minute test timeout is too short for pulling images",
+        "evidence": "https://github.com/jenkinsci/kubernetes-plugin/pull/2857",
+        "introduced": 26,
+        "failures": {
+          "26": ["*"],
+          "28": ["*"]
+        }
+      }
+    ]
+  },
+  {
+    "name": "kubernetes PR-2851",
+    "source": "https://github.com/jenkinsci/kubernetes-plugin/pull/2851",
+    "watchFrom": 6,
+    "delivery": [6, 7, 8],
+    "reports": {
+      "5": {},
+      "6": {
+        "failed": ["RestartPipelineTest.orphanedPodTemplateRaceOnResume"]
+      },
+      "7": {
+        "passed": ["*"]
+      },
+      "8": {
+        "passed": ["*"]
+      }
+    },
+    "incidents": [
+      {
+        "cause": "test counts pods of other tests as orphans",
+        "evidence": "https://github.com/jenkinsci/kubernetes-plugin/commit/ceba5f4",
+        "introduced": 6,
+        "failures": {
+          "6": ["*"]
+        }
+      }
+    ]
+  },
+  {
+    "name": "kubernetes master",
+    "source": "https://github.com/jenkinsci/kubernetes-plugin/commits/master",
+    "watchFrom": 1492,
+    "delivery": [1492, 1493, 1494],
+    "reports": {
+      "1491": {
+        "passed": ["*"]
+      },
+      "1492": {
+        "failed": ["KubernetesPipelineTest.handleEviction"]
+      },
+      "1493": {
+        "passed": ["*"]
+      },
+      "1494": {
+        "passed": ["*"]
+      }
+    },
+    "incidents": [
+      {
+        "cause": "pod eviction test fails now and then",
+        "evidence": "https://github.com/jenkinsci/kubernetes-plugin/pull/2880",
+        "introduced": 1492,
+        "failures": {
+          "1492": ["*"]
+        }
+      }
+    ]
+  },
+  {
+    "name": "pipeline-graph-view main",
+    "source": "https://github.com/jenkinsci/pipeline-graph-view-plugin/commits/main",
+    "watchFrom": 988,
+    "delivery": [988, 990, 991],
+    "reports": {
+      "987": {
+        "passed": ["*"]
+      },
+      "988": {
+        "failed": [
+          "PipelineGraphViewCancelTest.cancelButtonCancelsBuild",
+          "PipelineGraphViewCancelTest.cancelButtonDisappears",
+          "PipelineGraphViewConfigureTest.configureButtonRedirects",
+          "PipelineGraphViewConfigureTest.noConfigurePermissions",
+          "PipelineGraphViewNestedTest.collapseNestedStages",
+          "PipelineGraphViewNestedTest.errorWithMessage",
+          "PipelineGraphViewNestedTest.errorWithNoMessage",
+          "PipelineGraphViewNestedTest.failedStageSelected",
+          "PipelineGraphViewNestedTest.nestedStage",
+          "PipelineGraphViewNestedTest.runningStageSelected",
+          "PipelineGraphViewNestedTest.searchOffScreen",
+          "PipelineGraphViewNestedTest.smokeTest",
+          "PipelineGraphViewNestedTest.unicodePlainTextLogs",
+          "PipelineGraphViewPauseTest.pauseMenuItemDisappearsWhenBuildFinishes"
+        ]
+      },
+      "990": {
+        "passed": ["*"]
+      },
+      "991": {
+        "passed": ["*"]
+      }
+    },
+    "incidents": [
+      {
+        "cause": "browser closes during the Playwright tests",
+        "evidence": "https://github.com/jenkinsci/pipeline-graph-view-plugin/commit/b88ccc5",
+        "introduced": 988,
+        "failures": {
+          "988": ["*"]
+        }
+      }
+    ]
+  },
+  {
+    "name": "configuration-as-code master",
+    "source": "https://github.com/jenkinsci/configuration-as-code-plugin/commits/master",
+    "watchFrom": 1852,
+    "delivery": [1852, 1853],
+    "reports": {
+      "1851": {
+        "passed": ["*"]
+      },
+      "1852": {
+        "failed": ["Pkcs7EncryptionEngineFipsTest.rejectsRsaPkcs1V15KeyTransport"]
+      },
+      "1853": {
+        "passed": ["*"]
+      }
+    },
+    "incidents": [
+      {
+        "cause": "FIPS test fails once, cause not known",
+        "evidence": "https://github.com/jenkinsci/configuration-as-code-plugin/commit/c5adac9b",
+        "introduced": 1852,
+        "failures": {
+          "1852": ["*"]
+        }
+      }
+    ]
+  }
+]
