@@ -81,11 +81,10 @@ On Linux or WSL, run `make api` from the repository root. On native Windows, use
    cd chatbot-core
    ```
 
-   Create a Python virtual environment:
+   Create the virtual environment with the command for your installed Python version.
 
-   ```bash
-   python3.12 -m venv venv
-   ```
+   - Python 3.12 — `python3.12 -m venv venv`
+   - Python 3.13 — `python3.13 -m venv venv`
 
    Activate the virtual environment
 
@@ -159,11 +158,10 @@ This guide provides step-by-step instructions for installing and running the Jen
    cd chatbot-core
    ```
 
-   Create a Python virtual environment:
+   Create the virtual environment with the command for your installed Python version.
 
-   ```powershell
-   py -3.12 -m venv venv
-   ```
+   - Python 3.12 — `py -3.12 -m venv venv`
+   - Python 3.13 — `py -3.13 -m venv venv`
 
    Activate the virtual environment
 
@@ -231,7 +229,7 @@ For a new CPU-only environment, use the following command.
 make setup-backend IS_CPU_REQ=1
 ```
 
-To create the virtual environment with a specific Python version, set `PYTHON`:
+Set `PYTHON` to the installed interpreter when creating the environment. For Python 3.13, replace `python3.12` with `python3.13` in this example.
 
 ```bash
 make setup-backend PYTHON=python3.12

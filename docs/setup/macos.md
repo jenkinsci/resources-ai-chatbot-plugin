@@ -15,9 +15,11 @@ This guide provides step-by-step instructions for setting up the Jenkins AI Chat
 ### 1. Install System Dependencies
 
 ```bash
-brew install cmake python@3.12
+brew install cmake
 xcode-select --install
 ```
+
+If neither supported Python version is installed, run `brew install python@3.13`.
 
 ### 2. Clone the Repository
 
@@ -28,9 +30,14 @@ cd resources-ai-chatbot-plugin
 
 ### 3. Set Up the Backend
 
+From the repository root, run `cd chatbot-core`. Create the virtual environment with the command for your installed Python version.
+
+- Python 3.12 — `python3.12 -m venv venv`
+- Python 3.13 — `python3.13 -m venv venv`
+
+Activate the environment and install dependencies.
+
 ```bash
-cd chatbot-core
-python3.12 -m venv venv
 source venv/bin/activate
 pip install -r requirements-cpu.txt
 ```
@@ -93,7 +100,7 @@ npm ci
 npm run dev
 ```
 
-Frontend available at `http://localhost:5173`.
+Open the URL printed by Vite, usually `http://localhost:5173`.
 
 To test the bundled frontend in Jenkins, keep the backend running and start the plugin from the repository root in a second terminal:
 
@@ -103,7 +110,7 @@ mvn hpi:run
 
 ## Verifying Your Setup
 
-When using the Vite development server, open `http://localhost:5173`. When using the bundled plugin, open the Jenkins URL shown by Maven and send a test message from the chatbot panel.
+Open the URL printed by Vite or the Jenkins URL shown by Maven and send a test message from the chatbot panel.
 
 You can also verify the API directly:
 

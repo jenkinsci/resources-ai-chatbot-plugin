@@ -46,7 +46,8 @@ npm ci
 npm run dev
 ```
 
-Open the URL printed by Vite. The standalone frontend defaults to `http://localhost:8000`.
+Open the URL printed by Vite, usually `http://localhost:5173`. If that port is busy, Vite may select another one.
+The frontend sends API requests to `http://localhost:8000` by default.
 Set `VITE_API_BASE_URL` before starting Vite to use another backend. In Jenkins,
 the URL configured by the plugin takes precedence. See [frontend checks](../README.md#check-the-frontend).
 
