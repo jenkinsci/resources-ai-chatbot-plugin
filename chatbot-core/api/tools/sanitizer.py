@@ -14,9 +14,9 @@ SECRET_NAME_RE = re.compile(
 
 # Private key blocks may be complete or truncated at the end of a console log.
 PRIVATE_KEY_PATTERN = re.compile(
-    r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----"
+    r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----"
     r".*?"
-    r"(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|\Z)",
+    r"(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|\Z)",
     re.DOTALL,
 )
 
