@@ -445,6 +445,7 @@ def retrieve_context(user_input: str) -> str:
     Retrieves the most relevant document chunks for a user query across every
     configured source (plugins, jenkins docs, community threads, ...) and
     reconstructs them by replacing placeholder tokens with actual code blocks.
+    Only the closest chunks across all sources are kept, closest first.
 
     Args:
         user_input (str): The input query string.
@@ -466,23 +467,20 @@ def retrieve_context(user_input: str) -> str:
 
     source_names = list(tool_names.values())
 
-    context_texts = []
+    ranked_texts = []
     for source_name in source_names:
-        top_k_config_key = SOURCE_TOP_K_CONFIG_KEYS.get(
-            source_name, "top_k")
-        top_k = retrieval_config[top_k_config_key]
-        data_retrieved, _ = get_relevant_documents(
+        data_retrieved, distances = get_relevant_documents(
             user_input,
             EMBEDDING_MODEL,
             logger=logger,
             source_name=source_name,
-            top_k=top_k,
+            top_k=retrieval_config[SOURCE_TOP_K_CONFIG_KEYS.get(source_name, "top_k")],
         )
         if not data_retrieved:
             logger.info("No relevant chunks from source '%s'.", source_name)
             continue
 
-        for item in data_retrieved:
+        for item, distance in zip(data_retrieved, distances):
             item_id = item.get("id", "")
             if not item_id:
                 logger.warning(
@@ -502,7 +500,13 @@ def retrieve_context(user_input: str) -> str:
             replace = make_placeholder_replacer(code_iter, item_id, logger)
             text = re.sub(CODE_BLOCK_PLACEHOLDER_PATTERN, replace, text)
             text = add_plugin_name(item, text)
-            context_texts.append(f"[Source: {source_name}]\n{text}")
+            ranked_texts.append((distance, f"[Source: {source_name}]\n{text}"))
+
+    # Distances are comparable, because all sources use the same embedding model.
+    ranked_texts.sort(key=lambda ranked: ranked[0])
+    context_texts = [
+        text for _, text in ranked_texts[:retrieval_config["max_context_chunks"]]
+    ]
 
     if build_graph_runtime_context is None:
         logger.warning("GraphRAG is unavailable; using semantic retrieval only.")
