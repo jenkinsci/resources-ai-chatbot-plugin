@@ -297,6 +297,27 @@ def test_retrieve_context_with_placeholders(mock_get_relevant_documents):
     assert result == expected_context_for_all_sources(expected_text)
 
 
+def test_retrieve_context_names_the_plugin(mock_get_relevant_documents):
+    """Test retrieve_context tells the model which plugin a passage describes."""
+    plugin_chunk = {
+        "id": "doc-1",
+        "chunk_text": "This plugin is obsolete.",
+        "metadata": {
+            "data_source": "jenkins_plugins_documentation",
+            "title": "suppress-stack-trace",
+        },
+    }
+    mock_get_relevant_documents.side_effect = lambda *args, source_name, **kwargs: (
+        ([plugin_chunk], [0.5]) if source_name == "plugins" else ([], [])
+    )
+
+    result = retrieve_context("How do I configure the BigPanda plugin?")
+
+    assert result == (
+        "[Source: plugins]\n[Plugin: suppress-stack-trace]\nThis plugin is obsolete."
+    )
+
+
 def test_retrieve_context_no_documents(mock_get_relevant_documents):
     """Test retrieve_context returns empty context message when no data is found."""
     mock_get_relevant_documents.return_value = ([], None)
