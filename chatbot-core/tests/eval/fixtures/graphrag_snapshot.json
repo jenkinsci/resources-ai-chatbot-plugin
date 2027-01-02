@@ -1,0 +1,7 @@
+{
+  "file": "update-center-2027-01-02.actual.json.gz",
+  "source_url": "https://updates.jenkins.io/current/update-center.actual.json",
+  "captured_at": "2027-01-02T15:17:52.593766+00:00",
+  "generation_timestamp": "2027-01-02T15:11:24Z",
+  "sha256": "e4d9300c0dd1cecb3419b16355ad44ff486db08e42fe221b44f6e47d8aff26c0"
+}
