@@ -48,7 +48,8 @@ non_canonic_content_urls = set()
 
 
 def normalize_url(url):
-    """Normalize URL by adding trailing slash for non-HTML pages."""
+    """Remove page fragments and add a trailing slash for non-HTML pages."""
+    url = url.split("#", 1)[0]
     if '.html' not in url and not url.endswith('/'):
         url += '/'
     return url

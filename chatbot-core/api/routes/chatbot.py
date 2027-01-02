@@ -437,7 +437,7 @@ def chatbot_reply(session_id: str, request: ChatRequest, _background_tasks: Back
 async def chatbot_reply_with_files(
     session_id: str,
     background_tasks: BackgroundTasks,
-    message: str = Form(...),
+    message: str = Form(""),
     files: Optional[List[UploadFile]] = File(None),
     provider: str = Form("local"),
 ):

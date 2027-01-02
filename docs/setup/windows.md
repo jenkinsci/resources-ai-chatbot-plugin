@@ -15,14 +15,14 @@ https://learn.microsoft.com/en-us/windows/wsl/install
 
 Open PowerShell as Administrator and run:
 ```powershell
-wsl --install
+wsl --install -d Ubuntu-26.04
 ```
 
-This command installs WSL2 along with the default Ubuntu distribution.
+This command installs WSL2 with Ubuntu 26.04 LTS.
 
 **Restart your PC** after this completes.
 
-After restart, Ubuntu will open automatically and ask you to create a username
+After restart, Ubuntu 26.04 will open automatically and ask you to create a username
 and password. Complete that setup before proceeding.
 
 To verify WSL2 is installed correctly, open PowerShell and run:
@@ -33,7 +33,7 @@ wsl --list --verbose
 Expected output:
 NAME      STATE           VERSION
 
-Ubuntu    Running         2
+Ubuntu-26.04    Running         2
 
 
 Make sure `VERSION` shows `2`. If it shows `1`, use the exact
@@ -50,16 +50,20 @@ If your distribution is named `Ubuntu`, use `wsl --set-version Ubuntu 2` instead
 ## Step 2 — Verify Ubuntu is Running
 
 Before installing dependencies, confirm you are inside the Ubuntu terminal.
-Open the Ubuntu app from the Windows Start menu. Your prompt should look like:
+Open Ubuntu 26.04 from the Windows Start menu. Your prompt should look like:
 yourname@DESKTOP-XXXXX:~$
 
 If you see `PS C:\Users\...` you are in PowerShell — close it and open Ubuntu instead.
 
 ## Step 3 — Install System Dependencies
 
-Update the package list first:
+Ubuntu 26.04 ships Python 3.14, which the pinned dependencies do not support yet.
+Add the [deadsnakes PPA](https://launchpad.net/~deadsnakes/+archive/ubuntu/ppa),
+which provides Python 3.12:
 ```bash
 sudo apt update
+sudo apt install -y software-properties-common
+sudo add-apt-repository -y ppa:deadsnakes/ppa
 ```
 
 Install the required build tools:
@@ -106,7 +110,7 @@ MAVEN_VERSION=3.9.9
 
 Download Maven:
 ```bash
-wget https://downloads.apache.org/maven/maven-3/${MAVEN_VERSION}/binaries/apache-maven-${MAVEN_VERSION}-bin.tar.gz
+wget https://archive.apache.org/dist/maven/maven-3/${MAVEN_VERSION}/binaries/apache-maven-${MAVEN_VERSION}-bin.tar.gz
 ```
 
 Extract the archive:
@@ -152,8 +156,12 @@ From the repository root, start the FastAPI backend in the first Ubuntu
 terminal:
 
 ```bash
-make api
+make api PYTHON=python3.12
 ```
+
+`PYTHON` selects the version used to create `chatbot-core/venv`. Once the virtual
+environment exists, `make api` is enough. If it was created with another Python
+version, run `make clean` first.
 
 The default backend URL is `http://localhost:8000`.
 

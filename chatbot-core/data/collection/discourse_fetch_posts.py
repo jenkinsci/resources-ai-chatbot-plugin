@@ -1,40 +1,51 @@
 """Module to fetch posts from Jenkins Discourse topics."""
-import os
 import json
+import os
+
 import requests
-from utils import LoggerFactory
 from tenacity import retry, wait_exponential, stop_after_attempt
+
+from utils import LoggerFactory
 
 logger_factory = LoggerFactory.instance()
 logger = logger_factory.get_logger("collection")
 
 BASE_URL = "https://community.jenkins.io"
+POST_BATCH_SIZE = 20
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 FILE_NAME = os.path.join(SCRIPT_DIR, "..", "raw", "topics_with_posts.json")
 FILTERED_TOPICS_PATH = os.path.join(
     SCRIPT_DIR, "..", "raw", "filtered_discourse_topics.json")
 
 
-@retry(wait=wait_exponential(multiplier=1, min=2, max=10), stop=stop_after_attempt(5))
+@retry(wait=wait_exponential(multiplier=1, min=2, max=10), stop=stop_after_attempt(5), reraise=True)
+def _get_json(url, *, params, timeout):
+    """Read a JSON response, retrying individual requests."""
+    response = requests.get(url, params=params, timeout=timeout)
+    response.raise_for_status()
+    return response.json()
+
+
 def fetch_topic_posts(topic_id):
-    """Fetch all posts in a topic using the topic endpoint."""
-    url = f"{BASE_URL}/t/{topic_id}.json"
-    response = requests.get(url, timeout=10)
-    response.raise_for_status()
-    topic_data = response.json()
+    """Fetch the raw Markdown for every available post in topic order."""
+    topic_url = f"{BASE_URL}/t/{topic_id}"
+    topic_data = _get_json(f"{topic_url}.json", params={"include_raw": "true"}, timeout=10)
+    post_stream = topic_data["post_stream"]
+    posts_by_id = {post["id"]: post.get("raw", "") for post in post_stream["posts"]}
+    post_ids = post_stream["stream"]
+    missing_ids = [post_id for post_id in post_ids if post_id not in posts_by_id]
 
-    post_ids = [post["id"] for post in topic_data["post_stream"]["posts"]]
-    return post_ids
+    for start in range(0, len(missing_ids), POST_BATCH_SIZE):
+        batch = missing_ids[start:start + POST_BATCH_SIZE]
+        page = _get_json(
+            f"{topic_url}/posts.json",
+            params={"include_raw": "true", "post_ids[]": batch},
+            timeout=30,
+        )
+        for post in page["post_stream"]["posts"]:
+            posts_by_id[post["id"]] = post.get("raw", "")
 
-
-@retry(wait=wait_exponential(multiplier=1, min=2, max=10), stop=stop_after_attempt(5))
-def fetch_post_content(post_id):
-    """Fetch the content of a single post."""
-    url = f"{BASE_URL}/posts/{post_id}.json"
-    response = requests.get(url, timeout=30)
-    response.raise_for_status()
-    post_data = response.json()
-    return post_data.get("raw", "")
+    return [posts_by_id[post_id] for post_id in post_ids if post_id in posts_by_id]
 
 
 def process_topics(topics):
@@ -48,9 +59,7 @@ def process_topics(topics):
                     (idx / len(topics)) * 100
                     )
         try:
-            post_ids = fetch_topic_posts(topic_id)
-            posts_content = [fetch_post_content(
-                post_id) for post_id in post_ids]
+            posts_content = fetch_topic_posts(topic_id)
 
             result.append({
                 "topic_id": topic_id,
