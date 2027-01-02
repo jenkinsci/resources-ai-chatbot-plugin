@@ -7,8 +7,12 @@ import json
 import logging
 import threading
 from types import MappingProxyType
-from unittest.mock import MagicMock, create_autospec
+from unittest.mock import AsyncMock, MagicMock, create_autospec
 import pytest
+from litellm import CustomStreamWrapper
+from openai.types.chat import ChatCompletionChunk
+from openai.types.chat.chat_completion_chunk import Choice, ChoiceDelta
+from api.models.litellm import LiteLLMProvider
 from api.models import llama_cpp_provider as lcp
 from api.services import chat_service
 from api.services.chat_service import (
@@ -224,6 +228,68 @@ def test_get_chatbot_reply_stream_partial_failure_skips_memory(mocker, mock_llm_
     assert tokens == ["Partial", " answer", FALLBACK_REPLY]
     chat_memory.add_user_message.assert_not_called()
     chat_memory.add_ai_message.assert_not_called()
+
+
+def test_clean_eof_from_litellm_wrapper_does_not_save_partial_reply(
+    mocker, monkeypatch
+):
+    """A LiteLLM clean-EOF error streams partial text but does not save the turn."""
+    mock_chat_memory = MagicMock()
+    session = MagicMock(chat_memory=mock_chat_memory)
+    mocker.patch(
+        "api.services.chat_service.get_session_async",
+        new=mocker.AsyncMock(return_value=session),
+    )
+    mocker.patch("api.services.chat_service.retrieve_context", return_value="Context")
+    mocker.patch("api.services.chat_service.build_prompt", return_value="Built prompt")
+
+    async def raw_stream():
+        yield ChatCompletionChunk(
+            id="chatcmpl-test",
+            object="chat.completion.chunk",
+            created=1,
+            model="gpt-4o",
+            choices=[
+                Choice(
+                    index=0,
+                    delta=ChoiceDelta(content="partial answer"),
+                    finish_reason=None,
+                )
+            ],
+        )
+
+    logging_obj = MagicMock()
+    logging_obj.model_call_details = {"litellm_params": {}}
+    logging_obj.optional_params = {}
+    logging_obj.completion_start_time = 1
+    logging_obj.dispatch_attempt_failure_handlers = AsyncMock()
+
+    async def acompletion(**_kwargs):
+        return CustomStreamWrapper(
+            completion_stream=raw_stream(),
+            model="gpt-4o",
+            logging_obj=logging_obj,
+            custom_llm_provider="openai",
+        )
+
+    monkeypatch.setattr("api.models.litellm.provider.acompletion", acompletion)
+    provider = LiteLLMProvider(model="openai/gpt-4o")
+
+    async def collect():
+        with chat_service.provider_manager.activate_provider(provider):
+            return [
+                token
+                async for token in get_chatbot_reply_stream("session-id", "Query")
+            ]
+
+    tokens = asyncio.run(collect())
+
+    assert tokens == [
+        "partial answer",
+        "Sorry, an unexpected error occurred. Please contact support.",
+    ]
+    mock_chat_memory.add_user_message.assert_not_called()
+    mock_chat_memory.add_ai_message.assert_not_called()
 
 
 def test_get_chatbot_reply_stream_does_not_block_event_loop(mocker, mock_llm_provider):
