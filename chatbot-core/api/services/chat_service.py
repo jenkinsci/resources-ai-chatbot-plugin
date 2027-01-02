@@ -10,6 +10,7 @@ from typing import AsyncGenerator, List, Optional, Tuple
 from api.config.loader import CONFIG
 from api.models.embedding_model import EMBEDDING_MODEL
 from api.models.llama_cpp_provider import llm_provider
+from api.models.llm_provider import LLMProvider
 from api.models.provider_manager import build_provider_manager, get_current_provider
 from api.models.schemas import ChatResponse, QueryType, try_str_to_query_type, FileAttachment
 from api.prompts.prompt_builder import build_prompt
@@ -23,12 +24,17 @@ from api.prompts.prompts import (
 )
 
 from api.services.memory import get_session, get_session_async
-from api.services.file_service import format_file_context
-from api.tools.log_parser import extract_relevant_log_lines, is_pasted_build_log
+from api.services.file_service import MAX_TEXT_CONTENT_LENGTH, format_file_context
+from api.tools.log_parser import (
+    extract_relevant_log_lines,
+    is_pasted_build_log,
+    shorten_log,
+)
 from api.tools.sanitizer import sanitize_logs
 from api.tools.tools import TOOL_REGISTRY
 from api.tools.utils import (
     get_default_tools_call,
+    add_plugin_name,
     make_placeholder_replacer,
     validate_tool_calls,
 )
@@ -84,6 +90,8 @@ def prepare_log_context(log_text: str) -> str:
         return ""
 
     relevant_log = extract_relevant_log_lines(log_text)
+    if len(relevant_log) > MAX_TEXT_CONTENT_LENGTH:
+        relevant_log = shorten_log(log_text, MAX_TEXT_CONTENT_LENGTH)
     sanitized_log = sanitize_logs(relevant_log)
     logger.info(
         "Prepared build log context: raw=%d chars, sanitized excerpt=%d chars",
@@ -567,6 +575,7 @@ def retrieve_context(user_input: str) -> str:
             code_iter = iter(item.get("code_blocks", []))
             replace = make_placeholder_replacer(code_iter, item_id, logger)
             text = re.sub(CODE_BLOCK_PLACEHOLDER_PATTERN, replace, text)
+            text = add_plugin_name(item, text)
             context_texts.append(f"[Source: {source_name}]\n{text}")
 
     if build_graph_runtime_context is None:
@@ -613,9 +622,14 @@ def _generate_answer_with_status(
         return "LLM is not available. Please install llama-cpp-python and configure a model.", False
     try:
         sanitized_prompt = sanitize_logs(prompt)
+        target_tokens = max_tokens or llm_config["max_tokens"]
+        if isinstance(provider, LLMProvider):
+            return provider.generate_with_status(
+                prompt=sanitized_prompt,
+                max_tokens=target_tokens)
         return provider.generate(
             prompt=sanitized_prompt,
-            max_tokens=max_tokens or llm_config["max_tokens"]), True
+            max_tokens=target_tokens), True
     except (ImportError, AttributeError) as e:
         logger.error("LLM provider unavailable: %s", e)
         return "LLM is not available. Please install llama-cpp-python and configure a model.", False
@@ -655,9 +669,17 @@ async def generate_answer_stream(
         return
     try:
         sanitized_prompt = sanitize_logs(prompt)
+        target_tokens = max_tokens or llm_config["max_tokens"]
+        if isinstance(provider, LLMProvider):
+            async for token, ok in provider.generate_stream_with_status(
+                prompt=sanitized_prompt,
+                max_tokens=target_tokens
+            ):
+                yield token, ok
+            return
         async for token in provider.generate_stream(
             prompt=sanitized_prompt,
-            max_tokens=max_tokens or llm_config["max_tokens"]
+            max_tokens=target_tokens
         ):
             yield token, True
     except (ImportError, AttributeError) as e:

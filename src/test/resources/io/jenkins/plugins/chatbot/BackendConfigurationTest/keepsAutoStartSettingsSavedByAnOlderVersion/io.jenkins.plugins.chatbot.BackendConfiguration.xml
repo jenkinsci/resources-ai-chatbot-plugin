@@ -1,0 +1,6 @@
+<?xml version='1.1' encoding='UTF-8'?>
+<io.jenkins.plugins.chatbot.BackendConfiguration plugin="resources-ai-chatbot@1.0">
+  <backendUrl>http://localhost:8765</backendUrl>
+  <autoStartBackend>true</autoStartBackend>
+  <backendDirectory>/opt/chatbot-core</backendDirectory>
+</io.jenkins.plugins.chatbot.BackendConfiguration>
