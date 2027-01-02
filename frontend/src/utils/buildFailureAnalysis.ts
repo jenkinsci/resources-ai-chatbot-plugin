@@ -1,4 +1,6 @@
 export const ANALYZE_BUILD_MESSAGE = "Analyze this Jenkins Build Failure.";
+/** Sent when files are attached without a message. */
+export const ANALYZE_FILES_MESSAGE = "Please analyze the attached file(s).";
 export const ANALYZE_BUILD_INPUT_PREFIX = `${ANALYZE_BUILD_MESSAGE}\n\n`;
 
 // The same limit as for an uploaded text file.
