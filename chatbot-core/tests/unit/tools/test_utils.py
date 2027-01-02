@@ -7,6 +7,7 @@ import pytest
 
 from api.tools.tools import TOOL_REGISTRY
 from api.tools.utils import (
+    _load_plugin_names,
     make_placeholder_replacer,
     filter_retrieved_data,
     get_default_tools_call,
@@ -458,16 +459,25 @@ class TestRetrieveDocuments:
 class TestIsValidPlugin:
     """Tests for validating plugin names against the catalog."""
 
+    @pytest.fixture(autouse=True)
+    def clear_plugin_cache(self):
+        """Keep mocked catalogs isolated between tests."""
+        _load_plugin_names.cache_clear()
+        yield
+        _load_plugin_names.cache_clear()
+
     @patch(
         "builtins.open",
         new_callable=mock_open,
         read_data='["git", "slack", "workflow-aggregator"]',
     )
-    def test_valid_plugin_returns_true(self, _mock_file):
-        """Test that a matching plugin returns True regardless of hyphenation or case."""
+    def test_reuses_catalog_across_lookups(self, mock_file):
+        """Read once across different plugin names, spellings and misses."""
         assert is_valid_plugin("Git") is True
         assert is_valid_plugin("workflow aggregator") is True
         assert is_valid_plugin("workflow-aggregator") is True
+        assert is_valid_plugin("unknown-plugin") is False
+        mock_file.assert_called_once()
 
     @patch("builtins.open", new_callable=mock_open, read_data='["git", "slack"]')
     def test_invalid_plugin_returns_false(self, _mock_file):
@@ -480,10 +490,14 @@ class TestIsValidPlugin:
         assert is_valid_plugin(None) is False
         assert is_valid_plugin(123) is False
 
-    @patch("builtins.open", side_effect=FileNotFoundError)
-    def test_missing_catalog_file_returns_false(self, _mock_file):
-        """Test that missing catalog file returns False gracefully without raising."""
+    @patch("builtins.open", new_callable=mock_open, read_data='["git"]')
+    def test_missing_catalog_is_retried(self, mock_file):
+        """A failed read must not poison subsequent lookups."""
+        mock_file.side_effect = FileNotFoundError
         assert is_valid_plugin("git") is False
+
+        mock_file.side_effect = None
+        assert is_valid_plugin("git") is True
 
     @patch("builtins.open", new_callable=mock_open, read_data="invalid json")
     def test_corrupted_catalog_file_returns_false(self, _mock_file):
