@@ -307,29 +307,43 @@ def _import_end(tokens: list[_Token], index: int) -> int | None:
     return index
 
 
-def _valid_headers(tokens: list[_Token]) -> bool:
-    """Consume only import declarations and shared-library annotations before pipeline."""
+def _check_headers(tokens: list[_Token]) -> tuple[bool, bool]:
+    """Check the import and @Library syntax before pipeline, and report any other code."""
     index = 0
+    has_other_code = False
     while index < len(tokens):
         if _is_separator(tokens[index]):
             index += 1
         elif _matches(tokens, index, "identifier", "import"):
             end = _import_end(tokens, index + 1)
-            if end is None:
-                return False
+            if end is None or _following_group(tokens, end, "("):
+                return False, has_other_code
             index = end
         elif _matches(tokens, index, "symbol", "@") and _matches(
             tokens, index + 1, "identifier", "Library"
         ):
             args = _following_group(tokens, index + 2, "(")
             if not args or not args.children:
-                return False
+                return False, has_other_code
             index += 3
             if _matches(tokens, index, "identifier", "_"):
                 index += 1
         else:
-            return False
-    return True
+            has_other_code = True
+            index += 1
+    return True, has_other_code
+
+
+def _check_top_level(
+    tokens: list[_Token], pipeline_index: int, result: PipelineValidationResult,
+) -> None:
+    """Jenkins runs code around the pipeline block, so report it without rejecting it."""
+    trailing = tokens[pipeline_index + 2:]
+    valid_headers, has_other_code = _check_headers(tokens[:pipeline_index])
+    if not valid_headers:
+        result.errors.append("Invalid import or @Library declaration before the 'pipeline' block.")
+    if has_other_code or any(not _is_separator(token) for token in trailing):
+        result.warnings.append("Code outside the 'pipeline' block is not checked.")
 
 
 def _check_post(tokens: list[_Token], result: PipelineValidationResult) -> bool:
@@ -554,22 +568,18 @@ def validate_pipeline_syntax(pipeline_script: str) -> PipelineValidationResult:
         return PipelineValidationResult(False, "unknown", errors=["Pipeline script is empty."])
 
     tokens, error = _Tokenizer(pipeline_script).scan()
-    declarative = next(
-        ((token, body) for token, args, body in _calls(tokens, {"pipeline"})
-         if args is None and body is not None),
-        None,
-    )
-    if declarative is not None:
+    pipelines = [
+        (token, body) for token, args, body in _calls(tokens, {"pipeline"})
+        if args is None and body is not None
+    ]
+    if pipelines:
         result = PipelineValidationResult(error is None, "declarative")
         if error is None:
-            header, body = declarative
-            index = tokens.index(header)
-            if not _valid_headers(tokens[:index]) or any(
-                not _is_separator(token) for token in tokens[index + 2:]
-            ):
-                result.errors.append(
-                    "Expected a single 'pipeline' block with no other top-level code."
-                )
+            header, body = pipelines[0]
+            if len(pipelines) > 1:
+                result.errors.append("Expected a single 'pipeline' block.")
+            else:
+                _check_top_level(tokens, tokens.index(header), result)
             _check_declarative(body.children, result)
     else:
         scripted, stages = _find_scripted(tokens)

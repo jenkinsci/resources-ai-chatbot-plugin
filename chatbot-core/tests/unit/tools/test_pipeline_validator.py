@@ -302,14 +302,14 @@ class TestPipelineStructure:
         assert not result.is_valid
         assert any(message in error for error in result.errors)
 
-    @pytest.mark.parametrize("other_content", ["pipeline {}", "echo 'outside'"])
-    def test_rejects_content_outside_the_declarative_pipeline(self, other_content):
+    def test_rejects_a_second_declarative_pipeline(self):
         result = validate_pipeline_syntax("""
         pipeline {
             agent any
             stages { stage('Build') { steps { echo 'ok' } } }
         }
-        """ + other_content)
+        pipeline {}
+        """)
         assert not result.is_valid
         assert any("single 'pipeline' block" in error for error in result.errors)
 
@@ -461,20 +461,42 @@ class TestDeclarativeReviewCases:
         assert result.stages == ["Build"]
 
     @pytest.mark.parametrize("prefix", [
-        "echo 'before'", "pipeline {}", "import foo.Bar\necho 'before'",
-        "import foo.*; node {}", "import foo.Bar as Alias; def x = 1",
-        "@Library('shared') _; sh 'outside'", "@Other('shared') _",
-        "@Library() _", "import foo.", "import foo.Bar()", "import foo.Bar as",
-        "import static", "import", "'import' foo.Bar", "import foo.'Bar'",
+        "pipeline {}", "def x = 1; pipeline {}", "@Library() _", "def x = 1; @Library() _",
+        "import foo.", "import foo.Bar()", "import foo.Bar as", "import static", "import",
+        "import foo.'Bar'",
     ])
-    def test_headers_do_not_hide_other_statements(self, prefix):
+    def test_invalid_headers_and_second_pipelines_are_rejected(self, prefix):
         result = validate_pipeline_syntax(prefix + "\n" + self.pipeline)
         assert not result.is_valid
         assert result.errors
 
-    @pytest.mark.parametrize("suffix", ["import foo.Bar", "@Library('lib') _", pipeline])
-    def test_headers_only_precede_a_single_pipeline(self, suffix):
-        result = validate_pipeline_syntax("import foo.Bar\n" + self.pipeline + "\n" + suffix)
+    @pytest.mark.parametrize(("before", "after"), [
+        ("def version = '1.2'", ""),
+        ("int runs = 0", ""),
+        ("def (major, minor) = [1, 2]", ""),
+        ("def tag() { return 'release' }", ""),
+        ("", "def tag() { return 'release' }"),
+        ("class Config { String name }", ""),
+        ("import groovy.transform.Field\n@Field String name = 'app'", ""),
+        ("@Library('shared') _\ndef version = '1.2'", "def tag() { return version }"),
+        ("properties([disableConcurrentBuilds()])", ""),
+        ("node { echo 'before' }", "echo 'after'"),
+    ])
+    def test_code_outside_the_pipeline_is_a_warning(self, before, after):
+        result = validate_pipeline_syntax(f"{before}\n{self.pipeline}\n{after}")
+        assert result.is_valid, result.errors
+        assert result.pipeline_type == "declarative"
+        assert result.stages == ["Build"]
+        assert result.warnings == ["Code outside the 'pipeline' block is not checked."]
+
+    def test_code_outside_does_not_hide_errors_in_the_pipeline(self):
+        script = "def version = '1.2'\n" + self.pipeline.replace("agent any; ", "")
+        result = validate_pipeline_syntax(script)
+        assert not result.is_valid
+        assert any("Missing required 'agent'" in error for error in result.errors)
+
+    def test_a_second_pipeline_after_the_first_is_rejected(self):
+        result = validate_pipeline_syntax(f"import foo.Bar\n{self.pipeline}\n{self.pipeline}")
         assert not result.is_valid
 
     @pytest.mark.parametrize("section", [
