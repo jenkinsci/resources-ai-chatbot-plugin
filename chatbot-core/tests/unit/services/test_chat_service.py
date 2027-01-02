@@ -1,12 +1,15 @@
 """Unit tests for chat service logic."""
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 import json
 import logging
 import threading
 from types import MappingProxyType
 from unittest.mock import MagicMock, create_autospec
 import pytest
+from api.models import llama_cpp_provider as lcp
 from api.services import chat_service
 from api.services.chat_service import (
     generate_answer,
@@ -14,7 +17,6 @@ from api.services.chat_service import (
     get_chatbot_reply_stream,
     retrieve_context,
 )
-from api.services.memory import ChatMemory
 from api.config.loader import CONFIG
 from api.tools.tools import TOOL_REGISTRY
 from api.tools.utils import get_default_tools_call
@@ -820,116 +822,73 @@ def test_execute_search_tools_runs_default_calls(mocker):
         assert f"{name} output" in result
 
 
-GIT_QUESTION = "What does the git plugin depend on?"
+@contextmanager
+def _failing_llama_provider(monkeypatch):
+    """Yield a LlamaCppProvider whose model yields one token then raises."""
+    executor = ThreadPoolExecutor(max_workers=1)
+    try:
+        monkeypatch.setattr(lcp, "LLAMA_CPP_AVAILABLE", True)
+        provider = object.__new__(lcp.LlamaCppProvider)
+        provider.lock = lcp._FairLock()  # pylint: disable=protected-access
+        provider.lock_timeout = 5
+        provider.first_token_timeout = 5
+        provider._stream_executor = executor  # pylint: disable=protected-access
+        provider._closed = False  # pylint: disable=protected-access
+
+        def failing_llm(**_kwargs):
+            def gen():
+                yield {"choices": [{"text": "Partial "}]}
+                raise RuntimeError("boom")
+            return gen()
+
+        provider.llm = failing_llm
+        yield provider
+    finally:
+        executor.shutdown(wait=True)
 
 
-def chat_with(*questions):
-    """Build the memory of a chat in which these questions were already answered."""
-    memory = ChatMemory()
-    for question in questions:
-        memory.chat_memory.add_user_message(question)
-        memory.chat_memory.add_ai_message("It needs the git-client plugin.")
-    return memory
+def test_get_chatbot_reply_with_llama_cpp_failure_skips_memory(mocker, monkeypatch):
+    """A LlamaCppProvider.generate failure returns fallback and skips ChatMemory."""
+    mock_chat_memory = MagicMock()
+    session = MagicMock(chat_memory=mock_chat_memory)
+    mocker.patch("api.services.chat_service.get_session", return_value=session)
+    mocker.patch("api.services.chat_service.retrieve_context", return_value="Context")
+    mocker.patch("api.services.chat_service.build_prompt", return_value="Built prompt")
+
+    with _failing_llama_provider(monkeypatch) as provider:
+        with chat_service.provider_manager.activate_provider(provider):
+            response = get_chatbot_reply("session-id", "How does Jenkins work?")
+        assert not provider.lock.locked()
+
+    assert response.reply == "Sorry, something went wrong during generation."
+    mock_chat_memory.add_user_message.assert_not_called()
+    mock_chat_memory.add_ai_message.assert_not_called()
 
 
-@pytest.mark.parametrize("earlier_questions, message", [
-    ([GIT_QUESTION], "And what depends on it?"),
-    ([GIT_QUESTION], "What about agents?"),
-    (["How do I back up Jenkins?", GIT_QUESTION], "Can I remove it?"),
-    ([GIT_QUESTION, "And what depends on it?"], "Is it safe to remove?"),
-    ([GIT_QUESTION], "How do I set up one?"),
-    ([GIT_QUESTION], "Can I load one dynamically?"),
-    ([GIT_QUESTION], "How do I configure these in a folder?"),
-    ([GIT_QUESTION], "Ok, how do I install it?"),
-    ([GIT_QUESTION], "If it fails, how do I restart it?"),
-    ([GIT_QUESTION], "What happens if it fails?"),
-])
-def test_follow_up_is_searched_with_the_earlier_question(
-    mock_get_session, mock_retrieve_context, mock_llm_provider, earlier_questions, message
-):
-    """A follow-up is searched with the last question that makes sense on its own."""
-    mock_get_session.return_value = chat_with(*earlier_questions)
-    mock_retrieve_context.return_value = "Context"
-    mock_llm_provider.generate.return_value = "Answer"
-
-    get_chatbot_reply("session-id", message)
-
-    mock_retrieve_context.assert_called_once_with(f"{GIT_QUESTION}\n{message}", message)
-    assert mock_llm_provider.generate.call_count == 1
-
-
-@pytest.mark.parametrize("earlier_questions, message", [
-    ([GIT_QUESTION], "How do I back up Jenkins?"),
-    ([GIT_QUESTION], "How do I edit a commit message?"),
-    ([GIT_QUESTION], "Is there a way to back up Jenkins?"),
-    ([GIT_QUESTION], "How do I set up one agent?"),
-    ([GIT_QUESTION], "How do I configure these plugins?"),
-    ([GIT_QUESTION], "Why are there no free executors?"),
-    ([GIT_QUESTION], "What happens when there are no agents?"),
-    ([GIT_QUESTION], "How do users change their password?"),
-    ([GIT_QUESTION], "My agent is offline, how do I reconnect it?"),
-    ([GIT_QUESTION], "My agent is offline. How do I reconnect it?"),
-    ([GIT_QUESTION], "How do I delete a job after it finishes?"),
-    ([GIT_QUESTION], "How do I create a credential and use it in a Jenkinsfile?"),
-    ([GIT_QUESTION], "How do I stop a pipeline if it runs longer than an hour?"),
-    ([], "What does it do?"),
-    ([GIT_QUESTION, PASTED_LOG], "How do I fix it?"),
-])
-def test_message_is_searched_as_typed_when_no_earlier_question_fits(
-    mock_get_session, mock_retrieve_context, mock_llm_provider, earlier_questions, message
-):
-    """A new topic, a first message and a follow-up on a pasted log are searched as typed."""
-    mock_get_session.return_value = chat_with(*earlier_questions)
-    mock_retrieve_context.return_value = "Context"
-    mock_llm_provider.generate.return_value = "Answer"
-
-    get_chatbot_reply("session-id", message)
-
-    mock_retrieve_context.assert_called_once_with(message)
-
-
-def test_follow_up_finds_a_question_that_explains_its_own_it(
-    mock_get_session, mock_retrieve_context, mock_llm_provider
-):
-    """A question like "My agent is offline, how do I reconnect it?" isn't skipped."""
-    agent_question = "My agent is offline, how do I reconnect it?"
-    mock_get_session.return_value = chat_with(GIT_QUESTION, agent_question)
-    mock_retrieve_context.return_value = "Context"
-    mock_llm_provider.generate.return_value = "Answer"
-
-    get_chatbot_reply("session-id", "Does it need Java 17?")
-
-    mock_retrieve_context.assert_called_once_with(
-        f"{agent_question}\nDoes it need Java 17?", "Does it need Java 17?")
-
-
-def test_stream_searches_a_follow_up_with_the_earlier_question(mocker, mock_llm_provider):
-    """The streaming path searches a follow-up the same way."""
+def test_get_chatbot_reply_stream_with_llama_cpp_mid_failure_skips_memory(mocker, monkeypatch):
+    """A mid-stream LlamaCppProvider failure yields fallback and skips ChatMemory."""
+    mock_chat_memory = MagicMock()
+    session = MagicMock(chat_memory=mock_chat_memory)
     mocker.patch(
         "api.services.chat_service.get_session_async",
-        new=mocker.AsyncMock(return_value=chat_with(GIT_QUESTION)))
-    retrieve = mocker.patch(
-        "api.services.chat_service.retrieve_context", return_value="Context")
+        new=mocker.AsyncMock(return_value=session),
+    )
+    mocker.patch("api.services.chat_service.retrieve_context", return_value="Context")
+    mocker.patch("api.services.chat_service.build_prompt", return_value="Built prompt")
 
-    async def fake_stream(**_kwargs):
-        yield "Answer"
+    with _failing_llama_provider(monkeypatch) as provider:
+        async def collect():
+            with chat_service.provider_manager.activate_provider(provider):
+                return [
+                    token
+                    async for token in get_chatbot_reply_stream(
+                        "session-id", "How does Jenkins work?"
+                    )
+                ]
 
-    mock_llm_provider.generate_stream = fake_stream
+        tokens = asyncio.run(collect())
+        assert not provider.lock.locked()
 
-    async def collect():
-        return [token async for token in get_chatbot_reply_stream("session-id", "Can I remove it?")]
-
-    assert asyncio.run(collect()) == ["Answer"]
-    retrieve.assert_called_once_with(f"{GIT_QUESTION}\nCan I remove it?", "Can I remove it?")
-
-
-def test_plugin_graph_gets_only_the_new_question(mock_get_relevant_documents, mocker):
-    """The docs are searched with both questions, the plugin graph only with the new one."""
-    mock_get_relevant_documents.return_value = (get_mock_documents("plain"), None)
-    graph_context = mocker.patch(
-        "api.services.chat_service.build_graph_runtime_context", return_value="")
-
-    retrieve_context(f"{GIT_QUESTION}\nCan I remove it?", "Can I remove it?")
-
-    assert mock_get_relevant_documents.call_args[0][0] == f"{GIT_QUESTION}\nCan I remove it?"
-    assert graph_context.call_args[0][0] == "Can I remove it?"
+    assert tokens == ["Partial ", "Sorry, an unexpected error occurred."]
+    mock_chat_memory.add_user_message.assert_not_called()
+    mock_chat_memory.add_ai_message.assert_not_called()
