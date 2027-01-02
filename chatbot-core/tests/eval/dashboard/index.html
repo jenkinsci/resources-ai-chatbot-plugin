@@ -15,6 +15,8 @@
         <path d="M8 21v-5m6 5V9m6 12v-8m5 8V7" stroke="white" stroke-width="3" stroke-linecap="round"/>
       </svg>
       <strong>Jenkins AI Chatbot</strong>
+      <input id="baseline" type="file" accept=".html" hidden aria-label="Previous evaluation dashboard">
+      <button id="load" class="outline" title="Choose a previous evaluation-dashboard.html">Compare runs</button>
       <button id="details" class="outline">Run details</button>
     </div>
   </header>
@@ -22,7 +24,20 @@
     <noscript>Enable JavaScript to inspect this offline report.</noscript>
     <div class="heading"><h1>Evaluation dashboard</h1><strong id="gate"></strong></div>
     <div id="metadata"></div>
+    <p id="import-error" class="diagnostic" role="alert" hidden></p>
     <details id="notices" hidden><summary></summary></details>
+    <section id="comparison" aria-label="Run comparison" hidden>
+      <div class="bar">
+        <h2>Baseline → Current</h2>
+        <span id="source"></span>
+        <button id="remove" class="link">Remove baseline</button>
+      </div>
+      <div id="differences" class="diagnostic" hidden></div>
+      <div id="summary"></div>
+      <div id="highlights" aria-label="Metric changes"></div>
+      <small>Counts are per metric result and may overlap. Same inputs means the question, generated and expected answers, and retrieved passages all match.</small>
+      <small>Rates change in percentage points (pp). Only the current run determines the quality gate.</small>
+    </section>
     <section id="overview" aria-label="Metrics for the full run"></section>
 
     <section class="panel" aria-labelledby="case-title">
@@ -38,6 +53,14 @@
         <select id="status" aria-label="Filter by status">
           <option value="">All statuses</option>
           <option>Passed</option><option>Failed</option><option>Missing</option><option>Error</option>
+        </select>
+        <select id="change" aria-label="Filter by change" hidden>
+          <option value="">All changes</option>
+          <option>Newly failing</option><option>Recovered</option>
+          <option>Score decreased</option><option>Score increased</option><option>Unchanged score</option>
+          <option>Same answer, different score</option><option>Same inputs, different score</option>
+          <option>Missing</option><option>Error</option><option>Unmatched case</option>
+          <option>Changed reference</option><option>Changed threshold</option>
         </select>
         <button id="reset" class="link">Reset</button>
       </div>
