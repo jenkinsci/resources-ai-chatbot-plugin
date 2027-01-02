@@ -54,6 +54,8 @@ MAX_LOG_SEARCH_QUERY_CHARS = 500
 # The "Analyze Build Failure" action attaches its log excerpt under this name
 # (see frontend/src/components/Chatbot.tsx).
 BUILD_LOG_FILENAME = "jenkins-build.log"
+# The question used when the whole message is a pasted log.
+BUILD_LOG_QUESTION = "Analyze this Jenkins Build Failure."
 CODE_BLOCK_PLACEHOLDER_PATTERN = r"\[\[(?:CODE_BLOCK|CODE_SNIPPET)_(\d+)\]\]"
 SOURCE_TOP_K_CONFIG_KEYS = {
     "plugins": "top_k_plugins",
@@ -126,10 +128,12 @@ def get_chatbot_reply(
     context = _retrieve_context_for(user_input, files)
     logger.debug("Context retrieved: %s", _sanitize_log_payload(context))
 
-    # Process file context if files are provided
-    context = _process_file_context(context, files)
+    question, build_log, other_files = _split_build_log(user_input, files)
 
-    prompt = build_prompt(user_input, context, memory)
+    # Process file context if files are provided
+    context = _process_file_context(context, other_files)
+
+    prompt = build_prompt(question, context, memory, log_context=build_log)
 
     logger.debug("Generating answer with prompt: %s",
                  _sanitize_log_payload(prompt))
@@ -645,7 +649,8 @@ async def get_chatbot_reply_stream(
     context = await asyncio.to_thread(_retrieve_context_for, user_input)
     logger.debug("Context retrieved: %s", _sanitize_log_payload(context))
 
-    prompt = build_prompt(user_input, context, memory)
+    question, build_log, _ = _split_build_log(user_input)
+    prompt = build_prompt(question, context, memory, log_context=build_log)
     logger.debug(
         "Generating streaming answer with prompt: %s",
         _sanitize_log_payload(prompt)
@@ -715,18 +720,35 @@ def _retrieve_context_for(
     return retrieve_context(_build_retrieval_query(user_input, files))
 
 
-def _find_build_log(user_input: str, files: Optional[List[FileAttachment]]) -> str:
+def _split_build_log(
+        user_input: str,
+        files: Optional[List[FileAttachment]] = None
+) -> Tuple[str, str, List[FileAttachment]]:
     """
-    Get the build log of a message, or an empty string if it has none.
+    Separate a message into the question, its build log and the other files,
+    so that the log is put into the prompt only once.
 
     The log is pasted into the message, or attached as a file by the
-    "Analyze Build Failure" action.
-    """
-    if is_pasted_build_log(user_input):
-        return user_input
+    "Analyze Build Failure" action. A pasted log can have a question around it
+    that cannot be told apart reliably, so the whole message is kept as the log.
 
-    return next(
-        (file.content for file in files or [] if file.filename == BUILD_LOG_FILENAME), "")
+    Args:
+        user_input (str): The user's message.
+        files (Optional[List[FileAttachment]]): The attached files.
+
+    Returns:
+        Tuple[str, str, List[FileAttachment]]: The question, the build log (empty
+        if there is none) and the files without the build log.
+    """
+    files = files or []
+    if is_pasted_build_log(user_input):
+        return BUILD_LOG_QUESTION, user_input, files
+
+    log_file = next((file for file in files if file.filename == BUILD_LOG_FILENAME), None)
+    if log_file is None or not log_file.content.strip():
+        return user_input, "", files
+
+    return user_input, log_file.content, [file for file in files if file is not log_file]
 
 
 def _build_retrieval_query(
@@ -738,9 +760,9 @@ def _build_retrieval_query(
     into a short search query, because thousands of log lines retrieve
     unrelated documents. Any other message, or a log for which no query
     could be generated or the query is too long, is searched as typed.
-    The prompt still gets the user's full message and the attached files.
+    The prompt still gets the full log and the other attached files.
     """
-    build_log = _find_build_log(user_input, files)
+    _, build_log, _ = _split_build_log(user_input, files)
     if not build_log:
         return user_input
 
