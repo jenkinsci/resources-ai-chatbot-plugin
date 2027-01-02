@@ -119,6 +119,8 @@ jobs:
         run: chatbot-core/venv/bin/python chatbot-core/tests/eval/runners/verify_retrieval_cache.py
 
       - name: Fill retrieval_context
+        env:
+          GRAPH_PLUGIN_NAMES_PATH: ${{ github.workspace }}/chatbot-core/data/graph/plugin_names.json
         run: |
           chatbot-core/venv/bin/python \
             chatbot-core/tests/eval/runners/generate_responses.py \

@@ -85,7 +85,7 @@ def test_cache_name_matches_build_workflow():
     script = next(step["run"] for step in steps if step.get("id") == "cache-name")
 
     assert "get_retrieval_cache_run.py --print-artifact-name" in script
-    assert name.startswith("retrieval-vector-graph-json-v1-")
+    assert name.startswith("retrieval-vector-graph-json-v2-")
 
 
 def test_artifact_name_changes_with_snapshot(monkeypatch, tmp_path):

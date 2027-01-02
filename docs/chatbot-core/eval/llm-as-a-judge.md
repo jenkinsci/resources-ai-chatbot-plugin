@@ -104,12 +104,20 @@ preprocessing and chunking stages have produced the plugin lookup and chunks.
 
 ```bash
 python tests/eval/runners/prepare_graph_snapshot.py
-python -m rag.graph.build_graph_artifacts --update-center-path data/raw/update-center.actual.json
+python -m rag.graph.build_graph_artifacts --plugin-names-path data/graph/plugin_names.json --update-center-path data/raw/update-center.actual.json
 ```
 
-The cache includes the graph, plugin lookup, plugin chunks and pinned snapshot
+The snapshot preparation command also writes `data/graph/plugin_names.json` from
+the snapshot's plugin IDs and dependency targets. The evaluation graph builder
+uses this lookup with `--plugin-names-path data/graph/plugin_names.json`.
+The retrieval job selects it through `GRAPH_PLUGIN_NAMES_PATH`. Ordinary chat
+keeps using `data/raw/plugin_names.json`, which can include documented plugins
+that no longer appear in the Update Center.
+
+The cache includes the graph, both plugin lookups, plugin chunks and pinned snapshot
 alongside the vector indexes. Its manifest records their checksums. Verification
-after restore rejects missing or mixed graph files before response generation.
+after restore rejects missing or mixed graph files and checks that the graph
+lookup contains exactly the snapshot plugin IDs and dependency targets.
 Vector-only caches use a different artifact name and are not reused.
 
 Keep the existing 50 questions unchanged. Append graph questions with

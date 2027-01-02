@@ -2,10 +2,12 @@
 
 import hashlib
 import json
+from unittest.mock import Mock
 
 import networkx as nx
 import pytest
 from networkx.readwrite import json_graph
+from rag.graph import runtime_context
 
 from tests.eval.runners.verify_retrieval_cache import (
     GRAPH_CACHE_FILES,
@@ -35,6 +37,7 @@ def valid_graph_cache(tmp_path):
             "metadata": {"title": "Git", "data_source": "jenkins_plugins_documentation"},
         }],
         {"plugins": {"git": {"dependencies": [{"name": "git-client"}]}}},
+        ["git"],
     ]
     for name, content in zip(GRAPH_CACHE_FILES, contents):
         path = tmp_path / name
@@ -48,6 +51,38 @@ def valid_graph_cache(tmp_path):
 def test_complete_graph_cache_loads_through_runtime(graph_cache):
     """Accept a complete graph bundle with matching recorded inputs."""
     assert not find_graph_cache_errors(*graph_cache)
+
+
+def test_incomplete_lookup_is_rejected_even_with_matching_manifest(graph_cache):
+    """Checksums alone cannot certify a catalog from a different source."""
+    root, snapshot_sha256 = graph_cache
+    (root / GRAPH_CACHE_FILES[1]).write_text('["git"]', encoding="utf-8")
+    write_graph_manifest(root, snapshot_sha256)
+    assert find_graph_cache_errors(root, snapshot_sha256) == [
+        "graph: plugin lookup does not match the pinned snapshot"
+    ]
+
+
+def test_evaluation_lookup_override_leaves_default_and_explicit_paths_intact(
+    graph_cache, monkeypatch
+):
+    """The graph evaluation setting must not replace ordinary document lookup."""
+    root, _ = graph_cache
+    default = root / "data/raw/plugin_names.json"
+    graph_names = root / GRAPH_CACHE_FILES[1]
+    monkeypatch.setattr(runtime_context, "DEFAULT_PLUGIN_NAMES_PATH", default)
+    monkeypatch.delenv("GRAPH_PLUGIN_NAMES_PATH", raising=False)
+    paths = {"graph_path": root / GRAPH_CACHE_FILES[0],
+             "chunks_path": root / GRAPH_CACHE_FILES[2]}
+    ordinary = runtime_context.load_graph_runtime_context(Mock(), **paths)
+    assert "git-client" not in ordinary.plugin_lookup
+    monkeypatch.setenv("GRAPH_PLUGIN_NAMES_PATH", str(graph_names))
+    evaluation = runtime_context.load_graph_runtime_context(Mock(), **paths)
+    assert "git-client" in evaluation.plugin_lookup
+    explicit = runtime_context.load_graph_runtime_context(
+        Mock(), plugin_names_path=default, **paths
+    )
+    assert explicit is ordinary
 
 
 @pytest.mark.parametrize("name", GRAPH_CACHE_FILES)

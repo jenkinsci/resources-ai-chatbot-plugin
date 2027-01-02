@@ -25,7 +25,7 @@ def default_artifact_name() -> str:
         str: Stable retrieval cache artifact name.
     """
     snapshot_sha256 = json.loads(SNAPSHOT_SPEC_PATH.read_text(encoding="utf-8"))["sha256"]
-    return f"retrieval-vector-graph-json-v1-{snapshot_sha256[:12]}"
+    return f"retrieval-vector-graph-json-v2-{snapshot_sha256[:12]}"
 
 
 def github_api_get(path: str, token: str) -> dict[str, Any]:

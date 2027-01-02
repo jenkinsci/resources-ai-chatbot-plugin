@@ -13,9 +13,10 @@ CORE_ROOT = Path(__file__).resolve().parents[3]
 SOURCES = ("docs", "plugins", "discourse")
 GRAPH_CACHE_FILES = (
     "data/graph/plugin_graph.json",
-    "data/raw/plugin_names.json",
+    "data/graph/plugin_names.json",
     "data/processed/chunks_plugin_docs.json",
     "data/raw/update-center.actual.json",
+    "data/raw/plugin_names.json",
 )
 MANIFEST_PATH = "data/embeddings/retrieval-cache-manifest.json"
 
@@ -59,7 +60,7 @@ def find_cache_errors() -> list[str]:
 def write_graph_manifest(core_root: Path, snapshot_sha256: str) -> None:
     """Record the exact graph inputs and artifact shipped in one cache bundle."""
     manifest = {
-        "format": "vector-graph-json-v1",
+        "format": "vector-graph-json-v2",
         "update_center_sha256": snapshot_sha256,
         "source_sha": os.environ.get("GITHUB_SHA", ""),
         "run_id": os.environ.get("GITHUB_RUN_ID", ""),
@@ -73,13 +74,28 @@ def write_graph_manifest(core_root: Path, snapshot_sha256: str) -> None:
     path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 
 
+def find_graph_lookup_errors(core_root: Path) -> list[str]:
+    """Verify lookup content independently of the bundle's recorded hashes."""
+    try:
+        snapshot = json.loads((core_root / GRAPH_CACHE_FILES[3]).read_text(encoding="utf-8"))
+        names = json.loads((core_root / GRAPH_CACHE_FILES[1]).read_text(encoding="utf-8"))
+        expected_names = import_module(
+            "tests.eval.runners.prepare_graph_snapshot"
+        ).snapshot_plugin_ids(snapshot)
+        if names != expected_names:
+            return ["graph: plugin lookup does not match the pinned snapshot"]
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        return [f"graph: plugin lookup could not be verified: {error}"]
+    return []
+
+
 def find_graph_cache_errors(core_root: Path, snapshot_sha256: str) -> list[str]:
     """Reject incomplete or mixed graph bundles before semantic fallback can hide them."""
     try:
         manifest = json.loads((core_root / MANIFEST_PATH).read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:
         return [f"graph: cache manifest could not be loaded: {error}"]
-    if not isinstance(manifest, dict) or manifest.get("format") != "vector-graph-json-v1":
+    if not isinstance(manifest, dict) or manifest.get("format") != "vector-graph-json-v2":
         return ["graph: cache manifest format is incompatible"]
     if manifest.get("update_center_sha256") != snapshot_sha256:
         return ["graph: cache uses a different Update Center snapshot"]
@@ -98,6 +114,8 @@ def find_graph_cache_errors(core_root: Path, snapshot_sha256: str) -> list[str]:
             errors.append(f"graph: {name} does not match the cache manifest")
         if name.endswith("update-center.actual.json") and actual != snapshot_sha256:
             errors.append("graph: cached Update Center data differs from the pinned snapshot")
+    if not errors:
+        errors.extend(find_graph_lookup_errors(core_root))
     if errors:
         return errors
     runtime = import_module("rag.graph.runtime_context")

@@ -81,6 +81,7 @@ jobs:
           set -euo pipefail
           venv/bin/python tests/eval/runners/prepare_graph_snapshot.py
           venv/bin/python -m rag.graph.build_graph_artifacts \
+            --plugin-names-path data/graph/plugin_names.json \
             --update-center-path data/raw/update-center.actual.json
 
       - name: Verify retrieval artifacts and write cache manifest

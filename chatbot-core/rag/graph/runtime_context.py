@@ -1,6 +1,7 @@
 """Runtime helpers for optional GraphRAG context retrieval."""
 
 from dataclasses import dataclass
+import os
 from pathlib import Path
 
 import networkx as nx
@@ -67,7 +68,7 @@ def build_graph_context_cache_key(
 def load_graph_runtime_context(
     logger,
     graph_path: Path = DEFAULT_PLUGIN_GRAPH_PATH,
-    plugin_names_path: Path = DEFAULT_PLUGIN_NAMES_PATH,
+    plugin_names_path: Path | None = None,
     chunks_path: Path = DEFAULT_PLUGIN_CHUNKS_PATH,
 ) -> GraphRuntimeContext | None:
     """
@@ -76,12 +77,16 @@ def load_graph_runtime_context(
     Args:
         logger (logging.Logger): Logger for fallback details.
         graph_path (Path): Path to plugin graph artifact.
-        plugin_names_path (Path): Path to plugin names artifact.
+        plugin_names_path (Path | None): Explicit lookup, or evaluation override when set.
         chunks_path (Path): Path to processed plugin chunks artifact.
 
     Returns:
         GraphRuntimeContext | None: Loaded context when artifacts are available.
     """
+    if plugin_names_path is None:
+        plugin_names_path = Path(
+            os.environ.get("GRAPH_PLUGIN_NAMES_PATH", DEFAULT_PLUGIN_NAMES_PATH)
+        )
     cache_key = build_graph_context_cache_key(
         graph_path,
         plugin_names_path,
