@@ -10,6 +10,7 @@ Handles extraction of text content from various file types including:
 import base64
 import codecs
 import mimetypes
+import re
 from typing import Tuple, Optional
 from pathlib import Path
 
@@ -448,6 +449,18 @@ def process_uploaded_file(content: bytes, filename: str) -> dict:
     raise FileProcessingError(f"Unknown file type for '{filename}'")
 
 
+_UPLOADED_TAG_RE = re.compile(r"<(/?uploaded_(?:file|image)\b)", re.IGNORECASE)
+
+
+def _neutralize_boundary_tags(content: str) -> str:
+    """Escape <uploaded_file> and <uploaded_image> tags in untrusted content.
+
+    Preserves all other XML, HTML, Markdown, and code content verbatim while
+    preventing uploaded text from closing or forging prompt boundary wrappers.
+    """
+    return _UPLOADED_TAG_RE.sub(r"&lt;\1", content)
+
+
 def format_file_context(processed_files: list) -> str:
     """
     Formats processed files into context string for the LLM.
@@ -474,9 +487,10 @@ def format_file_context(processed_files: list) -> str:
         if file_type == "text":
             # Use XML-style tags as robust separators to avoid conflicts
             # with markdown content that may contain triple backticks
+            safe_content = _neutralize_boundary_tags(content)
             context_parts.append(
                 f"<uploaded_file name=\"{filename}\">\n"
-                f"{content}\n"
+                f"{safe_content}\n"
                 f"</uploaded_file>"
             )
         elif file_type == "image":
