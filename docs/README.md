@@ -108,7 +108,7 @@ From the repository root, use a POSIX shell with Make, Python 3.12 or 3.13, Node
 See the [setup guide](setup/README.md#what-does-setup-backend-do) if you already have a virtual environment.
 
 ```bash
-make run-test
+PYTEST_VERSION=1 make run-test
 ```
 
 This runs the following targets in order. You can also run either one on its own.
@@ -116,11 +116,12 @@ This runs the following targets in order. You can also run either one on its own
 | Target | What it runs |
 | --- | --- |
 | `make run-frontend-tests` | Installs frontend dependencies with `npm install` and runs Jest with coverage. |
-| `make run-backend-tests` | Sets up the backend if needed, then runs unit tests followed by integration tests. |
+| `PYTEST_VERSION=1 make run-backend-tests` | Sets up the backend if needed, then runs unit tests followed by integration tests. |
 
 To select the interpreter and CPU dependencies on first setup, use
-`make run-backend-tests PYTHON=python3.12 IS_CPU_REQ=1`.
-The testing configuration skips local chat inference. The first run may need network access
+`PYTEST_VERSION=1 make run-backend-tests PYTHON=python3.12 IS_CPU_REQ=1`.
+Setting `PYTEST_VERSION=1` selects `config-testing.yml` before the backend is imported,
+so the local chat model stays unloaded. The first run may need network access
 to cache the `all-MiniLM-L6-v2` embedding model from Hugging Face.
 [Evaluation runs](chatbot-core/eval/llm-as-a-judge.md) are separate.
 
@@ -135,12 +136,12 @@ Provider tests that mock the native bindings require the optional `llama-cpp-pyt
 cd chatbot-core
 . venv/bin/activate
 export PYTHONPATH="$PWD"
-pytest -rs tests/unit
-pytest -rs tests/integration
+PYTEST_VERSION=1 pytest -rs tests/unit
+PYTEST_VERSION=1 pytest -rs tests/integration
 ```
 
 To include the [evaluation runner tests](chatbot-core/eval/llm-as-a-judge.md#plugin-specific-retrieval)
-in the same run, use `pytest -rs tests` from `chatbot-core/` instead of the two
+in the same run, use `PYTEST_VERSION=1 pytest -rs tests` from `chatbot-core/` instead of the two
 individual pytest commands. This does not run a live evaluation.
 
 ### Lint the backend
