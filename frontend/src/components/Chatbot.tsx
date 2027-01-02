@@ -51,7 +51,7 @@ import {
   ANALYZE_BUILD_INPUT_PREFIX,
   ANALYZE_BUILD_MESSAGE,
   buildDisplayedMessage,
-  getConsoleLogContext,
+  fetchBuildLog,
   removeLogContext,
 } from "../utils/buildFailureAnalysis";
 
@@ -747,7 +747,7 @@ export const Chatbot = () => {
 
     setIsOpen(true);
 
-    const logs = getConsoleLogContext();
+    const logs = await fetchBuildLog();
 
     if (logs) {
       const preview = await fetchLogPreview(logs);
