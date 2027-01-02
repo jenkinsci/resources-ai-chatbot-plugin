@@ -2,14 +2,14 @@
 
 The vector store module is responsible for building, saving, and loading a **FAISS index** along with associated metadata for later retrieval. All logic related to persistent vector storage lives in: `chatbot-core/rag/vectorstore/`
 
-This phase follows the **embedding** step and precedes the **retrieval** phase. It stores the document embeddings in a FAISS **IVF (Inverted File) index** to allow fast approximate nearest-neighbor search. Indeed, it trades off some accuracy for faster retrieval.
+This phase follows the **embedding** step and precedes the **retrieval** phase. It stores the document embeddings in a FAISS **IVF (Inverted File) index** to allow fast approximate nearest-neighbor search. Such an index can trade off some accuracy for faster retrieval, but we don't use that: a search looks at all clusters (see `nprobe` below).
 
 ## Index Type
 
 - **FAISS Index**: `IndexIVFFlat` with `L2` distance
 - **Number of clusters (`nlist`)**
 - **Number of clusters to probe during search (`nprobe`)** 
-These are tunable hyperparameters. For the number of clusters faiss offers a guideline that can be found [here](https://github.com/facebookresearch/faiss/wiki/Guidelines-to-choose-an-index). Given our use case the ideal would be to stay between 4 x sqrt(#vectors) and 16 x sqrt(#vectors).`nprobe` should be instead tuned.
+These are tunable hyperparameters. For the number of clusters faiss offers a guideline that can be found [here](https://github.com/facebookresearch/faiss/wiki/Guidelines-to-choose-an-index). Given our use case the ideal would be to stay between 4 x sqrt(#vectors) and 16 x sqrt(#vectors).`nprobe` is set to `nlist` when an index is loaded. With the saved value (20 of 256 clusters), many of the closest chunks were missed, and searching all of them takes only about 3 ms longer per question.
 
 ## Script: `store_embeddings.py`
 
