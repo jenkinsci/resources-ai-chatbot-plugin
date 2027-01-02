@@ -54,6 +54,27 @@ def test_wrapper_error_is_fallback_anchor_but_can_be_context():
     )
 
 
+def test_plain_jenkins_error_is_kept_when_a_long_stack_trace_follows():
+    """An "ERROR:" line from Jenkins is the anchor without a stronger marker."""
+    log = "\n".join(
+        ["Started by timer", "Parsing POMs", "ERROR: Failed to parse POMs"]
+        + ["\tat hudson.maven.MavenModuleSetBuild.run"] * 30
+        + ["Finished: FAILURE"]
+    )
+
+    result = extract_relevant_log_lines(log)
+
+    assert "3: ERROR: Failed to parse POMs" in result
+    assert result.endswith("34: Finished: FAILURE")
+
+
+def test_plain_jenkins_error_does_not_replace_a_meaningful_error():
+    """Logs with a stronger marker keep the same anchors as before."""
+    log = "\n".join(["ERROR: Could not set variables", "build", "[ERROR] failed", "end"])
+
+    assert extract_error_context(log, context_lines=0, context_after=0) == "3: [ERROR] failed"
+
+
 def test_keeps_failure_footer_after_meaningful_error():
     """Include Jenkins wrapper failure lines after a meaningful error section."""
     log = "\n".join(
@@ -125,6 +146,13 @@ def test_is_pasted_build_log_detects_failure_footer_only():
 def test_is_pasted_build_log_ignores_one_line_question():
     """A short question that mentions BUILD FAILURE is not a log."""
     assert not is_pasted_build_log("What does BUILD FAILURE mean in Maven?")
+
+
+def test_is_pasted_build_log_ignores_a_script_that_prints_an_error():
+    """A pasted pipeline script with an "ERROR:" message is not a log."""
+    script = "\n".join(["Why does this fail?", "steps {", "  echo 'ERROR: no tag'", "}"])
+
+    assert not is_pasted_build_log(script)
 
 
 def test_is_pasted_build_log_ignores_text_without_markers():

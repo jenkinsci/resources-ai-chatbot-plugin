@@ -1,5 +1,8 @@
 import { useEffect, useState } from "react";
 import type { BuildContext } from "../model/BuildContext";
+import { getBuildUrl } from "./buildFailureAnalysis";
+
+const CONSOLE_FINISHED_EVENT = "jenkins:consoleFinished";
 
 interface BuildStatusResponse {
   result: string | null;
@@ -7,10 +10,8 @@ interface BuildStatusResponse {
   fullDisplayName?: string;
 }
 
-const buildStatusUrl = (): string => {
-  const buildPath = window.location.pathname.replace(/\/console\/?$/, "");
-  return `${window.location.origin}${buildPath}/api/json?tree=result,number,fullDisplayName`;
-};
+const buildStatusUrl = (): string =>
+  `${getBuildUrl()}/api/json?tree=result,number,fullDisplayName`;
 
 /**
  * Shows the log-analysis toast for a failed Jenkins build console.
@@ -21,7 +22,12 @@ export const useContextObserver = (isChatOpen: boolean) => {
   const [showToast, setShowToast] = useState(false);
 
   useEffect(() => {
+    if (!window.location.pathname.includes("/console")) {
+      return;
+    }
+
     let cancelled = false;
+    let failureFound = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
 
     const clearTimer = () => {
@@ -34,12 +40,6 @@ export const useContextObserver = (isChatOpen: boolean) => {
     const loadBuildStatus = async () => {
       setShowToast(false);
 
-      if (!window.location.pathname.includes("/console")) {
-        setBuildFailed(false);
-        setBuildContext(null);
-        return;
-      }
-
       try {
         const response = await fetch(buildStatusUrl(), {
           credentials: "same-origin",
@@ -50,9 +50,10 @@ export const useContextObserver = (isChatOpen: boolean) => {
 
         const status = (await response.json()) as BuildStatusResponse;
         const failed = status.result === "FAILURE";
-        if (cancelled) {
+        if (cancelled || failureFound) {
           return;
         }
+        failureFound = failed;
         setBuildFailed(failed);
         setBuildContext({
           buildNumber: status.number ?? null,
@@ -71,10 +72,18 @@ export const useContextObserver = (isChatOpen: boolean) => {
       }
     };
 
+    const handleConsoleFinished = () => {
+      if (!failureFound) {
+        loadBuildStatus();
+      }
+    };
+
     loadBuildStatus();
+    window.addEventListener(CONSOLE_FINISHED_EVENT, handleConsoleFinished);
 
     return () => {
       cancelled = true;
+      window.removeEventListener(CONSOLE_FINISHED_EVENT, handleConsoleFinished);
       clearTimer();
     };
   }, [isChatOpen]);
