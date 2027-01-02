@@ -78,9 +78,9 @@ class LiteLLMProvider(LLMProvider):
             if not choices:
                 continue
 
-            # The terminal chunk usually carries the finish_reason with no
-            # content, so read it before the content check.
-            finish_reason = getattr(choices[0], "finish_reason", None) or finish_reason
+            # The terminal chunk carries the finish_reason (with an empty
+            # delta); keep the latest so it survives into the check below.
+            finish_reason = getattr(choices[0], "finish_reason", None)
 
             delta = getattr(choices[0], "delta", None)
             content = getattr(delta, "content", None)
