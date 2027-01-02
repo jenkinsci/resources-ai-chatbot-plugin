@@ -638,5 +638,396 @@
       "category": "jenkins_core",
       "source_doc": "chatbot-core/data/processed/chunks_docs.json"
     }
+  },
+  {
+    "input": "Does git require git-client?",
+    "expected_output": "Yes. The Git plugin (`git`) directly requires the Git client plugin (`git-client`).",
+    "context": [
+      "git DEPENDS_ON git-client.\nSource Chunk ID: update-center:git"
+    ],
+    "additional_metadata": {
+      "id": "q-051",
+      "category": "graphrag",
+      "source_doc": "chatbot-core/data/graph/triples.jsonl"
+    }
+  },
+  {
+    "input": "What does workflow-cps optionally depend on?",
+    "expected_output": "The Pipeline: Groovy plugin (`workflow-cps`) lists `support-core` as an optional dependency.",
+    "context": [
+      "workflow-cps OPTIONAL_DEPENDS_ON support-core.\nSource Chunk ID: update-center:workflow-cps"
+    ],
+    "additional_metadata": {
+      "id": "q-052",
+      "category": "graphrag",
+      "source_doc": "chatbot-core/data/graph/triples.jsonl"
+    }
+  },
+  {
+    "input": "Which plugins directly require pipeline-maven-api?",
+    "expected_output": "Both `pipeline-maven` and `pipeline-maven-database` directly require `pipeline-maven-api`.",
+    "context": [
+      "pipeline-maven DEPENDS_ON pipeline-maven-api.\nSource Chunk ID: update-center:pipeline-maven",
+      "pipeline-maven-database DEPENDS_ON pipeline-maven-api.\nSource Chunk ID: update-center:pipeline-maven-database"
+    ],
+    "additional_metadata": {
+      "id": "q-053",
+      "category": "graphrag",
+      "source_doc": "chatbot-core/data/graph/triples.jsonl"
+    }
+  },
+  {
+    "input": "Which plugins does pipeline-stage-view directly require?",
+    "expected_output": "`pipeline-stage-view` requires `pipeline-rest-api`, `workflow-api` and `workflow-job`.",
+    "context": [
+      "pipeline-stage-view DEPENDS_ON pipeline-rest-api.\nSource Chunk ID: update-center:pipeline-stage-view",
+      "pipeline-stage-view DEPENDS_ON workflow-api.\nSource Chunk ID: update-center:pipeline-stage-view",
+      "pipeline-stage-view DEPENDS_ON workflow-job.\nSource Chunk ID: update-center:pipeline-stage-view"
+    ],
+    "additional_metadata": {
+      "id": "q-054",
+      "category": "graphrag",
+      "source_doc": "chatbot-core/data/graph/triples.jsonl"
+    }
+  },
+  {
+    "input": "Does git depend on credentials-binding for every installation?",
+    "expected_output": "No. The `git` plugin lists `credentials-binding` as an optional dependency.",
+    "context": [
+      "git OPTIONAL_DEPENDS_ON credentials-binding.\nSource Chunk ID: update-center:git"
+    ],
+    "additional_metadata": {
+      "id": "q-055",
+      "category": "graphrag",
+      "source_doc": "chatbot-core/data/graph/triples.jsonl"
+    }
+  },
+  {
+    "input": "Which plugins optionally depend on git-client?",
+    "expected_output": "`gerrit-trigger`, `google-source-plugin` and `ssh-agent` list `git-client` as an optional dependency.",
+    "context": [
+      "gerrit-trigger OPTIONAL_DEPENDS_ON git-client.\nSource Chunk ID: update-center:gerrit-trigger",
+      "google-source-plugin OPTIONAL_DEPENDS_ON git-client.\nSource Chunk ID: update-center:google-source-plugin",
+      "ssh-agent OPTIONAL_DEPENDS_ON git-client.\nSource Chunk ID: update-center:ssh-agent"
+    ],
+    "additional_metadata": {
+      "id": "q-056",
+      "category": "graphrag",
+      "source_doc": "chatbot-core/data/graph/triples.jsonl"
+    }
+  },
+  {
+    "input": "Which plugins optionally depend on htmlpublisher?",
+    "expected_output": "`declarative-pipeline-migration-assistant` and `pipeline-maven` list `htmlpublisher` as optional.",
+    "context": [
+      "declarative-pipeline-migration-assistant OPTIONAL_DEPENDS_ON htmlpublisher.\nSource Chunk ID: update-center:declarative-pipeline-migration-assistant",
+      "pipeline-maven OPTIONAL_DEPENDS_ON htmlpublisher.\nSource Chunk ID: update-center:pipeline-maven"
+    ],
+    "additional_metadata": {
+      "id": "q-057",
+      "category": "graphrag",
+      "source_doc": "chatbot-core/data/graph/triples.jsonl"
+    }
+  },
+  {
+    "input": "Does docker-workflow require docker-commons to be installed?",
+    "expected_output": "Yes. `docker-workflow` declares `docker-commons` as a required dependency.",
+    "context": [
+      "docker-workflow DEPENDS_ON docker-commons.\nSource Chunk ID: update-center:docker-workflow"
+    ],
+    "additional_metadata": {
+      "id": "q-058",
+      "category": "graphrag",
+      "source_doc": "chatbot-core/data/graph/triples.jsonl"
+    }
+  },
+  {
+    "input": "Which plugins directly require kubernetes-credentials?",
+    "expected_output": "`kubernetes`, `kubernetes-cli` and `remoting-kafka` directly require `kubernetes-credentials`.",
+    "context": [
+      "kubernetes DEPENDS_ON kubernetes-credentials.\nSource Chunk ID: update-center:kubernetes",
+      "kubernetes-cli DEPENDS_ON kubernetes-credentials.\nSource Chunk ID: update-center:kubernetes-cli",
+      "remoting-kafka DEPENDS_ON kubernetes-credentials.\nSource Chunk ID: update-center:remoting-kafka"
+    ],
+    "additional_metadata": {
+      "id": "q-059",
+      "category": "graphrag",
+      "source_doc": "chatbot-core/data/graph/triples.jsonl"
+    }
+  },
+  {
+    "input": "What does ldap require directly and indirectly within two hops?",
+    "expected_output": "`ldap` requires `mailer` directly. Through `mailer`, it also depends on `jakarta-mail-api`, `instance-identity` and `display-url-api`.",
+    "context": [
+      "ldap DEPENDS_ON mailer.\nSource Chunk ID: update-center:ldap",
+      "mailer DEPENDS_ON jakarta-mail-api.\nSource Chunk ID: update-center:mailer",
+      "mailer DEPENDS_ON instance-identity.\nSource Chunk ID: update-center:mailer",
+      "mailer DEPENDS_ON display-url-api.\nSource Chunk ID: update-center:mailer"
+    ],
+    "additional_metadata": {
+      "id": "q-060",
+      "category": "graphrag",
+      "source_doc": "chatbot-core/data/graph/triples.jsonl"
+    }
+  },
+  {
+    "input": "Which Jenkins plugins require auth-commons as a direct dependency?",
+    "expected_output": "`azure-ad`, `matrix-auth` and `role-strategy` declare `auth-commons` as a required dependency.",
+    "context": [
+      "azure-ad DEPENDS_ON auth-commons.\nSource Chunk ID: update-center:azure-ad",
+      "matrix-auth DEPENDS_ON auth-commons.\nSource Chunk ID: update-center:matrix-auth",
+      "role-strategy DEPENDS_ON auth-commons.\nSource Chunk ID: update-center:role-strategy"
+    ],
+    "additional_metadata": {
+      "id": "q-061",
+      "category": "graphrag",
+      "source_doc": "chatbot-core/data/graph/triples.jsonl"
+    }
+  },
+  {
+    "input": "Does slack depend on matrix-project, and is that dependency mandatory?",
+    "expected_output": "The `slack` plugin lists `matrix-project` as an optional dependency. It is not mandatory.",
+    "context": [
+      "slack OPTIONAL_DEPENDS_ON matrix-project.\nSource Chunk ID: update-center:slack"
+    ],
+    "additional_metadata": {
+      "id": "q-062",
+      "category": "graphrag",
+      "source_doc": "chatbot-core/data/graph/triples.jsonl"
+    }
+  },
+  {
+    "input": "What other plugins does ws-cleanup require?",
+    "expected_output": "`ws-cleanup` requires `matrix-project`, `resource-disposer` and `structs`.",
+    "context": [
+      "ws-cleanup DEPENDS_ON matrix-project.\nSource Chunk ID: update-center:ws-cleanup",
+      "ws-cleanup DEPENDS_ON resource-disposer.\nSource Chunk ID: update-center:ws-cleanup",
+      "ws-cleanup DEPENDS_ON structs.\nSource Chunk ID: update-center:ws-cleanup"
+    ],
+    "additional_metadata": {
+      "id": "q-063",
+      "category": "graphrag",
+      "source_doc": "chatbot-core/data/graph/triples.jsonl"
+    }
+  },
+  {
+    "input": "Does github-branch-source directly depend on github-api?",
+    "expected_output": "Yes. `github-api` is a direct, required dependency of `github-branch-source`.",
+    "context": [
+      "github-branch-source DEPENDS_ON github-api.\nSource Chunk ID: update-center:github-branch-source"
+    ],
+    "additional_metadata": {
+      "id": "q-064",
+      "category": "graphrag",
+      "source_doc": "chatbot-core/data/graph/triples.jsonl"
+    }
+  },
+  {
+    "input": "What does htmlpublisher depend on, and which dependencies can I leave out?",
+    "expected_output": "`htmlpublisher` requires `commons-lang3-api` and `workflow-step-api`. Its `matrix-project` dependency is optional.",
+    "context": [
+      "htmlpublisher DEPENDS_ON commons-lang3-api.\nSource Chunk ID: update-center:htmlpublisher",
+      "htmlpublisher DEPENDS_ON workflow-step-api.\nSource Chunk ID: update-center:htmlpublisher",
+      "htmlpublisher OPTIONAL_DEPENDS_ON matrix-project.\nSource Chunk ID: update-center:htmlpublisher"
+    ],
+    "additional_metadata": {
+      "id": "q-065",
+      "category": "graphrag",
+      "source_doc": "chatbot-core/data/graph/triples.jsonl"
+    }
+  },
+  {
+    "input": "Which Jenkins plugins optionally depend on durable-task?",
+    "expected_output": "`audit-trail` and `docker-slaves` both list `durable-task` as an optional dependency.",
+    "context": [
+      "audit-trail OPTIONAL_DEPENDS_ON durable-task.\nSource Chunk ID: update-center:audit-trail",
+      "docker-slaves OPTIONAL_DEPENDS_ON durable-task.\nSource Chunk ID: update-center:docker-slaves"
+    ],
+    "additional_metadata": {
+      "id": "q-066",
+      "category": "graphrag",
+      "source_doc": "chatbot-core/data/graph/triples.jsonl"
+    }
+  },
+  {
+    "input": "Which plugins does kubernetes optionally depend on?",
+    "expected_output": "The optional dependencies of `kubernetes` are `workflow-cps`, `workflow-durable-task-step` and `pipeline-model-extensions`.",
+    "context": [
+      "kubernetes OPTIONAL_DEPENDS_ON workflow-cps.\nSource Chunk ID: update-center:kubernetes",
+      "kubernetes OPTIONAL_DEPENDS_ON workflow-durable-task-step.\nSource Chunk ID: update-center:kubernetes",
+      "kubernetes OPTIONAL_DEPENDS_ON pipeline-model-extensions.\nSource Chunk ID: update-center:kubernetes"
+    ],
+    "additional_metadata": {
+      "id": "q-067",
+      "category": "graphrag",
+      "source_doc": "chatbot-core/data/graph/triples.jsonl"
+    }
+  },
+  {
+    "input": "Does workflow-durable-task-step require durable-task?",
+    "expected_output": "Yes. `workflow-durable-task-step` directly requires `durable-task`.",
+    "context": [
+      "workflow-durable-task-step DEPENDS_ON durable-task.\nSource Chunk ID: update-center:workflow-durable-task-step"
+    ],
+    "additional_metadata": {
+      "id": "q-068",
+      "category": "graphrag",
+      "source_doc": "chatbot-core/data/graph/triples.jsonl"
+    }
+  },
+  {
+    "input": "Which plugins require gradle directly?",
+    "expected_output": "`artifactory` and `fortify` both require the `gradle` plugin directly.",
+    "context": [
+      "artifactory DEPENDS_ON gradle.\nSource Chunk ID: update-center:artifactory",
+      "fortify DEPENDS_ON gradle.\nSource Chunk ID: update-center:fortify"
+    ],
+    "additional_metadata": {
+      "id": "q-069",
+      "category": "graphrag",
+      "source_doc": "chatbot-core/data/graph/triples.jsonl"
+    }
+  },
+  {
+    "input": "Which plugins does artifact-explorer depend on directly and indirectly within two hops?",
+    "expected_output": "`artifact-explorer` directly requires `markdown-formatter`, which in turn requires `json-api`. This makes `json-api` an indirect dependency.",
+    "context": [
+      "artifact-explorer DEPENDS_ON markdown-formatter.\nSource Chunk ID: update-center:artifact-explorer",
+      "markdown-formatter DEPENDS_ON json-api.\nSource Chunk ID: update-center:markdown-formatter"
+    ],
+    "additional_metadata": {
+      "id": "q-070",
+      "category": "graphrag",
+      "source_doc": "chatbot-core/data/graph/triples.jsonl"
+    }
+  },
+  {
+    "input": "Does credentials-binding require plain-credentials?",
+    "expected_output": "Yes. `plain-credentials` is a required dependency of `credentials-binding`.",
+    "context": [
+      "credentials-binding DEPENDS_ON plain-credentials.\nSource Chunk ID: update-center:credentials-binding"
+    ],
+    "additional_metadata": {
+      "id": "q-071",
+      "category": "graphrag",
+      "source_doc": "chatbot-core/data/graph/triples.jsonl"
+    }
+  },
+  {
+    "input": "What does the gradle plugin optionally depend on?",
+    "expected_output": "`gradle` lists `maven-plugin` and `git` as optional dependencies.",
+    "context": [
+      "gradle OPTIONAL_DEPENDS_ON maven-plugin.\nSource Chunk ID: update-center:gradle",
+      "gradle OPTIONAL_DEPENDS_ON git.\nSource Chunk ID: update-center:gradle"
+    ],
+    "additional_metadata": {
+      "id": "q-072",
+      "category": "graphrag",
+      "source_doc": "chatbot-core/data/graph/triples.jsonl"
+    }
+  },
+  {
+    "input": "Which plugins directly require pipeline-stage-tags-metadata?",
+    "expected_output": "`blueocean-pipeline-api-impl` and `pipeline-model-definition` directly require `pipeline-stage-tags-metadata`.",
+    "context": [
+      "blueocean-pipeline-api-impl DEPENDS_ON pipeline-stage-tags-metadata.\nSource Chunk ID: update-center:blueocean-pipeline-api-impl",
+      "pipeline-model-definition DEPENDS_ON pipeline-stage-tags-metadata.\nSource Chunk ID: update-center:pipeline-model-definition"
+    ],
+    "additional_metadata": {
+      "id": "q-073",
+      "category": "graphrag",
+      "source_doc": "chatbot-core/data/graph/triples.jsonl"
+    }
+  },
+  {
+    "input": "Does ssh-credentials optionally depend on trilead-api?",
+    "expected_output": "Yes. `ssh-credentials` declares `trilead-api` as an optional dependency.",
+    "context": [
+      "ssh-credentials OPTIONAL_DEPENDS_ON trilead-api.\nSource Chunk ID: update-center:ssh-credentials"
+    ],
+    "additional_metadata": {
+      "id": "q-074",
+      "category": "graphrag",
+      "source_doc": "chatbot-core/data/graph/triples.jsonl"
+    }
+  },
+  {
+    "input": "Which plugins does git-parameter depend on, and which ones are mandatory?",
+    "expected_output": "`git-parameter` requires `commons-lang3-api`, `jquery3-api`, `workflow-support` and `git`. It also lists `rebuild` as optional.",
+    "context": [
+      "git-parameter DEPENDS_ON commons-lang3-api.\nSource Chunk ID: update-center:git-parameter",
+      "git-parameter DEPENDS_ON jquery3-api.\nSource Chunk ID: update-center:git-parameter",
+      "git-parameter DEPENDS_ON workflow-support.\nSource Chunk ID: update-center:git-parameter",
+      "git-parameter DEPENDS_ON git.\nSource Chunk ID: update-center:git-parameter",
+      "git-parameter OPTIONAL_DEPENDS_ON rebuild.\nSource Chunk ID: update-center:git-parameter"
+    ],
+    "additional_metadata": {
+      "id": "q-075",
+      "category": "graphrag",
+      "source_doc": "chatbot-core/data/graph/triples.jsonl"
+    }
+  },
+  {
+    "input": "Does job-dsl directly require script-security?",
+    "expected_output": "Yes. `job-dsl` requires `script-security`.",
+    "context": [
+      "job-dsl DEPENDS_ON script-security.\nSource Chunk ID: update-center:job-dsl"
+    ],
+    "additional_metadata": {
+      "id": "q-076",
+      "category": "graphrag",
+      "source_doc": "chatbot-core/data/graph/triples.jsonl"
+    }
+  },
+  {
+    "input": "Which plugins optionally depend on docker-commons?",
+    "expected_output": "`kubernetes-credentials` and `kubernetes-credentials-provider` list `docker-commons` as optional.",
+    "context": [
+      "kubernetes-credentials OPTIONAL_DEPENDS_ON docker-commons.\nSource Chunk ID: update-center:kubernetes-credentials",
+      "kubernetes-credentials-provider OPTIONAL_DEPENDS_ON docker-commons.\nSource Chunk ID: update-center:kubernetes-credentials-provider"
+    ],
+    "additional_metadata": {
+      "id": "q-077",
+      "category": "graphrag",
+      "source_doc": "chatbot-core/data/graph/triples.jsonl"
+    }
+  },
+  {
+    "input": "Does github-api need jjwt-api for every installation?",
+    "expected_output": "No. The `github-api` plugin lists `jjwt-api` as an optional dependency.",
+    "context": [
+      "github-api OPTIONAL_DEPENDS_ON jjwt-api.\nSource Chunk ID: update-center:github-api"
+    ],
+    "additional_metadata": {
+      "id": "q-078",
+      "category": "graphrag",
+      "source_doc": "chatbot-core/data/graph/triples.jsonl"
+    }
+  },
+  {
+    "input": "Which plugins require docker-workflow as a direct dependency?",
+    "expected_output": "`machine-learning` and `simple-build-for-pipeline` directly require `docker-workflow`.",
+    "context": [
+      "machine-learning DEPENDS_ON docker-workflow.\nSource Chunk ID: update-center:machine-learning",
+      "simple-build-for-pipeline DEPENDS_ON docker-workflow.\nSource Chunk ID: update-center:simple-build-for-pipeline"
+    ],
+    "additional_metadata": {
+      "id": "q-079",
+      "category": "graphrag",
+      "source_doc": "chatbot-core/data/graph/triples.jsonl"
+    }
+  },
+  {
+    "input": "What does aws-java-sdk2-ec2 depend on within two hops, including indirect dependencies?",
+    "expected_output": "`aws-java-sdk2-ec2` directly requires `aws-java-sdk2-core`. That plugin requires `apache-httpcomponents-client-4-api`, making it an indirect dependency of `aws-java-sdk2-ec2`.",
+    "context": [
+      "aws-java-sdk2-ec2 DEPENDS_ON aws-java-sdk2-core.\nSource Chunk ID: update-center:aws-java-sdk2-ec2",
+      "aws-java-sdk2-core DEPENDS_ON apache-httpcomponents-client-4-api.\nSource Chunk ID: update-center:aws-java-sdk2-core"
+    ],
+    "additional_metadata": {
+      "id": "q-080",
+      "category": "graphrag",
+      "source_doc": "chatbot-core/data/graph/triples.jsonl"
+    }
   }
 ]
