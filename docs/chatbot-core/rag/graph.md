@@ -78,7 +78,7 @@ Every graph edge stores evidence fields required by the graph schema:
 | `source_data_source` | Identifies the originating data source. |
 | `evidence` | Text supporting the relationship. |
 
-Documentation relationships and Update Center relationships are merged into the same graph format. When the same source, relation, and target are available from both sources, the build gives precedence to the Update Center dependency declaration and then applies deterministic deduplication.
+Documentation relationships and Update Center relationships are merged into the same graph format. When both sources describe a dependency between the same two plugins, the build keeps only the Update Center declaration, even if the documentation disagrees on whether it is required or optional. It then applies deterministic deduplication.
 
 ---
 
@@ -113,7 +113,7 @@ The build performs the following steps:
 1. Load and validate the plugin IDs and plugin documentation chunks.
 2. Extract supported relationships from plugin documentation.
 3. Load the Update Center plugin map and convert required and optional dependencies into graph triples.
-4. Prefer Update Center dependency declarations when a documentation relationship has the same source, relation, and target.
+4. Drop documentation dependencies between two plugins when the Update Center already declares one between them.
 5. Deduplicate the combined triples.
 6. Build a NetworkX `MultiDiGraph`.
 7. Add known plugin nodes that do not have an edge.
