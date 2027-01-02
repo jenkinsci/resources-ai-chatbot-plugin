@@ -112,7 +112,7 @@ The backend recognizes the excerpt by its file name, `BUILD_LOG_FILENAME` in [`c
 
 [`extract_relevant_log_lines()`](../../chatbot-core/api/tools/log_parser.py) searches for Jenkins error anchors, including `[ERROR]`, `[FATAL]`, `FATAL:`, `BUILD FAILURE`, and `FAILURE: Build failed`.
 
-For each error it keeps nearby lines before and after the match. If none of these is found, it looks for a plain `ERROR:` line, which Jenkins and its plugins print for failures such as `ERROR: Failed to parse POMs`. Without any error anchor, it returns the final lines of the console output. Jenkins wrapper failures such as `script returned exit code` are used as a fallback, and the final failure footer is retained when it follows the selected error section.
+For each error it keeps nearby lines before and after the match. If none of these is found, it looks for a plain `ERROR:` line, which Jenkins and its plugins print for failures such as `ERROR: Failed to parse POMs`. The last plain `ERROR:` line is also kept when it comes after all of these errors, because a build can go on after a failed test and end for another reason. Without any error anchor, it returns the final lines of the console output. Jenkins wrapper failures such as `script returned exit code` are used as a fallback, and the final failure footer is retained when it follows the selected error section.
 
 ### Secret Redaction
 
