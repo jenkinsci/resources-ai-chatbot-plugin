@@ -75,6 +75,22 @@ def test_plain_jenkins_error_does_not_replace_a_meaningful_error():
     assert extract_error_context(log, context_lines=0, context_after=0) == "3: [ERROR] failed"
 
 
+def test_keeps_the_error_that_ends_the_build_after_a_failed_test():
+    """A failed test does not always stop the build, a later "ERROR:" does."""
+    failed_test = "[ERROR] Tests run: 5, Failures: 1, Errors: 0, Skipped: 0"
+    cause = "ERROR: Could not find credentials entry with ID 'docker-hub'"
+    log = "\n".join(
+        [failed_test, "[INFO] BUILD SUCCESS"]
+        + ["[Pipeline] echo"] * 30
+        + [cause, "Finished: FAILURE"]
+    )
+
+    result = extract_relevant_log_lines(log)
+
+    assert f"1: {failed_test}" in result
+    assert result.endswith(f"33: {cause}\n34: Finished: FAILURE")
+
+
 def test_keeps_failure_footer_after_meaningful_error():
     """Include Jenkins wrapper failure lines after a meaningful error section."""
     log = "\n".join(

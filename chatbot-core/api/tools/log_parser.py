@@ -200,6 +200,7 @@ def _find_error_indexes(lines: list[str]) -> list[int]:
     """
     Find meaningful error lines, falling back to plain Jenkins errors and
     then to Jenkins wrapper errors.
+    The last plain error is kept too if it comes after all meaningful ones.
 
     Args:
         lines (list[str]): Jenkins console log lines.
@@ -207,12 +208,15 @@ def _find_error_indexes(lines: list[str]) -> list[int]:
     Returns:
         list[int]: Zero-based indexes of selected error anchors.
     """
-    for pattern in (ERROR_PATTERN, JENKINS_ERROR_PATTERN, WRAPPER_ERROR_PATTERN):
-        error_indexes = [index for index, line in enumerate(lines) if pattern.search(line)]
-        if error_indexes:
-            return error_indexes
-
-    return []
+    marked, plain, wrapper = (
+        [index for index, line in enumerate(lines) if pattern.search(line)]
+        for pattern in (ERROR_PATTERN, JENKINS_ERROR_PATTERN, WRAPPER_ERROR_PATTERN)
+    )
+    # A build can go on after a marked error, e.g. a failed test. The error that
+    # then ends it is the last plain one.
+    if marked and plain and plain[-1] > marked[-1]:
+        return marked + plain[-1:]
+    return marked or plain or wrapper
 
 
 def _find_failure_footer_indexes(lines: list[str]) -> list[int]:
