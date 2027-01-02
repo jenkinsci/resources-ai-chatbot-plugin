@@ -116,7 +116,7 @@
   },
   {
     "input": "In Jenkins, does project, job and item mean the same thing?",
-    "expected_output": "Yes, in Jenkins, Project, Job, and Item all refer to the same concept. In the user interface a project has the same meaning as a job. 'Job' is the older term while 'Project' is the preferred current term per the Jenkins glossary. 'New Item' was renamed from 'New Job' because it now also covers creating folders and other things, not just jobs.",
+    "expected_output": "In Jenkins, 'project' is a deprecated synonym for 'job'. An 'item' is a broader term that includes jobs, Pipelines and folders. For example, you can use New Item to create a folder as well as a job.",
     "context": [
       "Project = Job =  Item.\n\nIn the user interface a project has the same meaning as a job. \n\n*New item* is not a good choice as an action name: it originally was named *New Job* (or *New Project* :wink:) but since you can also create new folders (or other things) it has been renamed to *New Item*. Which is technically correct, but the user interface should not focus on technical implementations...",
       "We have a [\"Jenkins glossary\"](https://www.jenkins.io/doc/book/glossary/#job) that also provides some guidance on terms and usage.  In this case, it notes that \"Job\" and \"Project\" are referring to the same thing, with \"Job\" being the older term and \"Project\" the preferred current term.\n\nIt may say that but I don’t remember seeing project in use anywhere =/",
