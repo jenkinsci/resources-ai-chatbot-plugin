@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.sun.net.httpserver.HttpServer;
@@ -16,6 +17,7 @@ import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.time.Duration;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.DisabledOnOs;
@@ -69,6 +71,21 @@ class BackendProcessTest {
         HttpServer server = startServer("<html>Some other app</html>");
         try {
             assertEquals(BackendProcess.Health.OTHER_SERVICE, BackendProcess.checkHealth(urlOf(server)));
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void doesNotWaitForAnAnswerThatNeverEnds() throws IOException {
+        HttpServer server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
+        server.createContext("/health", exchange -> exchange.sendResponseHeaders(200, 100));
+        server.start();
+        try {
+            BackendProcess.Health health =
+                    assertTimeoutPreemptively(Duration.ofSeconds(20), () -> BackendProcess.checkHealth(urlOf(server)));
+
+            assertEquals(BackendProcess.Health.OTHER_SERVICE, health);
         } finally {
             server.stop(0);
         }
@@ -179,7 +196,7 @@ class BackendProcessTest {
         Files.writeString(file.toPath(), content, StandardCharsets.UTF_8);
     }
 
-    private static String freeUrl() throws IOException {
+    static String freeUrl() throws IOException {
         try (ServerSocket socket = new ServerSocket(0)) {
             return "http://localhost:" + socket.getLocalPort();
         }
@@ -196,7 +213,7 @@ class BackendProcessTest {
         throw new AssertionError("Timed out waiting for the backend");
     }
 
-    private static HttpServer startServer(String healthResponse) throws IOException {
+    static HttpServer startServer(String healthResponse) throws IOException {
         HttpServer server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
         server.createContext("/health", exchange -> {
             byte[] body = healthResponse.getBytes(StandardCharsets.UTF_8);
@@ -209,7 +226,7 @@ class BackendProcessTest {
         return server;
     }
 
-    private static String urlOf(HttpServer server) {
+    static String urlOf(HttpServer server) {
         return "http://localhost:" + server.getAddress().getPort();
     }
 }

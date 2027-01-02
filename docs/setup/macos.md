@@ -7,7 +7,7 @@ This guide provides step-by-step instructions for setting up the Jenkins AI Chat
 - macOS with Apple Silicon (M1, M2, or M3)
 - Python 3.12+
 - Node.js 24+
-- Java JDK 11+ and Maven 3.6+
+- Java JDK 17+ and Maven 3.9.6+
 - Homebrew
 
 ## Installation Steps
