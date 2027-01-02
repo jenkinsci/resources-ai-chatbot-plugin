@@ -15,6 +15,7 @@ from rag.retriever.retriever_bm25 import perform_keyword_search_from_source
 
 retrieval_config = CONFIG.get("retrieval", {})
 CODE_BLOCK_PLACEHOLDER_PATTERN = r"\[\[(?:CODE_BLOCK|CODE_SNIPPET)_(\d+)\]\]"
+PLUGIN_DATA_SOURCE = "jenkins_plugins_documentation"
 
 # Parameters the LLM may pass to each search tool, with their accepted types.
 # They must match the tool functions in api/tools/tools.py. The logger parameter is
@@ -228,7 +229,7 @@ def extract_chunks_content(chunks: List[Dict], logger) -> str:
             replace = make_placeholder_replacer(code_iter, item_id, logger)
             text = re.sub(CODE_BLOCK_PLACEHOLDER_PATTERN, replace, text)
 
-            context_texts.append(text)
+            context_texts.append(add_plugin_name(item, text))
         else:
             logger.warning("Text of chunk with ID %s is missing", item_id)
     return (
@@ -311,6 +312,24 @@ def filter_retrieved_data(
             filtered_chunks.append(chunk)
             filtered_scores.append(score)
     return filtered_chunks, filtered_scores
+
+def add_plugin_name(chunk: Dict, text: str) -> str:
+    """
+    Puts the plugin's name above a passage from the plugin docs. Many passages only
+    say "this plugin", so without the name the model can mix up different plugins.
+
+    Args:
+        chunk (Dict): The retrieved chunk, with its metadata.
+        text (str): The text of the chunk, with its code blocks filled in.
+
+    Returns:
+        str: The text with the plugin's name, or unchanged for any other source.
+    """
+    metadata = chunk.get("metadata") or {}
+    plugin_name = metadata.get("title")
+    if metadata.get("data_source") != PLUGIN_DATA_SOURCE or not plugin_name:
+        return text
+    return f"[Plugin: {plugin_name}]\n{text}"
 
 def make_placeholder_replacer(code_iter, item_id, logger):
     """

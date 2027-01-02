@@ -281,6 +281,32 @@ class TestExtractChunksContent:
 
         assert result == "first\n\nsecond"
 
+    def test_adds_plugin_name_only_to_plugin_docs(self):
+        """Test that each plugin passage gets its plugin's name, and other sources don't."""
+        chunks = [
+            {"id": "1", "chunk_text": "This plugin is obsolete.", "metadata": {
+                "data_source": "jenkins_plugins_documentation", "title": "suppress-stack-trace"}},
+            {"id": "2", "chunk_text": "Configure a token.", "metadata": {
+                "data_source": "jenkins_plugins_documentation", "title": "bigpanda-jenkins"}},
+            {"id": "3", "chunk_text": "Manage plugins.", "metadata": {
+                "data_source": "jenkins_documentation", "title": "Managing Plugins"}},
+        ]
+
+        result = extract_chunks_content(chunks, MagicMock())
+
+        assert result == (
+            "[Plugin: suppress-stack-trace]\nThis plugin is obsolete.\n\n"
+            "[Plugin: bigpanda-jenkins]\nConfigure a token.\n\n"
+            "Manage plugins."
+        )
+
+    def test_keeps_plugin_passage_without_a_name(self):
+        """Test that a plugin passage without a title is kept as it is."""
+        chunk = {"id": "1", "chunk_text": "text",
+                 "metadata": {"data_source": "jenkins_plugins_documentation"}}
+
+        assert extract_chunks_content([chunk], MagicMock()) == "text"
+
     def test_skips_chunk_without_id(self):
         """Test that a chunk without an id is skipped and a warning is logged."""
         logger = MagicMock()
