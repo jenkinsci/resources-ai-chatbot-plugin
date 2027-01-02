@@ -10,20 +10,22 @@ from urllib.error import HTTPError, URLError
 
 GITHUB_API_URL = "https://api.github.com"
 CACHE_BUILD_JOB_NAME = "build-retrieval-cache"
+SNAPSHOT_SPEC_PATH = Path(__file__).resolve().parents[1] / "fixtures/graphrag_snapshot.json"
 
 
 def default_artifact_name() -> str:
     """
     Build the default cache artifact name.
 
-    The suffix identifies the metadata format. Change it here and in
+    The suffix identifies the vector and graph bundle format. Change it here and in
     build-retrieval-cache.yml whenever the stored layout changes, so branches
     never reuse a cache their retriever cannot read.
 
     Returns:
         str: Stable retrieval cache artifact name.
     """
-    return "retrieval-vector-database-json"
+    snapshot_sha256 = json.loads(SNAPSHOT_SPEC_PATH.read_text(encoding="utf-8"))["sha256"]
+    return f"retrieval-vector-graph-json-v1-{snapshot_sha256[:12]}"
 
 
 def github_api_get(path: str, token: str) -> dict[str, Any]:
@@ -243,8 +245,12 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     parser.add_argument("--repository", default=os.getenv("GITHUB_REPOSITORY"))
     parser.add_argument("--artifact-name", default=default_artifact_name())
-    parser.add_argument("--github-output", type=Path, required=True)
-    return parser.parse_args()
+    parser.add_argument("--github-output", type=Path)
+    parser.add_argument("--print-artifact-name", action="store_true")
+    args = parser.parse_args()
+    if not args.print_artifact_name and args.github_output is None:
+        parser.error("--github-output is required unless --print-artifact-name is used")
+    return args
 
 
 def main() -> int:
@@ -255,6 +261,9 @@ def main() -> int:
         int: Zero after exporting whether a cache was found.
     """
     args = parse_args()
+    if args.print_artifact_name:
+        print(args.artifact_name)
+        return 0
     try:
         token = os.getenv("GITHUB_TOKEN")
         if not token:
