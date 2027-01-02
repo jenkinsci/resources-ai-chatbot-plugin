@@ -3,7 +3,7 @@
 
 import os
 from bs4 import BeautifulSoup
-from api.config.loader import CONFIG
+from api.config.loader import get_chunk_settings
 from data.chunking.chunking_utils import (
     extract_code_blocks,
     assign_code_blocks_to_chunks,
@@ -23,8 +23,7 @@ INPUT_PATH = os.path.join(SCRIPT_DIR, "..", "raw",
 OUTPUT_PATH = os.path.join(
     SCRIPT_DIR, "..", "processed", "chunks_stackoverflow_threads.json")
 
-CHUNK_SIZE = CONFIG["chunking"]["chunk_size"]
-CHUNK_OVERLAP = CONFIG["chunking"]["chunk_overlap"]
+CHUNK_SIZE, CHUNK_OVERLAP = get_chunk_settings()
 CODE_BLOCK_PLACEHOLDER_PATTERN = r"\[\[CODE_BLOCK_(\d+)\]\]"
 PLACEHOLDER_TEMPLATE = "[[CODE_BLOCK_{}]]"
 

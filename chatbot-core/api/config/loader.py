@@ -63,3 +63,20 @@ def get_max_message_length() -> int:
         DEFAULT_MAX_MESSAGE_LENGTH,
     )
     return DEFAULT_MAX_MESSAGE_LENGTH
+
+
+def get_chunk_settings() -> tuple[int, int]:
+    """
+    Return the chunk size and chunk overlap (characters) from the config.
+
+    Raises:
+        ValueError: If the overlap is bigger than the chunk size.
+    """
+    chunk_size = CONFIG["chunking"]["chunk_size"]
+    chunk_overlap = CONFIG["chunking"]["chunk_overlap"]
+    if chunk_overlap > chunk_size:
+        raise ValueError(
+            f"chunk_overlap ({chunk_overlap}) must not be bigger than "
+            f"chunk_size ({chunk_size})"
+        )
+    return chunk_size, chunk_overlap
